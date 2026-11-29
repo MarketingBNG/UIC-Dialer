@@ -39,6 +39,9 @@ class Settings:
     anthropic_api_key: str | None = None
     # Backup key: used when the first one runs out of credit (worker/llmkeys.py)
     anthropic_api_key_2: str | None = None
+    # Org-scoped keys need their workspace id sent as the anthropic-workspace-id header.
+    anthropic_workspace_id: str | None = None
+    anthropic_workspace_id_2: str | None = None
     translate_model: str = "claude-opus-5-5"
     translate_batch_max: int = 100
     translate_batch_wait_s: float = 900
@@ -75,6 +78,8 @@ class Settings:
             elevenlabs_concurrency=max(1, int(e.get("ELEVENLABS_CONCURRENCY", "4"))),
             anthropic_api_key=e.get("ANTHROPIC_API_KEY") or None,
             anthropic_api_key_2=e.get("ANTHROPIC_API_KEY_2") or None,
+            anthropic_workspace_id=e.get("ANTHROPIC_WORKSPACE_ID") or None,
+            anthropic_workspace_id_2=e.get("ANTHROPIC_WORKSPACE_ID_2") or None,
             translate_model=e.get("TRANSLATE_MODEL") or "claude-opus-5-5",
             # Backlog translations: one Message Batch per this many calls, or after this long.
             translate_batch_max=max(1, int(e.get("TRANSLATE_BATCH_MAX", "100"))),

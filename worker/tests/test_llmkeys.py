@@ -98,3 +98,10 @@ def test_resumed_batch_is_found_on_whichever_key_has_it():
     a, b = Fake("a", batches=set()), Fake("b", batches={"old"})
     fc = FailoverClient([("anthropic-1", a), ("anthropic-2", b)])
     assert fc.messages.batches.retrieve("old").key == "b"
+
+
+def test_workspace_header_only_when_set():
+    from worker.llmkeys import _headers
+    assert _headers(None) is None
+    assert _headers("  ") is None
+    assert _headers("wrkspc_1") == {"anthropic-workspace-id": "wrkspc_1"}

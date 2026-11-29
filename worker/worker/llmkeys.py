@@ -133,10 +133,20 @@ class _Batches:
         return self._fc._with_batch_key(batch_id, lambda c: list(c.messages.batches.results(batch_id)))
 
 
+def _headers(workspace_id: str | None) -> dict[str, str] | None:
+    """The anthropic-workspace-id header for org-scoped keys (like Lead-Enrichment's anthropicHeaders)."""
+    w = (workspace_id or "").strip()
+    return {"anthropic-workspace-id": w} if w else None
+
+
 def make_client(settings) -> FailoverClient:
     import anthropic
 
-    keys = [("anthropic-1", anthropic.Anthropic(api_key=settings.anthropic_api_key))]
+    def one(key: str, ws: str | None):
+        h = _headers(ws)
+        return anthropic.Anthropic(api_key=key, default_headers=h) if h else anthropic.Anthropic(api_key=key)
+
+    keys = [("anthropic-1", one(settings.anthropic_api_key, getattr(settings, "anthropic_workspace_id", None)))]
     if settings.anthropic_api_key_2:
-        keys.append(("anthropic-2", anthropic.Anthropic(api_key=settings.anthropic_api_key_2)))
+        keys.append(("anthropic-2", one(settings.anthropic_api_key_2, getattr(settings, "anthropic_workspace_id_2", None))))
     return FailoverClient(keys)
