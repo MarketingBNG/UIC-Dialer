@@ -187,7 +187,14 @@ export function CallsPage() {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
-  const items = calls.data?.pages.flatMap((p) => p.items) ?? [];
+  // Page by page (50 a page); pages already fetched are kept, so Previous is instant.
+  const filterKey = JSON.stringify(filters);
+  const [pageState, setPageState] = useState({ key: filterKey, n: 0 });
+  const page = pageState.key === filterKey ? pageState.n : 0;
+  const setPage = (n: number) => { setPageState({ key: filterKey, n }); window.scrollTo({ top: 0 }); };
+  const loaded = calls.data?.pages.length ?? 0;
+  const items = calls.data?.pages[Math.min(page, Math.max(0, loaded - 1))]?.items ?? [];
+  const hasNext = page + 1 < loaded || !!calls.hasNextPage;
   const groups = groupByDay(items);
   // The server stops a word search at 1,000 matches; say so instead of looking complete.
   const capped = calls.data?.pages.some((p) => {
@@ -197,7 +204,11 @@ export function CallsPage() {
   // The score column appears once any listed call has an AI score.
   const hasScores = items.some((c) => c.score != null);
   const loadMoreError = calls.isFetchNextPageError ? calls.error : null;
-  const loadMore = () => void calls.fetchNextPage();
+  const loadMore = () => {
+    if (page + 1 < loaded) return setPage(page + 1);
+    void calls.fetchNextPage().then((r) => { if (!r.isError) setPage(page + 1); });
+  };
+
 
   const clear = () => {
     setQ("");
@@ -495,17 +506,17 @@ export function CallsPage() {
             </Card>
           )}
 
-          <div className="mt-4 flex justify-center">
-            {calls.hasNextPage ? (
-              <Button variant="outline" className="min-h-11" disabled={calls.isFetchingNextPage} onClick={loadMore}>
-                {calls.isFetchingNextPage ? "Loading…" : "Load more calls"}
-              </Button>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                {items.length} call{items.length === 1 ? "" : "s"}
-              </p>
-            )}
-          </div>
+          <nav aria-label="Pages" className="mt-4 flex items-center justify-center gap-3">
+            <Button variant="outline" className="min-h-11" disabled={page === 0} onClick={() => setPage(page - 1)}>
+              Previous
+            </Button>
+            <span className="text-sm text-muted-foreground">
+              Page {page + 1} · calls {page * 50 + (items.length ? 1 : 0)}–{page * 50 + items.length}
+            </span>
+            <Button variant="outline" className="min-h-11" disabled={!hasNext || calls.isFetchingNextPage} onClick={loadMore}>
+              {calls.isFetchingNextPage ? "Loading…" : "Next"}
+            </Button>
+          </nav>
           {loadMoreError && <ErrorBox error={loadMoreError} onRetry={loadMore} />}
         </>
       )}
