@@ -39,6 +39,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import { callRowStatusText } from "../callStatus";
 import { DirectionTag, ErrorBox, FormError, Spinner, StatusBadge, TalkTag, ViaTag } from "../ui";
@@ -343,11 +345,12 @@ export function CallDetailPage() {
 
         {/* Rarely needed facts stay folded away. */}
         <Card role="region" aria-label="Call details" className="p-0">
-          <details className="group">
-            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between px-4 py-3 font-semibold">
+          <Collapsible className="group">
+            <CollapsibleTrigger className="flex min-h-11 cursor-pointer items-center justify-between px-4 py-3 font-semibold">
               Details
-              <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden />
-            </summary>
+              <ChevronDown className="size-4 transition-transform group-data-[state=open]:rotate-180" aria-hidden />
+            </CollapsibleTrigger>
+<CollapsibleContent>
             <div className="px-4 pb-4">
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
                 <dt className="text-muted-foreground">Direction</dt>
@@ -396,7 +399,8 @@ export function CallDetailPage() {
               </dl>
               {c.crm?.enabled && <CrmStatus callId={c.id} crm={c.crm} isAdmin={me.role === "ADMIN"} transcribed={c.status === "TRANSCRIBED"} />}
             </div>
-          </details>
+          </CollapsibleContent>
+</Collapsible>
         </Card>
       </div>
 
@@ -641,9 +645,7 @@ function ScoreCard({ score, pending }: { score: ScoreDto | null; pending: boolea
               <span className="text-muted-foreground">Script adherence</span>
               <span className="tabular-nums">{score.scriptAdherence}%</span>
             </div>
-            <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-label="Script adherence" aria-valuenow={score.scriptAdherence} aria-valuemin={0} aria-valuemax={100}>
-              <div className="h-full rounded-full bg-brand-600" style={{ width: `${Math.min(100, score.scriptAdherence)}%` }} />
-            </div>
+            <Progress className="mt-1" aria-label="Script adherence" value={score.scriptAdherence} />
           </div>
         )}
       </div>

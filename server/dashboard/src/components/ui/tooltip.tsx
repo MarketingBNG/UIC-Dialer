@@ -21,4 +21,15 @@ function TooltipContent({ className, sideOffset = 4, children, ...props }: React
   );
 }
 
-export { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger };
+/** Shorthand: wrap one element to give it a hover/focus hint. No content = no tooltip. */
+function Tip({ content, children }: { content: React.ReactNode; children: React.ReactElement }) {
+  if (content == null || content === "") return children;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent>{content}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+export { Tip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger };

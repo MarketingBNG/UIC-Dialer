@@ -5,11 +5,13 @@ import { useNavigate } from "react-router";
 import { ArrowUpRight, History, Phone, PhoneCall, Search, Settings2, Users } from "lucide-react";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandShortcut } from "@/components/ui/command";
 import { Button } from "@/components/ui/button";
+import { Kbd } from "@/components/ui/kbd";
 import { api, isManager, qs, type ContactListItem, type ContactPage } from "../api";
 import { useMe } from "../App";
 import { cleanNumber, useDialer } from "../dialer";
 import { ContactStatusBadge } from "../ui";
 import { cn } from "@/lib/utils";
+import { Tip } from "@/components/ui/tooltip";
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 const shortcutText = isMac ? "⌘K" : "Ctrl K";
@@ -37,7 +39,7 @@ export function QuickSearchButton({ onOpen, className }: { onOpen: () => void; c
     >
       <Search aria-hidden />
       <span className="flex-1 text-left">Search…</span>
-      <kbd className="rounded border bg-muted px-1.5 font-mono text-[11px]">{shortcutText}</kbd>
+      <Kbd>{shortcutText}</Kbd>
     </Button>
   );
 }
@@ -158,11 +160,10 @@ export function QuickSearch({
                     </div>
                   </div>
                   <span className="hidden text-xs text-muted-foreground group-data-[selected=true]:inline">Enter to call</span>
-                  <Button
+                  <Tip content="Open contact (Ctrl+Enter)"><Button
                     variant="ghost"
                     size="sm"
                     tabIndex={-1}
-                    title="Open contact (Ctrl+Enter)"
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.preventDefault();
@@ -172,7 +173,7 @@ export function QuickSearch({
                   >
                     <ArrowUpRight aria-hidden />
                     Open
-                  </Button>
+                  </Button></Tip>
                 </CommandItem>
               ))}
             </CommandGroup>
@@ -189,7 +190,7 @@ export function QuickSearch({
           )}
         </CommandList>
         <div className="border-t px-3 py-2 text-xs text-muted-foreground">
-          <kbd>↑</kbd> <kbd>↓</kbd> to move · <kbd>Enter</kbd> to call or open · <kbd>{isMac ? "⌘" : "Ctrl"}+Enter</kbd> to open a contact · <kbd>Esc</kbd> to close
+          <Kbd>↑</Kbd> <Kbd>↓</Kbd> to move · <Kbd>Enter</Kbd> to call or open · <Kbd>{isMac ? "⌘" : "Ctrl"}+Enter</Kbd> to open a contact · <Kbd>Esc</Kbd> to close
         </div>
       </Command>
     </CommandDialog>

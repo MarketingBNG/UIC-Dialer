@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 
 interface Downloads {
   android: { version: string; sizeBytes: number; url: string } | null;
@@ -85,9 +86,9 @@ export function DownloadsPage({ signedIn = false }: { signedIn?: boolean }) {
         </header>
 
         {q.isError && (
-          <p role="alert" className="mt-6 text-center text-sm text-destructive">
-            Couldn't load the latest versions. You can still use the buttons below.
-          </p>
+          <Alert variant="destructive" className="mt-6">
+            <AlertDescription>Couldn't load the latest versions. You can still use the buttons below.</AlertDescription>
+          </Alert>
         )}
 
         <div className="mt-8 grid gap-4 md:grid-cols-2">{platform === "windows" ? [windows, android] : [android, windows]}</div>

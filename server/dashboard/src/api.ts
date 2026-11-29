@@ -313,6 +313,7 @@ export interface AuditPage {
 export interface Settings {
   deviceConfig: DeviceConfig;
   latestApp: { versionCode: number; versionName: string; sha256: string; fileName: string } | null;
+  lead?: LeadOptions;
 }
 
 export class ApiError extends Error {
@@ -413,6 +414,20 @@ export interface Contact {
   city?: string | null;
   source?: string | null;
   dnc?: DncInfo | null;
+  leadStatus?: string | null;
+  tags?: string[];
+  crm?: ContactCrm;
+}
+/** Zoho sync state for a contact's lead status and tags. */
+export interface ContactCrm {
+  status: "SYNCED" | "NO_MATCH" | "ERROR" | null;
+  error: string | null;
+  syncedAt: string | null;
+  queued: boolean;
+}
+export interface LeadOptions {
+  leadStatuses: string[];
+  allowedTags: string[];
 }
 export interface DncInfo {
   reason: string | null;
@@ -473,6 +488,8 @@ export interface ContactPatch {
   nextFollowUpAt?: string | null;
   ownerId?: string;
   city?: string | null;
+  leadStatus?: string | null;
+  tags?: string[];
 }
 export interface RepStats {
   user: UserRef;

@@ -17,7 +17,7 @@ export function UserMultiSelect({ users, value, onChange, label }: { users: User
   const set = new Set(value);
   return (
     <fieldset>
-      <legend className="mb-1.5 text-sm font-medium text-slate-700">{label}</legend>
+      <legend className="mb-1.5 text-sm font-medium text-foreground">{label}</legend>
       <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border p-2">
         {users.length === 0 ? (
           <p className="text-xs text-muted-foreground">No active users to pick from.</p>

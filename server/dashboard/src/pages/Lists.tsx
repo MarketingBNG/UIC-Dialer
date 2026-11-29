@@ -46,6 +46,8 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Progress } from "@/components/ui/progress";
 import { Empty, ErrorBox, FormError, Hint, PageHeader, Spinner } from "../ui";
 
 /** Router state the Contacts page passes to open "New call list" pre-filled. */
@@ -66,9 +68,7 @@ export function ProgressBar({ p }: { p: ListProgress }) {
   return (
     <div className="min-w-32">
       <div className="mb-1 text-xs tabular-nums text-muted-foreground">{progressText(p)}</div>
-      <div className="h-2 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={w} aria-valuemin={0} aria-valuemax={100} aria-label={`${progressText(p)} done`}>
-        <div className="h-full rounded-full bg-primary" style={{ width: `${w}%` }} />
-      </div>
+      <Progress value={w} aria-label={`${progressText(p)} done`} />
     </div>
   );
 }
@@ -312,7 +312,7 @@ export function NewListDialog({ initial, onClose, onCreated }: { initial: NewLis
           <Input id="nl-name" maxLength={120} placeholder="Pune dealers, November" value={name} onChange={(e) => setName(e.target.value)} />
         </div>
         <fieldset className="space-y-2">
-          <legend className="mb-1.5 text-sm font-medium text-slate-700">Numbers</legend>
+          <legend className="mb-1.5 text-sm font-medium text-foreground">Numbers</legend>
           <RadioGroup value={source} onValueChange={(v) => setSource(v as Source)} aria-label="Where the numbers come from">
           {/* Only offered when the Contacts page passed its filter: an empty filter would list everyone in scope. */}
           {initial.filter && radio("filter", `Contacts filter: ${filterText(filter)}`)}
@@ -322,7 +322,7 @@ export function NewListDialog({ initial, onClose, onCreated }: { initial: NewLis
         </fieldset>
         {source === "csv" && <CsvImportView state={csv} />}
         {source === "csv" && csv.preview.data && listableCount(csv.preview.data) === 0 && (
-          <p className="text-sm text-amber-700">No number in this file can go on a list (do-not-call, another team&apos;s, or bad).</p>
+          <p className="text-sm text-warning-text">No number in this file can go on a list (do-not-call, another team&apos;s, or bad).</p>
         )}
         <Hint>Do-not-call numbers are left out automatically.</Hint>
         <UserMultiSelect label="Assign to" users={users.items} value={assignees} onChange={setAssignees} />
@@ -791,9 +791,9 @@ export function ListSessionPage() {
                 Next up
               </h2>
               <div className="mt-3 flex items-center gap-4">
-                <span aria-hidden className="grid size-14 shrink-0 place-items-center rounded-full bg-secondary text-lg font-semibold text-primary">
-                  {initials(c!.name, c!.phoneE164)}
-                </span>
+                <Avatar aria-hidden className="size-14">
+                  <AvatarFallback className="bg-secondary text-lg font-semibold text-primary">{initials(c!.name, c!.phoneE164)}</AvatarFallback>
+                </Avatar>
                 <div className="min-w-0">
                   <div className="truncate text-xl font-semibold">{label}</div>
                   <div className="truncate text-sm text-muted-foreground">{[c!.name ? c!.phoneE164 : null, c!.company, c!.city].filter(Boolean).join(" · ")}</div>
@@ -828,20 +828,20 @@ export function ListSessionPage() {
               {countdown !== null && !onThisCall && (
                 <p className="mt-3 text-center text-sm" aria-live="polite">
                   Calling {label} in {countdown}s ·{" "}
-                  <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => setCountdown(null)}>
+                  <Button variant="link" className="h-auto min-h-0 p-0" onClick={() => setCountdown(null)}>
                     Cancel
-                  </button>
+                  </Button>
                 </p>
               )}
               <div className="mt-3 flex justify-center gap-5 text-sm">
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-50"
+                <Button
+                  variant="link"
+                  className="h-auto min-h-0 gap-1 p-0 font-normal text-muted-foreground hover:text-foreground"
                   disabled={skip.isPending}
                   onClick={() => { setCountdown(null); skip.mutate(it.id); }}
                 >
                   <SkipForward className="size-4" /> {skip.isPending ? "Skipping…" : "Skip"}
-                </button>
+                </Button>
                 <Link to={`/contacts/${c!.id}`} className="inline-flex items-center gap-1 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
                   <UserRound className="size-4" /> Details
                 </Link>

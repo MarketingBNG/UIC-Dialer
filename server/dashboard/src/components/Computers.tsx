@@ -8,6 +8,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 interface WebSession {
   id: string;
@@ -61,7 +62,14 @@ export function ComputersPanel({ isAdmin }: { isAdmin: boolean }) {
                 </div>
                 <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
                   <dt className="text-muted-foreground">Last seen</dt>
-                  <dd title={formatWhen(s.lastSeenAt)}>{ago(s.lastSeenAt, now)}</dd>
+                  <dd>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span>{ago(s.lastSeenAt, now)}</span>
+                      </TooltipTrigger>
+                      <TooltipContent>{formatWhen(s.lastSeenAt)}</TooltipContent>
+                    </Tooltip>
+                  </dd>
                   <dt className="text-muted-foreground">Signed in</dt>
                   <dd>{formatWhen(s.createdAt)}</dd>
                   {s.revokedAt && (

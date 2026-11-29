@@ -15,8 +15,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ContactStatusBadge, Empty, ErrorBox, PageHeader, Spinner } from "../ui";
+import { LeadBadges } from "../components/LeadFields";
 import type { NewListState } from "./Lists";
 
 function useDebounced<T>(value: T, ms: number) {
@@ -247,9 +248,9 @@ export function ContactsPage() {
             {activeChips.map((c) => (
               <Badge key={c.key} variant="secondary" className="gap-1 py-1 pl-2.5 pr-1">
                 {c.label}
-                <button type="button" className="rounded-full p-0.5 hover:bg-muted-foreground/20" aria-label={`Remove ${c.label}`} onClick={c.clear}>
+                <Button variant="ghost" size="icon-sm" className="size-5 rounded-full hover:bg-muted-foreground/20" aria-label={`Remove ${c.label}`} onClick={c.clear}>
                   <X className="size-3.5" />
-                </button>
+                </Button>
               </Badge>
             ))}
             <Button variant="ghost" size="sm" onClick={clear}>
@@ -276,7 +277,7 @@ export function ContactsPage() {
           <ul className="space-y-2 md:hidden">
             {items.map((c) => (
               <li key={c.id}>
-                <Link to={`/contacts/${c.id}`} className="block rounded-xl border bg-card p-3 shadow-sm active:bg-muted">
+                <Card asChild className="block p-3 active:bg-muted"><Link to={`/contacts/${c.id}`}>
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="truncate font-medium">{c.name || c.phoneE164}</div>
@@ -289,7 +290,7 @@ export function ContactsPage() {
                     {c.lastActivityAt && <span>Last {formatShortWhen(c.lastActivityAt)}</span>}
                     {c.owner && <span className="truncate">{personName(c.owner)}</span>}
                   </div>
-                </Link>
+                </Link></Card>
               </li>
             ))}
           </ul>
@@ -329,6 +330,7 @@ export function ContactsPage() {
                       <div className="truncate text-xs text-muted-foreground">
                         {[c.name ? c.phoneE164 : null, c.company, c.city, manager && c.owner ? personName(c.owner) : null].filter(Boolean).join(" · ")}
                       </div>
+                      <LeadBadges leadStatus={c.leadStatus} tags={c.tags} />
                     </TableCell>
                     <TableCell>
                       <RowLabel c={c} />
@@ -379,9 +381,9 @@ export function ContactsPage() {
 function RowLabel({ c }: { c: ContactListItem }) {
   if (c.dnc)
     return (
-      <Badge variant="red" title={c.dnc.reason ?? "Do not call"}>
+      <Tip content={c.dnc.reason ?? "Do not call"}><Badge variant="red">
         Do not call
-      </Badge>
+      </Badge></Tip>
     );
   return <ContactStatusBadge status={c.status} />;
 }

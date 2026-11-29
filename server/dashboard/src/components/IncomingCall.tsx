@@ -72,7 +72,7 @@ export function IncomingCall() {
           className="fixed right-4 top-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-lg border bg-background p-4 shadow-lg"
         >
           <div className="flex items-start gap-3">
-            <PhoneIncoming className={`mt-0.5 size-5 shrink-0 ${ring.state === "ringing" ? "animate-pulse text-green-700" : "text-muted-foreground"}`} />
+            <PhoneIncoming className={`mt-0.5 size-5 shrink-0 ${ring.state === "ringing" ? "animate-pulse text-success-text" : "text-muted-foreground"}`} />
             <div className="min-w-0 flex-1">
               <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{title}</div>
               <div className="truncate text-base font-semibold">{contact?.name || ring.phone}</div>
@@ -86,9 +86,9 @@ export function IncomingCall() {
               {contact?.name && <div className="text-sm text-muted-foreground">{ring.phone}</div>}
               {ring.state === "ringing" && <div className="mt-1 text-xs text-muted-foreground">Answer in Phone Link or on your phone.</div>}
             </div>
-            <button type="button" aria-label="Close" onClick={() => setRing(null)} className="rounded p-1 text-muted-foreground hover:bg-muted">
+            <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={() => setRing(null)} className="text-muted-foreground">
               <X className="size-4" />
-            </button>
+            </Button>
           </div>
           {contact && (
             <Button

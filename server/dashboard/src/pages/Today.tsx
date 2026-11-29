@@ -29,6 +29,9 @@ import { Card } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Progress } from "@/components/ui/progress";
 import { CardSkeleton, ContactStatusBadge, EmptyState, ErrorBox, FormError, Hint, PageHeader, Pill } from "../ui";
 import { progressText } from "./Lists";
 
@@ -202,11 +205,11 @@ export function TodayPage() {
   );
 }
 
-function Avatar({ name, phone }: { name: string | null; phone: string }) {
+function ContactAvatar({ name, phone }: { name: string | null; phone: string }) {
   return (
-    <span aria-hidden className="grid size-14 shrink-0 place-items-center rounded-full bg-card text-lg font-semibold text-primary ring-1 ring-border">
-      {initials(name, phone)}
-    </span>
+    <Avatar aria-hidden className="size-14 ring-1 ring-border">
+      <AvatarFallback className="bg-card text-lg font-semibold text-primary">{initials(name, phone)}</AvatarFallback>
+    </Avatar>
   );
 }
 
@@ -255,7 +258,7 @@ function FollowUpNext({ group, onCall, onSkip }: { group: Group; onCall: () => v
   return (
     <NextCard aside={<span className={`text-sm font-medium ${item.overdue ? "text-overdue" : "text-primary"}`}>{dueText(item)}</span>}>
       <div className="mt-3 flex items-center gap-4">
-        <Avatar name={item.name} phone={item.phoneE164} />
+        <ContactAvatar name={item.name} phone={item.phoneE164} />
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             {item.contactId ? (
@@ -271,10 +274,10 @@ function FollowUpNext({ group, onCall, onSkip }: { group: Group; onCall: () => v
         </div>
       </div>
       {item.lastNote && (
-        <div className="mt-4 rounded-lg bg-card p-3 text-sm ring-1 ring-border">
+        <Card className="mt-4 rounded-lg p-3 text-sm shadow-none">
           <div className="text-xs font-medium text-muted-foreground">Last note</div>
           <p className="mt-1 whitespace-pre-line">{item.lastNote}</p>
-        </div>
+        </Card>
       )}
       <div className="mt-5">
         {onThisCall ? (
@@ -383,7 +386,7 @@ function ListNext({ list, onFinished }: { list: MyList; onFinished: () => void }
   return (
     <NextCard aside={aside}>
       <div className="mt-3 flex items-center gap-4">
-        <Avatar name={c.name} phone={c.phoneE164} />
+        <ContactAvatar name={c.name} phone={c.phoneE164} />
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <Link to={`/contacts/${c.id}`} className="truncate text-2xl font-semibold tracking-tight hover:underline">
@@ -398,9 +401,9 @@ function ListNext({ list, onFinished }: { list: MyList; onFinished: () => void }
         </div>
       </div>
       {it.lastOutcome && (
-        <div className="mt-4 rounded-lg bg-card p-3 text-sm ring-1 ring-border">
+        <Card className="mt-4 rounded-lg p-3 text-sm shadow-none">
           <span className="text-xs font-medium text-muted-foreground">Last outcome:</span> {it.lastOutcome.label}
-        </div>
+        </Card>
       )}
       <div className="mt-5">
         {onThisCall ? (
@@ -425,8 +428,9 @@ function ListNext({ list, onFinished }: { list: MyList; onFinished: () => void }
       </div>
       <FormError error={skip.error} />
       {script && script.sections.length > 0 && (
-        <details className="mt-4 rounded-lg border bg-card p-3" open>
-          <summary className="flex min-h-11 cursor-pointer items-center font-semibold">Script · {script.name}</summary>
+        <Collapsible className="mt-4 rounded-lg border bg-card p-3" defaultOpen>
+          <CollapsibleTrigger className="flex min-h-11 cursor-pointer items-center font-semibold">Script · {script.name}</CollapsibleTrigger>
+<CollapsibleContent>
           <div className="mt-2 space-y-3">
             {script.sections.map((s, i) => (
               <div key={i}>
@@ -435,7 +439,8 @@ function ListNext({ list, onFinished }: { list: MyList; onFinished: () => void }
               </div>
             ))}
           </div>
-        </details>
+        </CollapsibleContent>
+</Collapsible>
       )}
       <Hint className="mt-3 text-center">After you save the outcome, the next number comes up here.</Hint>
     </NextCard>
@@ -646,9 +651,7 @@ function StatTile({ label, value, target, pct }: { label: string; value: number;
         {target != null && <span className="text-base font-normal text-muted-foreground"> of {target}</span>}
       </div>
       {pct != null && (
-        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-label={label} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-          <div className={`h-full rounded-full ${pct >= 100 ? "bg-success" : "bg-primary"}`} style={{ width: `${Math.min(100, pct)}%` }} />
-        </div>
+        <Progress className="mt-1 h-1.5" value={pct} aria-label={label} indicatorClassName={pct >= 100 ? "bg-success" : undefined} />
       )}
     </Card>
   );

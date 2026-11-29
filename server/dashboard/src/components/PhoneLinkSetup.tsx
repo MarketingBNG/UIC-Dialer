@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api, type CallPage, type PhoneStatus } from "../api";
 import { useMe } from "../App";
 import { useDialer } from "../dialer";
@@ -76,30 +77,40 @@ function ConnectedPhone({ model, online, phoneLink, onClose, onHelp, openPhoneLi
         </div>
         <p className="text-lg font-semibold">{model ?? "Your phone"}</p>
         <div className="flex items-center gap-3 text-sm text-muted-foreground">
-          <span className="flex items-center gap-1" title="Calls from this PC dial on your phone">
-            <CheckCircle2 className="size-4 text-green-600" /> Connected
-          </span>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="flex items-center gap-1">
+                <CheckCircle2 className="size-4 text-success-text" /> Connected
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>Calls from this PC dial on your phone</TooltipContent>
+          </Tooltip>
           <span className="flex items-center gap-1">
-            <span aria-hidden className={`size-2 rounded-full ${online ? "bg-green-500" : "bg-amber-500"}`} />
+            <span aria-hidden className={`size-2 rounded-full ${online ? "bg-success" : "bg-warning"}`} />
             {online ? "Online" : "Offline"}
           </span>
           {phoneLink !== null && (
-            <span className="flex items-center gap-1" title={phoneLink ? "Phone Link installed" : "Phone Link not installed"}>
-              <Link2 className={`size-4 ${phoneLink ? "text-green-600" : "text-amber-600"}`} /> Phone Link
-            </span>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="flex items-center gap-1">
+                  <Link2 className={`size-4 ${phoneLink ? "text-success-text" : "text-warning-text"}`} /> Phone Link
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{phoneLink ? "Phone Link installed" : "Phone Link not installed"}</TooltipContent>
+            </Tooltip>
           )}
         </div>
       </div>
       <nav className="flex flex-col">
         {SHORTCUTS.map(({ to, label, icon: Icon }) => (
-          <button key={to} type="button" onClick={() => go(to)} className="flex items-center gap-3 rounded-md px-2 py-2 text-left text-sm hover:bg-muted">
+          <Button key={to} variant="ghost" onClick={() => go(to)} className="justify-start gap-3 px-2 font-normal">
             <Icon className="size-4 text-muted-foreground" /> {label}
-          </button>
+          </Button>
         ))}
         {openPhoneLink && (
-          <button type="button" onClick={openPhoneLink} className="flex items-center gap-3 rounded-md px-2 py-2 text-left text-sm hover:bg-muted">
+          <Button variant="ghost" onClick={openPhoneLink} className="justify-start gap-3 px-2 font-normal">
             <Link2 className="size-4 text-muted-foreground" /> Open Phone Link
-          </button>
+          </Button>
         )}
       </nav>
       <div className="flex flex-col gap-1">
@@ -110,10 +121,10 @@ function ConnectedPhone({ model, online, phoneLink, onClose, onHelp, openPhoneLi
           const num = c.phoneE164 ?? c.phoneRaw;
           return (
             <div key={c.id} className="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-muted">
-              <button type="button" onClick={() => go(`/calls/${c.id}`)} className="flex min-w-0 flex-1 flex-col text-left">
-                <span className="truncate text-sm font-medium">{c.contactName || c.lead?.name || num || "Unknown"}</span>
+              <Button variant="ghost" onClick={() => go(`/calls/${c.id}`)} className="h-auto min-h-0 min-w-0 flex-1 flex-col items-start gap-0 whitespace-normal p-0 text-left font-normal hover:bg-transparent">
+                <span className="w-full truncate text-sm font-medium">{c.contactName || c.lead?.name || num || "Unknown"}</span>
                 <span className="text-xs text-muted-foreground">{DIRECTION_LABEL[c.direction]} · {ago(c.startedAt)}</span>
-              </button>
+              </Button>
               {num && (
                 <Button size="icon" variant="ghost" aria-label={`Call ${num}`} onClick={() => { onClose(); void dialer.call(num, c.contactName ?? undefined); }}>
                   <Phone className="size-4" />
@@ -123,9 +134,9 @@ function ConnectedPhone({ model, online, phoneLink, onClose, onHelp, openPhoneLi
           );
         })}
       </div>
-      <button type="button" onClick={onHelp} className="self-center text-xs text-muted-foreground underline-offset-2 hover:underline">
+      <Button variant="link" size="sm" onClick={onHelp} className="self-center text-xs text-muted-foreground">
         Setup help
-      </button>
+      </Button>
     </div>
   );
 }
@@ -163,12 +174,11 @@ export function PhoneStatusCard() {
 
   return (
     <>
-      <button
-        type="button"
+      <Tip content={p.model ? `${p.model}${p.appVersion ? ` · app ${p.appVersion}` : ""} · calls use its SIM` : undefined}><Button
+        variant="ghost"
         onClick={() => setOpen(true)}
         aria-label="Phone status. Open calling setup"
-        title={p.model ? `${p.model}${p.appVersion ? ` · app ${p.appVersion}` : ""} · calls use its SIM` : undefined}
-        className="flex w-full flex-col gap-1 rounded-lg bg-white/10 px-3 py-2 text-left text-xs outline-none hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-sidebar-ring"
+        className="h-auto w-full flex-col items-stretch gap-1 whitespace-normal rounded-lg bg-white/10 px-3 py-2 text-left text-xs font-normal hover:bg-white/15 hover:text-inherit focus-visible:ring-sidebar-ring"
       >
         <span className="flex items-center gap-2 font-medium text-white/90">
           <Smartphone aria-hidden className="size-4 shrink-0" />
@@ -179,7 +189,7 @@ export function PhoneStatusCard() {
           {phone.data && <Row label="Dial from laptop" value={connected ? "On" : "Off"} ok={connected} />}
           {d && installed !== undefined && <Row label="Phone Link" value={installed ? "Ready" : "Install"} ok={installed} />}
         </span>
-      </button>
+      </Button></Tip>
       <Dialog open={open} onOpenChange={setOpen}>
         {ready && !showSteps ? (
           <DialogContent className="max-w-sm">
@@ -197,20 +207,20 @@ export function PhoneStatusCard() {
           </DialogHeader>
           <div className="flex items-center gap-2 text-sm">
             {connected ? (
-              <CheckCircle2 className="size-4 text-green-700" />
+              <CheckCircle2 className="size-4 text-success-text" />
             ) : (
-              <XCircle className="size-4 text-amber-600" />
+              <XCircle className="size-4 text-warning-text" />
             )}
             {connected ? "Your phone is connected: Call dials on it straight away." : "Your phone isn't connected yet (see step 4 below)."}
           </div>
           {d && <div className="flex items-center gap-2 text-sm">
             {installed ? (
               <>
-                <CheckCircle2 className="size-4 text-green-700" /> Phone Link is installed
+                <CheckCircle2 className="size-4 text-success-text" /> Phone Link is installed
               </>
             ) : (
               <>
-                <XCircle className="size-4 text-amber-600" /> Phone Link isn't installed. Get it free from the Microsoft Store (search "Phone Link").
+                <XCircle className="size-4 text-warning-text" /> Phone Link isn't installed. Get it free from the Microsoft Store (search "Phone Link").
               </>
             )}
           </div>}

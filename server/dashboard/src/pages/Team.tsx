@@ -11,6 +11,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
+import { Tip } from "@/components/ui/tooltip";
 
 type Range = "today" | "7d" | "30d" | "custom";
 const RANGES: [Range, string][] = [
@@ -28,12 +30,10 @@ function Bar({ value, label }: { value: number | null; label: string }) {
   if (value == null) return <span className="text-muted-foreground">—</span>;
   const w = Math.max(0, Math.min(100, value));
   return (
-    <div className="flex min-w-28 items-center gap-2" title={label}>
-      <div className="h-2 flex-1 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={value} aria-valuemin={0} aria-valuemax={100} aria-label={label}>
-        <div className={`h-full rounded-full ${value >= 100 ? "bg-call" : "bg-primary"}`} style={{ width: `${w}%` }} />
-      </div>
+    <Tip content={label}><div className="flex min-w-28 items-center gap-2">
+      <Progress className="flex-1" value={w} aria-label={label} indicatorClassName={value >= 100 ? "bg-call" : undefined} />
       <span className="w-10 text-right text-xs tabular-nums">{value}%</span>
-    </div>
+    </div></Tip>
   );
 }
 
@@ -243,7 +243,7 @@ function LiveNow({ items }: { items: TeamStatsRow[] }) {
                   ? ["bg-call/50", "Phone online"]
                   : ["bg-muted-foreground/40", l.phoneLastSeenAt ? `Phone seen ${dayTimeFmt.format(new Date(l.phoneLastSeenAt))}` : "Phone not set up"];
           return (
-            <li key={r.user.id} className="flex items-center gap-2 rounded-md border p-2 text-sm">
+            <Card asChild className="flex-row items-center gap-2 rounded-md p-2 text-sm shadow-none"><li key={r.user.id}>
               <span className={`size-2.5 shrink-0 rounded-full ${dot}`} aria-hidden />
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium">{personName(r.user)}</div>
@@ -252,10 +252,10 @@ function LiveNow({ items }: { items: TeamStatsRow[] }) {
                   {r.lastCallAt ? ` · last call ${timeFmt.format(new Date(r.lastCallAt))}` : ""}
                 </div>
               </div>
-              <span className="text-xs tabular-nums text-muted-foreground" title="Out / In / Missed">
+              <Tip content="Out / In / Missed"><span className="text-xs tabular-nums text-muted-foreground">
                 {r.outgoing}/{r.incoming}/<span className={r.missed ? "text-overdue" : ""}>{r.missed}</span>
-              </span>
-            </li>
+              </span></Tip>
+            </li></Card>
           );
         })}
       </ul>

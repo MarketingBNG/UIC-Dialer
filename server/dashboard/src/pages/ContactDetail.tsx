@@ -7,6 +7,7 @@ import { CONTACT_STATUS_LABEL, OUTCOME_LABEL, formatDuration, formatWhen, fromLo
 import { CallButton } from "../dialer";
 import { MessageCard } from "../components/MessageCard";
 import { OutcomeChip } from "../components/Outcomes";
+import { CrmSyncLine, LeadFields, sameTags } from "../components/LeadFields";
 import { ArrowLeft, Ban, CalendarClock, MessageCircle, Pencil, Save, StickyNote, Undo2 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -84,6 +85,7 @@ export function ContactDetailPage() {
           <Timeline items={timeline} contactId={contact.id} />
         </div>
         <div id="message-card" className="space-y-2">
+          <LeadCard key={JSON.stringify([contact.leadStatus, contact.tags])} contact={contact} />
           <MessageCard contact={contact} />
           {contact.source && (
             <p className="text-xs text-muted-foreground">
@@ -100,6 +102,36 @@ export function ContactDetailPage() {
         </SheetContent>
       </Sheet>
     </>
+  );
+}
+
+/** Lead status + tags, saved together; both sync to Zoho. */
+function LeadCard({ contact }: { contact: Contact }) {
+  const qc = useQueryClient();
+  const [leadStatus, setLeadStatus] = useState<string | null>(contact.leadStatus ?? null);
+  const [tags, setTags] = useState<string[]>(contact.tags ?? []);
+  const save = useMutation({
+    mutationFn: (body: ContactPatch) => api(`/api/contacts/${contact.id}`, { method: "PATCH", body }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["contact", contact.id] });
+      void qc.invalidateQueries({ queryKey: ["contacts"] });
+    },
+  });
+  const body: ContactPatch = {};
+  if (leadStatus !== (contact.leadStatus ?? null)) body.leadStatus = leadStatus;
+  if (!sameTags(tags, contact.tags ?? [])) body.tags = tags;
+  const dirty = Object.keys(body).length > 0;
+  return (
+    <Card className="space-y-3 p-4" aria-label="Lead">
+      <LeadFields idPrefix="ct" leadStatus={leadStatus} tags={tags} onLeadStatus={setLeadStatus} onTags={setTags} disabled={save.isPending} />
+      <FormError error={save.error} />
+      {dirty && (
+        <Button size="sm" className="w-full" disabled={save.isPending} onClick={() => save.mutate(body)}>
+          <Save /> {save.isPending ? "Saving…" : "Save lead"}
+        </Button>
+      )}
+      <CrmSyncLine crm={contact.crm} />
+    </Card>
   );
 }
 
@@ -458,7 +490,7 @@ function Meta({ when, user }: { when: string; user: { name: string | null; email
 }
 
 function Summary({ text }: { text: string | null }) {
-  return text ? <p className="mt-1 whitespace-pre-line text-sm text-slate-700">{text}</p> : null;
+  return text ? <p className="mt-1 whitespace-pre-line text-sm text-foreground">{text}</p> : null;
 }
 
 function CallEntry({ item }: { item: Extract<TimelineItem, { kind: "call" }> }) {

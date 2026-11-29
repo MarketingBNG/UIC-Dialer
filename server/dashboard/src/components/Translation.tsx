@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Progress } from "@/components/ui/progress";
 import { useMe } from "../App";
 import { ErrorBox, Spinner } from "../ui";
 
@@ -51,16 +52,7 @@ function Usage({ u }: { u: TranslationUsage }) {
         </span>
         <span className="font-medium tabular-nums">{u.pct}% used</span>
       </div>
-      <div
-        className="relative mt-2 h-3 overflow-hidden rounded-full bg-muted"
-        role="progressbar"
-        aria-label="Claude translation spend"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={bar}
-      >
-        <div className={`absolute inset-y-0 left-0 ${tone}`} style={{ width: `${bar}%` }} />
-      </div>
+      <Progress className="mt-2 h-3" value={bar} aria-label="Claude translation spend" indicatorClassName={tone} />
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-4">
         <dt className="text-muted-foreground">Calls translated</dt>
         <dd className="tabular-nums">{u.translatedThisMonth}</dd>

@@ -278,7 +278,7 @@ function EditUserDialog({ user, isSelf, onClose }: { user: User; isSelf: boolean
           <Switch id="eu-active" checked={active} disabled={isSelf} onCheckedChange={setActive} />
         </div>
         {isSelf && <Hint>You can't change your own role or deactivate yourself.</Hint>}
-        {!active && user.active && <Hint className="text-amber-700">Deactivating signs this user out on all phones right away.</Hint>}
+        {!active && user.active && <Hint className="text-warning-text">Deactivating signs this user out on all phones right away.</Hint>}
         <div>
           <Label htmlFor="eu-numbers">
             Excluded numbers, one per line

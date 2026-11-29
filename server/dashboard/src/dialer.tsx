@@ -1,7 +1,8 @@
 import { toast } from "sonner";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { ApiError, api, type OutcomeDto } from "./api";
+import { ApiError, api, type ContactPage, type OutcomeDto } from "./api";
+import { LeadFields, sameTags } from "./components/LeadFields";
 import { dialOnPhone } from "./remoteDial";
 import { RING_EVENT } from "./components/IncomingCall";
 import { fromLocalInput } from "./format";
@@ -26,6 +27,7 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { FormError } from "./ui";
+import { Tip } from "@/components/ui/tooltip";
 
 /** "Pick a day" buttons in the outcome dialog: label and days from today. */
 const DAY_PICKS: [string, number][] = [["Tomorrow", 1], ["2 days", 2], ["3 days", 3], ["4 days", 4], ["7 days", 7], ["10 days", 10]];
@@ -353,6 +355,26 @@ function OutcomeDialog({
     onNote(v);
   };
   const prompt = picked ? datePrompt(picked) : null;
+  // The contact's current lead status and tags (if it exists), so the pickers start from them.
+  const digits = call.phone.replace(/\D/g, "").slice(-10);
+  const existing = useQuery({
+    queryKey: ["contacts", "by-phone", call.phone],
+    queryFn: () => api<ContactPage>(`/api/contacts?limit=5&q=${encodeURIComponent(call.phone)}`),
+    select: (d) => d.items.find((x) => x.phoneE164.replace(/\D/g, "").endsWith(digits)) ?? null,
+    enabled: open && digits.length >= 6,
+    staleTime: 60_000,
+  });
+  const before = { leadStatus: existing.data?.leadStatus ?? null, tags: existing.data?.tags ?? [] };
+  const [lead, setLead] = useState<{ leadStatus: string | null; tags: string[] } | null>(null);
+  const shown = lead ?? before;
+  /** Only what the rep changed, so an untouched picker never clears the contact's values. */
+  const leadChanges = () => {
+    if (!lead) return {};
+    const out: { leadStatus?: string | null; tags?: string[] } = {};
+    if (lead.leadStatus !== before.leadStatus) out.leadStatus = lead.leadStatus;
+    if (!sameTags(lead.tags, before.tags)) out.tags = lead.tags;
+    return out;
+  };
   const save = useMutation({
     mutationFn: ({ o, followUpAt }: { o: OutcomeDto; followUpAt?: string }) =>
       api("/api/activities", {
@@ -368,6 +390,7 @@ function OutcomeDialog({
           followUpAt: datePrompt(o) ? followUpAt : undefined,
           callListItemId: call.callListItemId,
           occurredAt: new Date(call.at).toISOString(),
+          ...leadChanges(),
         },
       }),
     onSuccess: () => {
@@ -416,6 +439,14 @@ function OutcomeDialog({
           <Label htmlFor="oc-note">Note (optional)</Label>
           <Textarea id="oc-note" rows={3} maxLength={2000} placeholder="What was said, next step…" value={note} disabled={save.isPending} onChange={(e) => setNote(e.target.value.slice(0, 2000))} />
         </div>
+        <LeadFields
+          idPrefix="oc"
+          leadStatus={shown.leadStatus}
+          tags={shown.tags}
+          onLeadStatus={(v) => setLead({ ...shown, leadStatus: v })}
+          onTags={(v) => setLead({ ...shown, tags: v })}
+          disabled={save.isPending || existing.isFetching}
+        />
         {!picked ? (
           <fieldset>
             <legend className="sr-only">Outcome</legend>
@@ -562,11 +593,10 @@ export function CallButton({
   const { call } = useDialer();
   if (!phone) return null;
   return (
-    <Button
+    <Tip content={`Call ${phone} on your phone`}><Button
       variant={variant ?? "outline"}
       size={size}
       className={className}
-      title={`Call ${phone} on your phone`}
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -575,6 +605,6 @@ export function CallButton({
     >
       <Phone aria-hidden />
       <span>{text}</span>
-    </Button>
+    </Button></Tip>
   );
 }

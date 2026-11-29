@@ -13,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Tip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { Empty, ErrorBox, PageHeader, Pill, ScorePill, Spinner, TalkTag, ViaTag } from "../ui";
 
@@ -215,7 +215,6 @@ export function CallsPage() {
     void calls.fetchNextPage({ cancelRefetch: false }).then((r) => { if (!r.isError) setPage(page + 1); });
   };
 
-
   const clear = () => {
     setQ("");
     setCustomDates(false);
@@ -243,13 +242,10 @@ export function CallsPage() {
     !whenLabel && get("to") && { key: "to", label: `To ${get("to")}`, clear: () => set("to", "") },
   ].filter(Boolean) as { key: string; label: string; clear: () => void }[];
 
-  // The label sits inside each control so it reads "Show: Answered", "When: Today".
-  const pickerWrap = (on: boolean) =>
-    cn(
-      "flex min-h-11 items-center rounded-md border pl-3 text-sm focus-within:ring-2 focus-within:ring-ring",
-      on ? "border-primary bg-primary-soft text-primary" : "bg-card",
-    );
-  const pickerSelect = "min-h-11 cursor-pointer bg-transparent pl-1 pr-2 font-medium outline-none disabled:cursor-not-allowed disabled:opacity-60";
+  // shadcn Label + NativeSelect; a picker that's narrowing the list is tinted so it stands out.
+  const pickerWrap = "flex items-center gap-2";
+  const picker = (on: boolean) =>
+    cn("w-auto [&_select]:min-h-11 [&_select]:font-medium", on && "[&_select]:border-primary [&_select]:bg-primary-soft [&_select]:text-primary");
 
   return (
     <>
@@ -265,35 +261,35 @@ export function CallsPage() {
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <label className={pickerWrap(showKey !== "all")}>
-            <span className="text-muted-foreground">Show:</span>
-            <select className={pickerSelect} value={showKey} onChange={(e) => pickShow(e.target.value)}>
+          <div className={pickerWrap}>
+            <Label htmlFor="f-show" className="text-muted-foreground">Show</Label>
+            <NativeSelect id="f-show" className={picker(showKey !== "all")} value={showKey} onChange={(e) => pickShow(e.target.value)}>
               {SHOW_OPTS.map((o) => (
                 <option key={o.key} value={o.key}>
                   {o.label}
                 </option>
               ))}
-            </select>
-          </label>
-          <label className={pickerWrap(!!dirKey)} title={dirLocked ? `${SHOW_LABEL[showKey]} already picks the direction` : undefined}>
-            <span className="text-muted-foreground">Direction:</span>
-            <select className={pickerSelect} value={dirKey} disabled={dirLocked} onChange={(e) => set("direction", e.target.value)}>
+            </NativeSelect>
+          </div>
+          <Tip content={dirLocked ? `${SHOW_LABEL[showKey]} already picks the direction` : undefined}><div className={pickerWrap}>
+            <Label htmlFor="f-dir" className="text-muted-foreground">Direction</Label>
+            <NativeSelect id="f-dir" className={picker(!!dirKey)} value={dirKey} disabled={dirLocked} onChange={(e) => set("direction", e.target.value)}>
               <option value="">{dirLocked ? (showKey === "missed" ? "Incoming" : "Outgoing") : "All"}</option>
               <option value="INCOMING">Incoming</option>
               <option value="OUTGOING">Outgoing</option>
-            </select>
-          </label>
-          <label className={pickerWrap(whenKey !== "any")}>
-            <span className="text-muted-foreground">When:</span>
-            <select className={pickerSelect} value={whenKey} onChange={(e) => pickWhen(e.target.value)}>
+            </NativeSelect>
+          </div></Tip>
+          <div className={pickerWrap}>
+            <Label htmlFor="f-when" className="text-muted-foreground">When</Label>
+            <NativeSelect id="f-when" className={picker(whenKey !== "any")} value={whenKey} onChange={(e) => pickWhen(e.target.value)}>
               {PRESETS.map((p) => (
                 <option key={p.key} value={p.key}>
                   {p.label}
                 </option>
               ))}
               <option value="custom">Custom range…</option>
-            </select>
-          </label>
+            </NativeSelect>
+          </div>
           <Button variant="outline" className="min-h-11" aria-expanded={showFilters} aria-controls="filters" onClick={() => setShowFilters((s) => !s)}>
             <SlidersHorizontal /> More filters{moreCount ? ` (${moreCount})` : ""}
           </Button>
@@ -382,9 +378,9 @@ export function CallsPage() {
             {activeChips.map((c) => (
               <Badge key={c.key} variant="secondary" className="gap-1 py-1 pl-2.5 pr-1">
                 {c.label}
-                <button type="button" className="rounded-full p-0.5 hover:bg-muted-foreground/20" aria-label={`Remove ${c.label}`} onClick={c.clear}>
+                <Button variant="ghost" size="icon-sm" className="size-5 rounded-full hover:bg-muted-foreground/20" aria-label={`Remove ${c.label}`} onClick={c.clear}>
                   <X className="size-3.5" />
-                </button>
+                </Button>
               </Badge>
             ))}
             <Button variant="link" size="sm" onClick={clear}>
@@ -427,7 +423,7 @@ export function CallsPage() {
                 <ul className="space-y-2">
                   {g.items.map((c) => (
                     <li key={c.id}>
-                      <Link to={`/calls/${c.id}`} className="block rounded-xl border bg-card p-3 shadow-xs active:bg-muted">
+                      <Card asChild className="block p-3 active:bg-muted"><Link to={`/calls/${c.id}`}>
                         <div className="flex items-start justify-between gap-2">
                           <ContactCell c={c} />
                           <div className="flex shrink-0 items-center gap-1.5">
@@ -443,7 +439,7 @@ export function CallsPage() {
                           {manager && <span className="truncate">{personName(c.user)}</span>}
                           {c.score != null && <ScorePill score={c.score} />}
                         </div>
-                      </Link>
+                      </Link></Card>
                     </li>
                   ))}
                 </ul>
@@ -543,10 +539,10 @@ function ContactCell({ c, company }: { c: CallItem; company?: boolean }) {
   const number = c.phoneE164 || c.phoneRaw || "";
   return (
     <div className="flex min-w-0 items-start gap-2">
-      <span className={cn("mt-0.5 shrink-0 text-muted-foreground", c.direction === "MISSED" && "text-warning-text")} title={DIR_WORD[c.direction]}>
+      <Tip content={DIR_WORD[c.direction]}><span className={cn("mt-0.5 shrink-0 text-muted-foreground", c.direction === "MISSED" && "text-warning-text")}>
         {DIR_ICON[c.direction]}
         <span className="sr-only">{DIR_WORD[c.direction]}</span>
-      </span>
+      </span></Tip>
       <div className="min-w-0">
         <div className="truncate font-medium">{name || number || "Unknown number"}</div>
         {name && <div className="truncate text-xs text-muted-foreground">{[number, company ? c.lead?.company : null].filter(Boolean).join(" · ")}</div>}

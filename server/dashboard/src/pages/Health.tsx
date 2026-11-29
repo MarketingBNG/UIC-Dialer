@@ -15,6 +15,8 @@ import { CircleCheck, RefreshCw, Smartphone, TriangleAlert } from "lucide-react"
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Tip } from "@/components/ui/tooltip";
 
 const STALE_MS = 24 * 3600_000;
 const GOOGLE_DIALER = "com.google.android.dialer";
@@ -107,16 +109,16 @@ export function HealthPage() {
                     {!d.revokedAt && d.callsWithoutRecordings && <Badge variant="danger">Calls but no recordings</Badge>}
                     {!d.revokedAt && d.fewRecordings && <Badge variant="warning">Missing most recordings</Badge>}
                     {!d.revokedAt && d.backlogFgsError && d.pendingCount > 0 && (
-                      <Badge variant="warning" title={`Android refused the upload notification (${d.backlogFgsError}). Older recordings upload in short bursts; opening the app speeds them up.`}>Slow background upload</Badge>
+                      <Tip content={`Android refused the upload notification (${d.backlogFgsError}). Older recordings upload in short bursts; opening the app speeds them up.`}><Badge variant="warning">Slow background upload</Badge></Tip>
                     )}
                     {!d.revokedAt && d.sims?.some((x) => x.isNew) && <Badge variant="warning">New SIM</Badge>}
                   </div>
                 </div>
                 <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
                   <dt className="text-muted-foreground">Last seen</dt>
-                  <dd title={formatWhen(d.lastSeenAt)}>{ago(d.lastSeenAt, now)}</dd>
+                  <Tip content={formatWhen(d.lastSeenAt)}><dd>{ago(d.lastSeenAt, now)}</dd></Tip>
                   <dt className="text-muted-foreground">Last sync</dt>
-                  <dd title={formatWhen(d.lastSyncAt)}>{ago(d.lastSyncAt, now)}</dd>
+                  <Tip content={formatWhen(d.lastSyncAt)}><dd>{ago(d.lastSyncAt, now)}</dd></Tip>
                   <dt className="text-muted-foreground">Waiting to upload</dt>
                   <dd className={d.pendingCount > 0 ? "font-medium text-warning-text" : ""}>{d.pendingCount}</dd>
                   <dt className="text-muted-foreground">Free space</dt>
@@ -144,15 +146,15 @@ export function HealthPage() {
                   {d.defaultDialer && (
                     <>
                       <dt className="text-muted-foreground">Dialer</dt>
-                      <dd className="truncate" title={d.defaultDialer}>
+                      <Tip content={d.defaultDialer}><dd className="truncate">
                         {d.defaultDialer === GOOGLE_DIALER ? "Google Phone (recordings not readable)" : d.defaultDialer}
-                      </dd>
+                      </dd></Tip>
                     </>
                   )}
                   {isAdmin && d.autostartIntent && (
                     <>
                       <dt className="text-muted-foreground">Autostart screen</dt>
-                      <dd className="truncate" title={d.autostartIntent}>{d.autostartIntent.split("/")[0]}</dd>
+                      <Tip content={d.autostartIntent}><dd className="truncate">{d.autostartIntent.split("/")[0]}</dd></Tip>
                     </>
                   )}
                   {d.revokedAt && (
@@ -178,8 +180,9 @@ export function HealthPage() {
       <ComputersPanel isAdmin={isAdmin} />
 
       {isAdmin && (
-        <details className="mt-4 rounded-xl border bg-card p-4" open={hash === "#fireflies" || hash === "#translation"}>
-          <summary className="cursor-pointer font-medium">Technical details</summary>
+        <Collapsible className="mt-4 rounded-xl border bg-card p-4" defaultOpen={hash === "#fireflies" || hash === "#translation"}>
+          <CollapsibleTrigger className="cursor-pointer font-medium">Technical details</CollapsibleTrigger>
+<CollapsibleContent>
           <div className="mt-4">
             {stats.data && <TechDetails s={stats.data} />}
             <FirefliesPanel />
@@ -188,7 +191,8 @@ export function HealthPage() {
               Catch-up jobs and the test alert are in <Link to="/settings/advanced" className="underline">Settings, Advanced</Link>.
             </p>
           </div>
-        </details>
+        </CollapsibleContent>
+</Collapsible>
       )}
 
       <AlertDialog
@@ -404,9 +408,9 @@ function ClientErrors({ isAdmin }: { isAdmin: boolean }) {
                 <span className="font-medium">{e.user.name}</span>
                 <Badge variant="outline">{e.device ?? SOURCE_LABEL[e.source]}</Badge>
                 <span className="font-mono text-xs">{e.kind}</span>
-                <span className="ml-auto text-xs text-muted-foreground" title={formatWhen(e.createdAt)}>
+                <Tip content={formatWhen(e.createdAt)}><span className="ml-auto text-xs text-muted-foreground">
                   {ago(e.createdAt)}
-                </span>
+                </span></Tip>
               </div>
               {isAdmin && e.message && <p className="mt-0.5 break-words text-muted-foreground">{e.message}</p>}
             </li>

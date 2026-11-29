@@ -110,7 +110,7 @@ export function MessageCard({ contact }: { contact: Contact }) {
         <Button variant="call" className="w-full" disabled={!text.trim() || (channel === "WHATSAPP" && !wa) || log.isPending} onClick={send}>
           <Send /> {channel === "WHATSAPP" ? "Open in WhatsApp" : "Open in SMS app"}
         </Button>
-        {log.isSuccess && <p className="text-sm text-emerald-700">Logged on the timeline.</p>}
+        {log.isSuccess && <p className="text-sm text-success-text">Logged on the timeline.</p>}
         <FormError error={log.error ? `Opened, but not logged: ${log.error.message}` : null} />
       </CardContent>
     </Card>

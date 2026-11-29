@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { api, qs, type FieldMap, type LeadEventDto, type LeadSourceDto } from "../../api";
 import { useMe } from "../../App";
@@ -224,13 +225,15 @@ function TokenDialog({ source, onClose }: { source: WithToken; onClose: () => vo
           </Alert>
           <CopyBox label="Address" value={source.webhookUrl} />
           <CopyBox label="Token" value={source.token} />
-          <details className="rounded-lg border p-3">
-            <summary className="cursor-pointer text-sm font-medium">Advanced (for developers)</summary>
+          <Collapsible className="rounded-lg border p-3">
+            <CollapsibleTrigger className="cursor-pointer text-sm font-medium">Advanced (for developers)</CollapsibleTrigger>
+<CollapsibleContent>
             <div className="mt-3 space-y-3">
               <CopyBox label="Example" value={curl} />
               <Hint>Send the token as a Bearer header or an X-UIC-Lead-Token header. Tokens in the URL are refused, because URLs end up in logs.</Hint>
             </div>
-          </details>
+          </CollapsibleContent>
+</Collapsible>
         </div>
         <DialogFooter>
           <Button onClick={onClose}>Done</Button>
@@ -271,8 +274,9 @@ function SourceDialog({ initial, onClose, onSaved }: { initial: LeadSourceDto | 
             <Input id="ls-name" maxLength={60} placeholder="Website, Facebook, IndiaMART…" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <UserMultiSelect label="Give these leads to (none picked = all reps, in turn)" users={users.items} value={pool} onChange={setPool} />
-          <details className="rounded-lg border p-3" open={FIELDS.some((f) => !!map[f.key])}>
-            <summary className="cursor-pointer text-sm font-medium">Advanced (for developers)</summary>
+          <Collapsible className="rounded-lg border p-3" defaultOpen={FIELDS.some((f) => !!map[f.key])}>
+            <CollapsibleTrigger className="cursor-pointer text-sm font-medium">Advanced (for developers)</CollapsibleTrigger>
+<CollapsibleContent>
           <fieldset className="mt-3">
             <legend className="mb-1.5 text-sm font-medium text-foreground">Field names (optional)</legend>
             <Hint className="mb-2 mt-0">JSON keys in the posted lead; dot paths like data.mobile work. Leave empty to use the usual names.</Hint>
@@ -287,7 +291,8 @@ function SourceDialog({ initial, onClose, onSaved }: { initial: LeadSourceDto | 
               ))}
             </div>
           </fieldset>
-          </details>
+          </CollapsibleContent>
+</Collapsible>
           <div className="flex min-h-11 items-center gap-2">
             <Checkbox id="ls-active" checked={active} onCheckedChange={(v) => setActive(v === true)} />
             <Label htmlFor="ls-active" className="mb-0 cursor-pointer">

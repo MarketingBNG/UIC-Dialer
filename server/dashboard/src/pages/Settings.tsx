@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Save } from "lucide-react";
+import { Check, Plus, Save, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import { toast } from "sonner";
@@ -10,6 +10,9 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { tabLinkClass, tabsListClass } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { api, type DeviceConfig, type Settings } from "../api";
 import { MaintenanceJobs } from "../components/MaintenanceJobs";
@@ -113,6 +116,9 @@ function LeadsTab() {
       <Section id="lead-sources">
         <LeadSourcesTab />
       </Section>
+      <Section id="lead-tags">
+        <LeadTags />
+      </Section>
       <Section id="dnc">
         <DncTab />
       </Section>
@@ -120,6 +126,73 @@ function LeadsTab() {
         <PersonalCalls />
       </Section>
     </>
+  );
+}
+
+/** The tags reps may pick on a lead. Each add/remove saves the whole list. */
+function LeadTags() {
+  const qc = useQueryClient();
+  const settings = useSettings();
+  const [draft, setDraft] = useState("");
+  const tags = settings.data?.lead?.allowedTags ?? [];
+  const save = useMutation({
+    mutationFn: (allowedTags: string[]) => api<{ allowedTags: string[] }>("/api/settings/lead-tags", { method: "PUT", body: { allowedTags } }),
+    onSuccess: (data) => {
+      setDraft("");
+      qc.setQueryData<Settings>(["settings"], (s) => (s?.lead ? { ...s, lead: { ...s.lead, allowedTags: data.allowedTags } } : s));
+      void qc.invalidateQueries({ queryKey: ["lead-options"] });
+    },
+  });
+  const add = () => {
+    const t = draft.trim();
+    if (!t) return;
+    if (tags.some((x) => x.toLowerCase() === t.toLowerCase())) return setDraft("");
+    save.mutate([...tags, t]);
+  };
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Lead tags</CardTitle>
+        <CardDescription>Tags reps can put on a lead. They sync to Zoho.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {settings.isPending ? (
+          <Spinner label="Loading settings" />
+        ) : settings.isError ? (
+          <ErrorBox error={settings.error} onRetry={() => void settings.refetch()} />
+        ) : (
+          <>
+            <ul aria-label="Lead tags" className="flex flex-wrap gap-2">
+              {tags.map((t) => (
+                <li key={t}>
+                  <Badge variant="outline" className="gap-1 py-1 pl-2 pr-1 text-sm font-normal">
+                    {t}
+                    <Button variant="ghost" size="icon-sm" aria-label={`Remove ${t}`} disabled={save.isPending} className="size-5 text-muted-foreground" onClick={() => save.mutate(tags.filter((x) => x !== t))}>
+                      <X className="size-3.5" />
+                    </Button>
+                  </Badge>
+                </li>
+              ))}
+              {tags.length === 0 && <li className="text-sm text-muted-foreground">No tags yet.</li>}
+            </ul>
+            <form
+              className="flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                add();
+              }}
+            >
+              <Input aria-label="New tag" placeholder="New tag" maxLength={50} value={draft} onChange={(e) => setDraft(e.target.value)} className="max-w-64" />
+              <Button type="submit" variant="outline" disabled={save.isPending || !draft.trim() || tags.length >= 100}>
+                <Plus /> Add
+              </Button>
+            </form>
+            <Hint>Removing a tag here doesn't take it off leads that already have it.</Hint>
+            <FormError error={save.error} />
+          </>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -172,8 +245,9 @@ function PersonalCalls() {
 function AdvancedTab() {
   const settings = useSettings();
   return (
-    <details className="rounded-xl border bg-card p-4">
-      <summary className="cursor-pointer font-medium">Show advanced settings</summary>
+    <Collapsible className="rounded-xl border bg-card p-4">
+      <CollapsibleTrigger className="cursor-pointer font-medium">Show advanced settings</CollapsibleTrigger>
+<CollapsibleContent>
       <p className="mt-1 text-sm text-muted-foreground">Change only if recordings are not uploading.</p>
       <div className="mt-4">
         {settings.isPending ? (
@@ -194,7 +268,8 @@ function AdvancedTab() {
           </>
         )}
       </div>
-    </details>
+    </CollapsibleContent>
+</Collapsible>
   );
 }
 
@@ -319,19 +394,19 @@ function DeviceConfigForm({ initial }: { initial: DeviceConfig }) {
             <p id="s-net-label" className="mb-1.5 text-sm font-medium text-foreground">
               Upload calls on
             </p>
-            <div role="radiogroup" aria-labelledby="s-net-label" className="flex flex-wrap gap-2">
+            <ToggleGroup type="single" aria-labelledby="s-net-label" value={form.liveNetwork} onValueChange={(v) => v && set("liveNetwork", v as typeof form.liveNetwork)}>
               {(
                 [
                   ["any", "Any network"],
                   ["wifi", "Wi-Fi only"],
                 ] as const
               ).map(([v, l]) => (
-                <Button key={v} role="radio" aria-checked={form.liveNetwork === v} variant={form.liveNetwork === v ? "secondary" : "outline"} className={cn("min-h-11", form.liveNetwork === v && "ring-2 ring-primary")} onClick={() => set("liveNetwork", v)}>
+                <ToggleGroupItem key={v} value={v} className="min-h-11">
                   {form.liveNetwork === v && <Check aria-hidden />}
                   {l}
-                </Button>
+                </ToggleGroupItem>
               ))}
-            </div>
+            </ToggleGroup>
           </div>
 
           <div className="divide-y">
@@ -355,13 +430,13 @@ function DeviceConfigForm({ initial }: { initial: DeviceConfig }) {
             <p id="s-par-label" className="mb-1.5 text-sm font-medium text-foreground">
               Uploads at the same time
             </p>
-            <div role="radiogroup" aria-labelledby="s-par-label" className="flex gap-2">
+            <ToggleGroup type="single" aria-labelledby="s-par-label" value={String(form.maxParallelUploads)} onValueChange={(v) => v && set("maxParallelUploads", Number(v))}>
               {[1, 2, 3, 4].map((n) => (
-                <Button key={n} role="radio" aria-checked={form.maxParallelUploads === n} variant={form.maxParallelUploads === n ? "default" : "outline"} className="size-11" onClick={() => set("maxParallelUploads", n)}>
+                <ToggleGroupItem key={n} value={String(n)} className="size-11 px-0">
                   {n}
-                </Button>
+                </ToggleGroupItem>
               ))}
-            </div>
+            </ToggleGroup>
             <Hint>Phones with little memory always upload one at a time.</Hint>
           </div>
 

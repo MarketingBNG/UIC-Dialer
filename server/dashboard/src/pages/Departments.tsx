@@ -5,9 +5,10 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { api, type Role, type User } from "../api";
 import { useMe } from "../App";
-import { ErrorBox, PageHeader, Spinner } from "../ui";
+import { ConfirmDialog, ErrorBox, PageHeader, Spinner } from "../ui";
 
 /**
  * Departments board: drag people between departments. A department is the user's team; its head is a MANAGER
@@ -42,6 +43,7 @@ export function DepartmentsPage() {
   const [extra, setExtra] = useState<string[]>([]);
   const [newName, setNewName] = useState("");
   const [over, setOver] = useState<string | null>(null);
+  const [confirmAdmin, setConfirmAdmin] = useState<{ u: User; spot: Spot } | null>(null);
 
   const move = useMutation({
     mutationFn: ({ u, spot }: { u: User; spot: Spot }) => api<User>(`/api/users/${u.id}`, { method: "PATCH", body: placement(u, spot) }),
@@ -77,7 +79,10 @@ export function DepartmentsPage() {
       toast.error("You can't change your own role. Ask another admin.");
       return;
     }
-    if (spot.kind === "admins" && !window.confirm(`Make ${u.name || u.email} an admin? Admins see every department's calls.`)) return;
+    if (spot.kind === "admins") {
+      setConfirmAdmin({ u, spot });
+      return;
+    }
     move.mutate({ u, spot });
   };
 
@@ -134,6 +139,17 @@ export function DepartmentsPage() {
           );
         })}
       </div>
+      <ConfirmDialog
+        open={!!confirmAdmin}
+        title={`Make ${confirmAdmin?.u.name || confirmAdmin?.u.email || "this person"} an admin?`}
+        body="Admins see every department's calls."
+        confirmLabel="Make admin"
+        onClose={() => setConfirmAdmin(null)}
+        onConfirm={() => {
+          if (confirmAdmin) move.mutate(confirmAdmin);
+          setConfirmAdmin(null);
+        }}
+      />
     </>
   );
 }
@@ -233,9 +249,9 @@ function PersonCard({ user, depts, onPick }: { user: User; depts: string[]; onPi
         <div className="truncate text-sm font-medium">{user.name || user.email}</div>
         {user.name && <div className="truncate text-xs text-muted-foreground">{user.email}</div>}
       </div>
-      <select
+      <NativeSelect
         aria-label={`Move ${user.name || user.email} to`}
-        className="h-8 max-w-28 shrink-0 rounded-md border bg-background px-1 text-xs"
+        className="w-auto max-w-32 shrink-0 [&_select]:min-h-8 [&_select]:text-xs"
         value=""
         onChange={(e) => {
           const v = e.target.value;
@@ -255,7 +271,7 @@ function PersonCard({ user, depts, onPick }: { user: User; depts: string[]; onPi
         ))}
         <option value="unassigned">No department</option>
         <option value="admins">Admins</option>
-      </select>
+      </NativeSelect>
     </div>
   );
 }

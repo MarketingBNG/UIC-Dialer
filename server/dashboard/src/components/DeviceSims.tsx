@@ -46,7 +46,7 @@ function SimRow({ deviceId, sim, isAdmin }: { deviceId: string; sim: DeviceSim; 
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <span className="text-muted-foreground">{name}</span>
-      <span className={sim.number ? "font-medium tabular-nums" : "text-amber-700"}>{sim.number ?? "Number not set"}</span>
+      <span className={sim.number ? "font-medium tabular-nums" : "text-warning-text"}>{sim.number ?? "Number not set"}</span>
       {sim.numberSetBy && <span className="text-xs text-muted-foreground">({SET_BY[sim.numberSetBy] ?? sim.numberSetBy})</span>}
       {sim.isNew && <Badge variant="amber">New SIM</Badge>}
       {isAdmin && (
