@@ -290,15 +290,13 @@ export class CrmSync {
     // Linked record: keep the one we already used, so re-syncs update the same Call / Note.
     let module = call.crmRecordModule as ZohoModule | null;
     let record: { id: string; name: string } | null = module && call.crmRecordId ? { id: call.crmRecordId, name: "" } : null;
-    // Dialed from UIC on purpose, so it's a business number: an unknown one becomes a Zoho Lead.
-    const fromDialer = call.via === "LAPTOP" || call.via === "APP";
     if (!record) {
       const phone = call.phoneE164 ?? call.phoneRaw;
       const m = phone ? await matchRecord(this.client, phone) : null;
       if (m) {
         module = m.module;
         record = { id: m.record.id, name: recordName(m.record) };
-      } else if (phone && (this.o.createUnknownLeads || fromDialer)) {
+      } else if (phone && this.o.createUnknownLeads) { // off for now: unknown numbers are "not in Zoho"
         module = "Leads";
         const name = call.contactName?.trim() || phone;
         const id = await this.client.create("Leads", { Last_Name: name, Phone: call.phoneE164 ?? phone, Lead_Source: LEAD_SOURCE });

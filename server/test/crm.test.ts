@@ -318,6 +318,11 @@ describe("CrmSync", () => {
     expect(ready).toContain(old.id);
     expect(ready).not.toContain(tooOld.id);
 
+    // Lead creation for unknown numbers is off by default, even for dialer calls.
+    expect((await sync.syncCall(dialed.id)).status).toBe("NO_MATCH");
+    expect(f.writes("/Leads")).toHaveLength(0);
+    await t.db.call.update({ where: { id: dialed.id }, data: { crmStatus: null, crmSyncedAt: null, crmQueuedAt: new Date() } });
+    sync = new CrmSync(t.db, client(f), { publicUrl: "https://rec.example.com", summarizeEnabled: false, createUnknownLeads: true });
     expect((await sync.syncCall(dialed.id)).status).toBe("SYNCED");
     expect(f.writes("/Leads")[0]!.body.data[0]).toMatchObject({ Phone: "+919822222222", Lead_Source: "UIC Dialer" });
     expect(f.writes("/Calls")[0]!.body.data[0].Subject).toContain("(not answered)");
