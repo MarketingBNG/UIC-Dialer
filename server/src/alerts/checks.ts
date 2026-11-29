@@ -232,6 +232,15 @@ export async function runChecks(db: Db, storage: LocalStorage, send: AlertSender
 }
 
 /** Starts the 5-minute alert loop (main.ts only). Returns a stop function. */
+/** Without Cliq there are no alerts, but the nightly repairs must still run. */
+export function startRepairLoop(db: Db, onError: (err: unknown) => void, log: (msg: string) => void, misattached?: Parameters<typeof nightlyDedupe>[3]): () => void {
+  const tick = () => void nightlyDedupe(db, log, new Date(), misattached).catch(onError);
+  const timer = setInterval(tick, CHECK_INTERVAL_MS);
+  timer.unref();
+  tick();
+  return () => clearInterval(timer);
+}
+
 export function startAlertLoop(
   db: Db,
   storage: LocalStorage,

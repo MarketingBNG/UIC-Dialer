@@ -56,7 +56,7 @@ const schema = z.object({
   // wrong Zoho Calls/Notes. Off until reviewed; also needs CLIQ_WEBHOOK_URL (the nightly loop) and Zoho for synced rows.
   REPAIR_MISATTACHED: z
     .enum(["true", "false", "1", "0", ""])
-    .default("false")
+    .default("true")
     .transform((v) => v === "true" || v === "1"),
 
   // Queue an English translation job after every transcript (worker needs ANTHROPIC_API_KEY to run them).

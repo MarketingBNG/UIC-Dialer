@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { cliqSender } from "./alerts/cliq.js";
-import { startAlertLoop } from "./alerts/checks.js";
+import { startAlertLoop, startRepairLoop } from "./alerts/checks.js";
 import { buildApp } from "./app.js";
 import { createGoogleVerifier } from "./auth/google.js";
 import { DashboardOidc } from "./auth/oidc.js";
@@ -70,7 +70,9 @@ const stopAlerts = config.CLIQ_WEBHOOK_URL
       (m) => app.log.info(m),
       { enabled: config.REPAIR_MISATTACHED, region: config.DEFAULT_PHONE_REGION, zoho },
     )
-  : (app.log.warn("CLIQ_WEBHOOK_URL not set: alerts disabled"), () => {});
+  : (app.log.warn("CLIQ_WEBHOOK_URL not set: alerts disabled"),
+    startRepairLoop(db, (err) => app.log.error({ err }, "nightly repair failed"), (m) => app.log.info(m),
+      { enabled: config.REPAIR_MISATTACHED, region: config.DEFAULT_PHONE_REGION, zoho }));
 
 // Zoho CRM sync every minute (single instance); off when ZOHO_REFRESH_TOKEN is empty.
 // Global Zoho failures back the loop off (5 to 60 min) and raise one Cliq alert. Only messages are logged.
