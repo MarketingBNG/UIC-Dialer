@@ -238,6 +238,7 @@ export function startAlertLoop(
   send: AlertSender,
   onError: (err: unknown) => void,
   log: (msg: string) => void = () => {},
+  misattached?: Parameters<typeof nightlyDedupe>[3],
 ): () => void {
   let running = false;
   const tick = async () => {
@@ -246,7 +247,7 @@ export function startAlertLoop(
     try {
       await runChecks(db, storage, send);
       await dailyPhoneReport(db, send).catch(() => false);
-      await nightlyDedupe(db, log).catch(onError);
+      await nightlyDedupe(db, log, new Date(), misattached).catch(onError);
     } catch (err) {
       onError(err);
     } finally {

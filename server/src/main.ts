@@ -22,19 +22,16 @@ const oidc = config.GOOGLE_WEB_CLIENT_SECRET
   ? await DashboardOidc.create(config.GOOGLE_WEB_CLIENT_ID, config.GOOGLE_WEB_CLIENT_SECRET, config.PUBLIC_URL)
   : undefined;
 
-const crm = config.ZOHO_REFRESH_TOKEN
-  ? crmFromConfig(
-      db,
-      config,
-      new ZohoClient({
-        clientId: config.ZOHO_CLIENT_ID,
-        clientSecret: config.ZOHO_CLIENT_SECRET,
-        refreshToken: config.ZOHO_REFRESH_TOKEN,
-        accountsUrl: config.ZOHO_ACCOUNTS_URL,
-        apiUrl: config.ZOHO_API_URL,
-      }),
-    )
+const zoho = config.ZOHO_REFRESH_TOKEN
+  ? new ZohoClient({
+      clientId: config.ZOHO_CLIENT_ID,
+      clientSecret: config.ZOHO_CLIENT_SECRET,
+      refreshToken: config.ZOHO_REFRESH_TOKEN,
+      accountsUrl: config.ZOHO_ACCOUNTS_URL,
+      apiUrl: config.ZOHO_API_URL,
+    })
   : undefined;
+const crm = zoho ? crmFromConfig(db, config, zoho) : undefined;
 // Errors are logged through app.log once the app exists.
 let logCrmError: (err: unknown) => void = () => {};
 const crmLoop = crm
@@ -71,6 +68,7 @@ const stopAlerts = config.CLIQ_WEBHOOK_URL
   ? startAlertLoop(db, storage, cliqSender(config.CLIQ_WEBHOOK_URL, (m) => app.log.warn(m)), (err) =>
       app.log.error({ err }, "alert checks failed"),
       (m) => app.log.info(m),
+      { enabled: config.REPAIR_MISATTACHED, region: config.DEFAULT_PHONE_REGION, zoho },
     )
   : (app.log.warn("CLIQ_WEBHOOK_URL not set: alerts disabled"), () => {});
 

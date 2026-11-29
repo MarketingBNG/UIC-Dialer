@@ -1,4 +1,6 @@
 import type { Db } from "../db.js";
+import type { Prisma } from "../generated/prisma/client.js";
+import { type RepairOptions, repairMisattached } from "./misattached.js";
 
 /**
  * Nightly repair of "recording attached to the next call" duplicates (old Android app bug).
@@ -40,7 +42,7 @@ export async function findDuplicatePairs(db: Db, now = new Date()): Promise<Pair
   const since = new Date(now.getTime() - 30 * 24 * 3600_000);
   const rows = await db.$queryRaw<{ b: string; n: string; original_name: string | null; n_started_at: Date; n_duration_s: number | null }[]>`
     WITH cand AS (
-      SELECT b.id, b.user_id, b.started_at, b.original_name, right(regexp_replace(coalesce(b.phone_raw, ''), '\D', '', 'g'), 10) AS num
+      SELECT b.id, b.user_id, b.started_at, b.original_name, right(regexp_replace(coalesce(b.phone_raw, ''), '[^0-9]', '', 'g'), 10) AS num
       FROM calls b
       WHERE b.call_log_key IS NULL AND b.file_path IS NOT NULL AND b.status <> 'PENDING_UPLOAD' AND b.started_at > ${since}
         AND EXISTS (SELECT 1 FROM calls a WHERE a.user_id = b.user_id AND a.started_at = b.started_at AND a.id <> b.id AND a.call_log_key IS NOT NULL)
@@ -48,7 +50,7 @@ export async function findDuplicatePairs(db: Db, now = new Date()): Promise<Pair
       SELECT DISTINCT ON (c.id) c.id AS b, n.id AS n, c.original_name, n.started_at AS n_started_at, n.duration_s AS n_duration_s
       FROM cand c
       JOIN calls n ON n.user_id = c.user_id AND n.status = 'NO_RECORDING' AND n.id <> c.id
-        AND length(c.num) = 10 AND right(regexp_replace(coalesce(n.phone_raw, ''), '\D', '', 'g'), 10) = c.num
+        AND length(c.num) = 10 AND right(regexp_replace(coalesce(n.phone_raw, ''), '[^0-9]', '', 'g'), 10) = c.num
         AND n.started_at >= c.started_at - interval '15 minutes' AND n.started_at <= c.started_at - interval '1 second'
       ORDER BY c.id, n.started_at DESC
     )
@@ -67,6 +69,14 @@ async function repairPair(db: Db, b: string, n: string): Promise<boolean> {
       WHERE bb.id = ${b}::uuid AND bb.call_log_key IS NULL AND bb.status <> 'PENDING_UPLOAD' AND nn.status = 'NO_RECORDING'
       FOR UPDATE`;
     if (!ok.length) return false;
+    await moveOnto(tx, b, n);
+    return true;
+  });
+}
+
+
+/** Inside a transaction: recording row b takes over call-log row n's metadata (key, time, number) and n is deleted. */
+export async function moveOnto(tx: Prisma.TransactionClient, b: string, n: string) {
     await tx.$executeRaw`UPDATE activities SET call_id = ${b}::uuid WHERE call_id = ${n}::uuid`;
     await tx.$executeRaw`UPDATE dial_intents SET call_id = CASE WHEN EXISTS (SELECT 1 FROM dial_intents WHERE call_id = ${b}::uuid) THEN NULL ELSE ${b}::uuid END WHERE call_id = ${n}::uuid`;
     await tx.$executeRaw`DELETE FROM jobs WHERE call_id = ${n}::uuid`;
@@ -80,8 +90,6 @@ async function repairPair(db: Db, b: string, n: string): Promise<boolean> {
         contact_name = coalesce(n.contact_name, b.contact_name), via = coalesce(n.via, b.via), updated_at = now()
       FROM calls n WHERE b.id = ${b}::uuid AND n.id = ${n}::uuid`;
     await tx.$executeRaw`DELETE FROM calls WHERE id = ${n}::uuid`;
-    return true;
-  });
 }
 
 /** One repair pass (bounded, idempotent). */
@@ -98,7 +106,12 @@ export async function repairDuplicateRecordings(db: Db, now = new Date()) {
 }
 
 /** Runs the repair once per IST day after 02:00. Safe to call every few minutes. */
-export async function nightlyDedupe(db: Db, log: (msg: string) => void = () => {}, now = new Date()) {
+export async function nightlyDedupe(
+  db: Db,
+  log: (msg: string) => void = () => {},
+  now = new Date(),
+  misattached?: { enabled: boolean } & RepairOptions,
+) {
   const ist = new Date(now.getTime() + IST_MS);
   if (ist.getUTCHours() < 2) return null;
   const key = `dedupe:${ist.toISOString().slice(0, 10)}`;
@@ -106,5 +119,9 @@ export async function nightlyDedupe(db: Db, log: (msg: string) => void = () => {
   if (!count) return null;
   const r = await repairDuplicateRecordings(db, now);
   log(`duplicate recordings repair: found ${r.found}, fixed ${r.fixed}, skipped ${r.skipped}`);
+  if (misattached?.enabled) {
+    const m = await repairMisattached(db, { ...misattached, now });
+    log(`misattached recordings repair: ${JSON.stringify({ ...m, samples: undefined })}`);
+  }
   return r;
 }

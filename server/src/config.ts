@@ -52,6 +52,12 @@ const schema = z.object({
     .transform((v) => v === "true" || v === "1"),
 
   DEFAULT_PHONE_REGION: z.string().length(2).default("IN"),
+  // Nightly repair of recordings attached to the wrong call (src/calls/misattached.ts): rewrites calls and deletes the
+  // wrong Zoho Calls/Notes. Off until reviewed; also needs CLIQ_WEBHOOK_URL (the nightly loop) and Zoho for synced rows.
+  REPAIR_MISATTACHED: z
+    .enum(["true", "false", "1", "0", ""])
+    .default("false")
+    .transform((v) => v === "true" || v === "1"),
 
   // Queue an English translation job after every transcript (worker needs ANTHROPIC_API_KEY to run them).
   TRANSLATE_ENABLED: z
