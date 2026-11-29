@@ -17,6 +17,8 @@ export const CRM_RECENT_MS = 48 * 60 * MIN;
 /** With summaries on, wait this long after the transcript for the summary before syncing without it. */
 export const CRM_SUMMARY_WAIT_MS = 30 * MIN;
 export const CRM_MAX_ATTEMPTS = 8;
+/** A dialer call still waiting for its recording is logged without it after this long. */
+export const CRM_DIALER_SETTLE_MS = 2 * 60 * MIN;
 export const CRM_BATCH = 20;
 export const CRM_BACKFILL_DAYS = 30;
 /** How long a claimed call stays locked to this server (a crashed server frees it after this). */
@@ -128,31 +130,46 @@ export class CrmSync {
     return this.users.byEmail.get(email.toLowerCase());
   }
 
-  /** SQL condition for "ready to sync" (see docs/zoho-crm-setup.md "When calls sync"). */
+  /**
+   * SQL condition for "ready to sync" (see docs/zoho-crm-setup.md "When calls sync"):
+   * - transcribed calls (Call + transcript Note), as before;
+   * - calls placed from the UIC dialer (laptop or app) even without a recording: logged once the recording had
+   *   time to arrive (or there is none), and get their Note later when a transcript lands (SYNCED re-sync).
+   */
   private readySql(now: Date): Prisma.Sql {
     const recent = new Date(now.getTime() - CRM_RECENT_MS);
     const summaryCutoff = new Date(now.getTime() - CRM_SUMMARY_WAIT_MS);
+    const settled = new Date(now.getTime() - CRM_DIALER_SETTLE_MS);
     return Prisma.sql`
-      c."status" = 'TRANSCRIBED'
-      AND c."crm_attempts" < ${CRM_MAX_ATTEMPTS}
+      c."crm_attempts" < ${CRM_MAX_ATTEMPTS}
       AND (c."crm_next_attempt_at" IS NULL OR c."crm_next_attempt_at" <= ${now})
       AND (c."crm_locked_until" IS NULL OR c."crm_locked_until" <= ${now})
       AND NOT EXISTS (
         SELECT 1 FROM "jobs" j WHERE j."call_id" = c."id"
           AND j."kind" IN ('transcribe', 'translate', 'summarize')
           AND j."status" IN ('QUEUED', 'RUNNING', 'WAITING_BUDGET'))
-      AND (${!this.o.summarizeEnabled} OR t."summary" IS NOT NULL OR t."updated_at" <= ${summaryCutoff} OR c."crm_queued_at" IS NOT NULL)
-      AND (
-        c."crm_queued_at" IS NOT NULL
-        OR (c."crm_status" IS NULL AND t."updated_at" >= ${recent})
-        OR c."crm_status" = 'ERROR'
-        OR (c."crm_status" = 'SYNCED' AND t."updated_at" > c."crm_synced_at"))`;
+      AND ((
+        c."status" = 'TRANSCRIBED' AND t."call_id" IS NOT NULL
+        AND (${!this.o.summarizeEnabled} OR t."summary" IS NOT NULL OR t."updated_at" <= ${summaryCutoff} OR c."crm_queued_at" IS NOT NULL)
+        AND (
+          c."crm_queued_at" IS NOT NULL
+          OR (c."crm_status" IS NULL AND t."updated_at" >= ${recent})
+          OR c."crm_status" = 'ERROR'
+          OR (c."crm_status" = 'SYNCED' AND t."updated_at" > c."crm_synced_at"))
+      ) OR (
+        c."status" <> 'TRANSCRIBED' AND c."via" IN ('LAPTOP', 'APP')
+        AND (c."status" = 'NO_RECORDING' OR c."started_at" <= ${settled})
+        AND (
+          c."crm_queued_at" IS NOT NULL
+          OR (c."crm_status" IS NULL AND c."started_at" >= ${recent})
+          OR c."crm_status" = 'ERROR')
+      ))`;
   }
 
   /** Calls ready to sync (read only; the loop uses claim()). */
   async candidates(limit = CRM_BATCH): Promise<string[]> {
     const rows = await this.db.$queryRaw<{ id: string }[]>`
-      SELECT c."id" FROM "calls" c JOIN "transcripts" t ON t."call_id" = c."id"
+      SELECT c."id" FROM "calls" c LEFT JOIN "transcripts" t ON t."call_id" = c."id"
       WHERE ${this.readySql(this.now())}
       ORDER BY c."started_at" ASC LIMIT ${limit}`;
     return rows.map((r) => r.id);
@@ -167,7 +184,7 @@ export class CrmSync {
     const rows = await this.db.$queryRaw<{ id: string }[]>`
       UPDATE "calls" SET "crm_locked_until" = ${new Date(now.getTime() + CRM_LEASE_MS)}
       WHERE "id" IN (
-        SELECT c."id" FROM "calls" c JOIN "transcripts" t ON t."call_id" = c."id"
+        SELECT c."id" FROM "calls" c LEFT JOIN "transcripts" t ON t."call_id" = c."id"
         WHERE ${this.readySql(now)}
         ORDER BY c."started_at" ASC LIMIT ${limit}
         FOR UPDATE OF c SKIP LOCKED)
@@ -255,13 +272,15 @@ export class CrmSync {
     // Linked record: keep the one we already used, so re-syncs update the same Call / Note.
     let module = call.crmRecordModule as ZohoModule | null;
     let record: { id: string; name: string } | null = module && call.crmRecordId ? { id: call.crmRecordId, name: "" } : null;
+    // Dialed from UIC on purpose, so it's a business number: an unknown one becomes a Zoho Lead.
+    const fromDialer = call.via === "LAPTOP" || call.via === "APP";
     if (!record) {
       const phone = call.phoneE164 ?? call.phoneRaw;
       const m = phone ? await matchRecord(this.client, phone) : null;
       if (m) {
         module = m.module;
         record = { id: m.record.id, name: recordName(m.record) };
-      } else if (phone && this.o.createUnknownLeads) {
+      } else if (phone && (this.o.createUnknownLeads || fromDialer)) {
         module = "Leads";
         const name = call.contactName?.trim() || phone;
         const id = await this.client.create("Leads", { Last_Name: name, Phone: call.phoneE164 ?? phone, Lead_Source: LEAD_SOURCE });
@@ -280,10 +299,11 @@ export class CrmSync {
     const owner = await this.ownerId(call.user.email);
     const rep = call.user.name ?? call.user.email;
     const missed = call.direction === "MISSED";
+    const unanswered = !missed && call.direction !== "INCOMING" && !call.durationS;
     const t = call.transcript;
     const outcome = outcomeText(call.activities[0]);
     const callRecord: Record<string, unknown> = {
-      Subject: `${CALL_TYPE[call.direction]} call by ${rep}${outcome ? ` – ${outcome.label}` : ""}`.slice(0, 255),
+      Subject: `${CALL_TYPE[call.direction]} call by ${rep}${unanswered ? " (not answered)" : ""}${outcome ? ` – ${outcome.label}` : ""}`.slice(0, 255),
       Call_Type: CALL_TYPE[call.direction],
       Call_Start_Time: zohoDateTime(call.startedAt),
       Call_Duration: zohoDuration(call.durationS, missed),
@@ -350,11 +370,15 @@ export class CrmSync {
     return ids.length;
   }
 
-  /** Marks the last N days of transcribed calls (not yet synced) for the loop. */
+  /** Marks the last N days of transcribed and dialer calls (not yet synced) for the loop. */
   async queueBackfill(days = CRM_BACKFILL_DAYS): Promise<number> {
     const since = new Date(this.now().getTime() - days * 24 * 60 * MIN);
     const r = await this.db.call.updateMany({
-      where: { status: "TRANSCRIBED", startedAt: { gte: since }, OR: [{ crmStatus: null }, { crmStatus: { not: "SYNCED" } }] },
+      where: {
+        startedAt: { gte: since },
+        OR: [{ crmStatus: null }, { crmStatus: { not: "SYNCED" } }],
+        AND: [{ OR: [{ status: "TRANSCRIBED" }, { via: { in: ["LAPTOP", "APP"] } }] }],
+      },
       data: { crmQueuedAt: this.now(), crmAttempts: 0, crmNextAttemptAt: null },
     });
     return r.count;

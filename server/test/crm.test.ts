@@ -295,6 +295,39 @@ describe("CrmSync", () => {
     expect((await t.db.call.findUniqueOrThrow({ where: { id: call.id } })).crmRecordModule).toBe("Leads");
   });
 
+  it("logs dialer calls without a recording, creates a Lead for unknown numbers, and adds the Note when a transcript lands", async () => {
+    const mk = (data: { via?: "APP" | "LAPTOP" | null; status: "NO_RECORDING" | "UPLOADED"; minsAgo?: number; durationS?: number }) =>
+      t.db.call.create({
+        data: {
+          id: randomUUID(), userId, phoneE164: "+919822222222", direction: "OUTGOING",
+          startedAt: new Date(Date.now() - (data.minsAgo ?? 1) * 60_000), durationS: data.durationS ?? 0,
+          status: data.status, via: data.via ?? null, originalSha256: sha256(randomBytes(8)),
+        },
+      });
+    const dialed = await mk({ via: "APP", status: "NO_RECORDING" });
+    const native = await mk({ status: "NO_RECORDING" });
+    const waiting = await mk({ via: "LAPTOP", status: "UPLOADED", minsAgo: 10, durationS: 40 });
+    const stale = await mk({ via: "LAPTOP", status: "UPLOADED", minsAgo: 180, durationS: 40 });
+    const ready = await sync.candidates(500);
+    expect(ready).toContain(dialed.id);
+    expect(ready).toContain(stale.id);
+    expect(ready).not.toContain(native.id);
+    expect(ready).not.toContain(waiting.id);
+
+    expect((await sync.syncCall(dialed.id)).status).toBe("SYNCED");
+    expect(f.writes("/Leads")[0]!.body.data[0]).toMatchObject({ Phone: "+919822222222", Lead_Source: "UIC Dialer" });
+    expect(f.writes("/Calls")[0]!.body.data[0].Subject).toContain("(not answered)");
+    expect(f.writes("/Notes")).toHaveLength(0);
+
+    // The recording arrives and is transcribed later: the same Zoho Call gets updated plus a Note.
+    await t.db.call.update({ where: { id: dialed.id }, data: { status: "TRANSCRIBED", durationS: 60 } });
+    await t.db.transcript.create({ data: { callId: dialed.id, text: "x", textEn: "later", provider: "test" } });
+    expect(await sync.candidates(500)).toContain(dialed.id);
+    expect((await sync.syncCall(dialed.id)).status).toBe("SYNCED");
+    expect(f.writes("/Leads")).toHaveLength(1);
+    expect(f.writes("/Notes")).toHaveLength(1);
+  });
+
   it("stores errors with backoff and retries later", async () => {
     f.contacts = [{ id: "c1" }];
     const call = await newCall();
