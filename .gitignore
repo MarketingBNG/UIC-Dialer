@@ -52,3 +52,4 @@ desktop/build/*
 # Docs stay local, never in git (user decision 2026-11-25)
 *.md
 docs/
+*.pdf
