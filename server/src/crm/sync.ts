@@ -140,6 +140,8 @@ export class CrmSync {
     const recent = new Date(now.getTime() - CRM_RECENT_MS);
     const summaryCutoff = new Date(now.getTime() - CRM_SUMMARY_WAIT_MS);
     const settled = new Date(now.getTime() - CRM_DIALER_SETTLE_MS);
+    // Dialer calls never logged yet are picked up automatically for the whole backfill window (no button needed).
+    const dialerWindow = new Date(now.getTime() - CRM_BACKFILL_DAYS * 24 * 60 * MIN);
     return Prisma.sql`
       c."crm_attempts" < ${CRM_MAX_ATTEMPTS}
       AND (c."crm_next_attempt_at" IS NULL OR c."crm_next_attempt_at" <= ${now})
@@ -161,7 +163,7 @@ export class CrmSync {
         AND (c."status" = 'NO_RECORDING' OR c."started_at" <= ${settled})
         AND (
           c."crm_queued_at" IS NOT NULL
-          OR (c."crm_status" IS NULL AND c."started_at" >= ${recent})
+          OR (c."crm_status" IS NULL AND c."started_at" >= ${dialerWindow})
           OR c."crm_status" = 'ERROR')
       ))`;
   }

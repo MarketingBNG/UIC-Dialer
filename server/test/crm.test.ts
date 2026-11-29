@@ -308,11 +308,15 @@ describe("CrmSync", () => {
     const native = await mk({ status: "NO_RECORDING" });
     const waiting = await mk({ via: "LAPTOP", status: "UPLOADED", minsAgo: 10, durationS: 40 });
     const stale = await mk({ via: "LAPTOP", status: "UPLOADED", minsAgo: 180, durationS: 40 });
+    const old = await mk({ via: "APP", status: "NO_RECORDING", minsAgo: 20 * 24 * 60 });
+    const tooOld = await mk({ via: "APP", status: "NO_RECORDING", minsAgo: 40 * 24 * 60 });
     const ready = await sync.candidates(500);
     expect(ready).toContain(dialed.id);
     expect(ready).toContain(stale.id);
     expect(ready).not.toContain(native.id);
     expect(ready).not.toContain(waiting.id);
+    expect(ready).toContain(old.id);
+    expect(ready).not.toContain(tooOld.id);
 
     expect((await sync.syncCall(dialed.id)).status).toBe("SYNCED");
     expect(f.writes("/Leads")[0]!.body.data[0]).toMatchObject({ Phone: "+919822222222", Lead_Source: "UIC Dialer" });
