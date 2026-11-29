@@ -1,4 +1,4 @@
-import { Activity, ChevronRight, ClipboardList, PhoneOff, ScrollText, Settings, UserCog, Users, type LucideIcon } from "lucide-react";
+import { Activity, Building2, ChevronRight, ClipboardList, PhoneOff, ScrollText, Settings, UserCog, Users, type LucideIcon } from "lucide-react";
 import { Link } from "react-router";
 import { Card } from "@/components/ui/card";
 import { useMe } from "../App";
@@ -24,6 +24,7 @@ export function AdminPage() {
   if (me.role === "MANAGER") links.push({ to: "/settings/dnc", label: "Do not call", text: "Numbers nobody should call.", icon: PhoneOff });
   if (me.role === "ADMIN")
     links.push(
+      { to: "/departments", label: "Departments", text: "Drag people into departments; heads see only their department.", icon: Building2 },
       { to: "/settings", label: "Settings", text: "Calling, leads & numbers, privacy.", icon: Settings },
       { to: "/audit", label: "Audit log", text: "Who played, downloaded or changed what.", icon: ScrollText },
     );
