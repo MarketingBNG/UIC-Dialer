@@ -188,7 +188,7 @@ export function HealthPage() {
             <FirefliesPanel />
             <TranslationPanel />
             <p className="text-sm text-muted-foreground">
-              Catch-up jobs and the test alert are in <Link to="/settings/advanced" className="underline">Settings, Advanced</Link>.
+              Catch-up jobs and the test alert are in <Button variant="link" size="inline" asChild className="text-inherit underline"><Link to="/settings/advanced">Settings, Advanced</Link></Button>.
             </p>
           </div>
         </CollapsibleContent>

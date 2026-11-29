@@ -56,7 +56,7 @@ beforeAll(async () => {
   t = await setupTestApp();
   const mk = async (prefix: string, role: "ADMIN" | "MANAGER" | "AGENT", team: string | null, name?: string) => {
     const email = uniqueEmail(prefix);
-    const u = await t.db.user.create({ data: { email, role, team, name: name ?? null } });
+    const u = await t.db.user.create({ data: { email, role, team, name: name ?? null, isHead: role === "MANAGER" && !!team } });
     return { u, s: await t.sessionFor(email) };
   };
   const team = `T-${randomUUID().slice(0, 8)}`;

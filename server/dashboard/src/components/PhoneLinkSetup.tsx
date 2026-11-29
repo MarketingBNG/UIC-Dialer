@@ -39,9 +39,9 @@ function shortAgo(iso: string, now = Date.now()) {
 function Row({ label, value, ok }: { label: string; value: string; ok: boolean }) {
   return (
     <span className="flex items-center gap-2">
-      <span aria-hidden className={`size-2 shrink-0 rounded-full ${ok ? "bg-green-400" : "bg-amber-400"}`} />
-      <span className="text-white/70">{label}:</span>
-      <span className={`truncate font-medium ${ok ? "text-white/90" : "text-amber-300"}`}>{value}</span>
+      <span aria-hidden className={`size-2 shrink-0 rounded-full ${ok ? "bg-success" : "bg-warning"}`} />
+      <span className="text-muted-foreground">{label}:</span>
+      <span className={`truncate font-medium ${ok ? "text-foreground" : "text-warning-text"}`}>{value}</span>
     </span>
   );
 }
@@ -164,7 +164,7 @@ export function PhoneStatusCard() {
     queryFn: () => api<{ phones: number }>("/api/remote-dial/status"),
     refetchInterval: 30_000,
   });
-  if (!me.data) return <Skeleton className="h-16 w-full bg-white/10" />;
+  if (!me.data) return <Skeleton className="h-16 w-full" />;
   const p = me.data;
   const installed = status.data?.installed;
   const connected = (phone.data?.phones ?? 0) > 0;
@@ -178,9 +178,9 @@ export function PhoneStatusCard() {
         variant="ghost"
         onClick={() => setOpen(true)}
         aria-label="Phone status. Open calling setup"
-        className="h-auto w-full flex-col items-stretch gap-1 whitespace-normal rounded-lg bg-white/10 px-3 py-2 text-left text-xs font-normal hover:bg-white/15 hover:text-inherit focus-visible:ring-sidebar-ring"
+        className="h-auto w-full flex-col items-stretch gap-1 whitespace-normal rounded-lg bg-sidebar-accent px-3 py-2 text-left text-xs font-normal text-sidebar-accent-foreground hover:bg-sidebar-accent/80 focus-visible:ring-sidebar-ring"
       >
-        <span className="flex items-center gap-2 font-medium text-white/90">
+        <span className="flex items-center gap-2 font-medium text-foreground">
           <Smartphone aria-hidden className="size-4 shrink-0" />
           <span className="truncate">{p.model ?? "Your phone"}</span>
         </span>

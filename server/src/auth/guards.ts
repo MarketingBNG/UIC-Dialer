@@ -140,9 +140,21 @@ export function requireWorker(deps: Deps) {
   };
 }
 
+/** The department Head: a MANAGER flagged isHead with a team. Sees the whole department. */
+export const isDeptHead = (u: Pick<User, "role" | "isHead" | "team">) => u.role === "MANAGER" && u.isHead && !!u.team;
+
+/**
+ * The people whose work a MANAGER oversees: the Head, their whole department; any other manager, themselves and
+ * the members who report to them (managerId). Only meaningful for MANAGER.
+ */
+export function managedUsers(user: User): Prisma.UserWhereInput {
+  if (isDeptHead(user)) return { team: user.team };
+  return { OR: [{ id: user.id }, { managerId: user.id }] };
+}
+
 /** Which calls a dashboard user may see. */
 export function callScope(user: User): Prisma.CallWhereInput {
   if (user.role === "ADMIN") return {};
-  if (user.role === "MANAGER" && user.team) return { user: { team: user.team } };
+  if (user.role === "MANAGER") return { user: managedUsers(user) };
   return { userId: user.id };
 }

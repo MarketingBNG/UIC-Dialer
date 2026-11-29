@@ -3,6 +3,7 @@ import { Prisma, type User } from "../generated/prisma/client.js";
 import { dncExistsSql, dncFor } from "../activity/dnc.js";
 import { contactDto, contactInclude } from "../activity/service.js";
 import { numberKey } from "../privacy/clientNumbers.js";
+import { managedUsers } from "../auth/guards.js";
 
 /** A claimed item is held this long; `next` from the same rep extends it. */
 export const LEASE_MS = 15 * 60 * 1000;
@@ -132,8 +133,9 @@ export async function itemDtos(db: Deps["db"], items: ItemRow[]) {
 export function listScope(user: User): Prisma.CallListWhereInput {
   if (user.role === "ADMIN") return {};
   const mine: Prisma.CallListWhereInput[] = [{ createdById: user.id }, { assignees: { some: { userId: user.id } } }];
-  if (user.role === "MANAGER" && user.team) {
-    mine.push({ createdBy: { team: user.team } }, { assignees: { some: { user: { team: user.team } } } });
+  if (user.role === "MANAGER") {
+    const people = managedUsers(user);
+    mine.push({ createdBy: people }, { assignees: { some: { user: people } } });
   }
   return { OR: mine };
 }

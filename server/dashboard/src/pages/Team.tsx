@@ -60,7 +60,7 @@ export function TeamPage() {
     <>
       <PageHeader
         title="Team"
-        subtitle={me.role === "MANAGER" && me.team ? `Calls and follow-ups for team ${me.team}` : "Calls and follow-ups by rep"}
+        subtitle={me.role === "MANAGER" ? (me.isHead && me.team ? `Calls and follow-ups for ${me.team}` : "Calls and follow-ups for you and your members") : "Calls and follow-ups by rep"}
         actions={
           <Tabs value={range} onValueChange={(v) => setRange(v as Range)}>
             <TabsList aria-label="Date range">
@@ -115,6 +115,7 @@ export function TeamPage() {
           </div>
 
           {d.items.length > 0 && <LiveNow items={d.items} />}
+          {d.items.some((r) => r.calls > 0) && <CallsByRep items={d.items} />}
 
           {d.items.length === 0 ? (
             <Empty icon={<Users />}>No reps to show yet. Add reps on the Users page and give them a team.</Empty>
@@ -214,6 +215,45 @@ const mmss = (ms: number) => {
 };
 
 /** Live status per rep: ringing / on a call (from the phone), phone app connected, last call. */
+/** At-a-glance chart: each rep's calls as one bar, split into outgoing / incoming / missed. Busiest first. */
+function CallsByRep({ items }: { items: TeamStatsRow[] }) {
+  const rows = [...items].filter((r) => r.calls > 0).sort((a, b) => b.calls - a.calls).slice(0, 12);
+  const max = Math.max(...rows.map((r) => r.outgoing + r.incoming + r.missed), 1);
+  const parts = [
+    { key: "outgoing", label: "Outgoing", cls: "bg-primary" },
+    { key: "incoming", label: "Incoming", cls: "bg-call" },
+    { key: "missed", label: "Missed", cls: "bg-overdue" },
+  ] as const;
+  return (
+    <Card className="mb-4 p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Calls by rep</h2>
+        <ul className="flex flex-wrap gap-3 text-xs text-muted-foreground" aria-label="Legend">
+          {parts.map((p) => (
+            <li key={p.key} className="flex items-center gap-1.5">
+              <span aria-hidden className={`size-2.5 rounded-sm ${p.cls}`} />
+              {p.label}
+            </li>
+          ))}
+        </ul>
+      </div>
+      <ul className="space-y-2">
+        {rows.map((r) => (
+          <li key={r.user.id} className="grid grid-cols-[minmax(0,8rem)_1fr_2.5rem] items-center gap-3 text-sm">
+            <span className="truncate">{personName(r.user)}</span>
+            <Tip content={`${r.outgoing} out · ${r.incoming} in · ${r.missed} missed`}>
+              <div className="flex h-3 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${personName(r.user)}: ${r.outgoing} outgoing, ${r.incoming} incoming, ${r.missed} missed`}>
+                {parts.map((p) => (r[p.key] > 0 ? <div key={p.key} className={p.cls} style={{ width: `${(100 * r[p.key]) / max}%` }} /> : null))}
+              </div>
+            </Tip>
+            <span className="text-right tabular-nums text-muted-foreground">{r.calls}</span>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 function LiveNow({ items }: { items: TeamStatsRow[] }) {
   const [now, setNow] = useState(() => Date.now());
   const busy = items.some((r) => r.live.state);

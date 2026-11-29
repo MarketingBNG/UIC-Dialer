@@ -93,7 +93,18 @@ export function AuditPage() {
       ) : log.isError && items.length === 0 ? (
         <ErrorBox error={log.error} onRetry={() => void log.refetch()} />
       ) : items.length === 0 ? (
-        <Empty>{action ? "Nothing of this kind yet. Choose All actions to see everything." : "Nothing has been logged yet. Entries appear here when someone plays, downloads or changes something."}</Empty>
+        action ? (
+          <Empty
+            title="Nothing of this kind yet"
+            action={
+              <Button variant="outline" className="min-h-11" onClick={() => setAction("")}>
+                Show all actions
+              </Button>
+            }
+          />
+        ) : (
+          <Empty>Nothing has been logged yet. Entries appear here when someone plays, downloads or changes something.</Empty>
+        )
       ) : (
         <>
           <Card className="overflow-hidden p-0">
@@ -118,9 +129,9 @@ export function AuditPage() {
                     <TableCell className="font-medium">{e.user ? e.user.name || e.user.email : "System"}</TableCell>
                     <TableCell className="min-w-48 break-all text-muted-foreground">
                       {e.callId && (
-                        <Link className="mr-2 text-primary underline" to={`/calls/${e.callId}`}>
+                        <Button variant="link" size="inline" asChild className="mr-2"><Link to={`/calls/${e.callId}`}>
                           Open call
-                        </Link>
+                        </Link></Button>
                       )}
                       {auditSummary(e)}
                     </TableCell>

@@ -211,7 +211,7 @@ describe("dashboard", () => {
     const adminEmail = uniqueEmail("admin");
     const agent = await t.loginDevice(agentEmail, "AGENT", team);
     const outsider = await t.loginDevice(outsiderEmail, "AGENT", "elsewhere");
-    await t.db.user.create({ data: { email: managerEmail, role: "MANAGER", team } });
+    await t.db.user.create({ data: { email: managerEmail, role: "MANAGER", team, isHead: true } });
     await t.db.user.create({ data: { email: adminEmail, role: "ADMIN" } });
 
     const mine = (await post(agent.headers, { phone: randomMobile(), outcome: "INTERESTED" })).json().contact;
@@ -282,7 +282,7 @@ describe("dashboard", () => {
     const repEmail = uniqueEmail("agent");
     const mgrEmail = uniqueEmail("mgr");
     const rep = await t.loginDevice(repEmail, "AGENT", team);
-    await t.db.user.create({ data: { email: mgrEmail, role: "MANAGER", team } });
+    await t.db.user.create({ data: { email: mgrEmail, role: "MANAGER", team, isHead: true } });
     const { start } = istDay();
     await post(rep.headers, { phone: randomMobile(), outcome: "INTERESTED", durationS: 120 });
     await post(rep.headers, { phone: randomMobile(), outcome: "NO_ANSWER", durationS: 0 });

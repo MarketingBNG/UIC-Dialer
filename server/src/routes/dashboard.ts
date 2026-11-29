@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { callScope, requireSession } from "../auth/guards.js";
+import { callScope, isDeptHead, requireSession } from "../auth/guards.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { Prisma, type AuditAction, type User } from "../generated/prisma/client.js";
 import { LEAD_STATUSES, LeadSettings, getLeadSettings, saveLeadSettings } from "../leads/tags.js";
@@ -84,6 +84,9 @@ const UserPatch = z.object({
   role: z.enum(["ADMIN", "MANAGER", "AGENT"]).optional(),
   team: z.string().max(100).nullable().optional(),
   active: z.boolean().optional(),
+  // Department structure: Head of the team (MANAGER only) and the manager a member reports to.
+  isHead: z.boolean().optional(),
+  managerId: z.uuid().nullable().optional(),
   excludedNumbers: z.array(z.string().max(40)).max(500).optional(),
   ...TargetFields,
 });
@@ -115,7 +118,8 @@ function searchCallIds(db: Deps["db"], user: User, q: z.infer<typeof ListQuery> 
   // Only when the box holds a number, so "gst 2024" doesn't match phone numbers.
   if (digits.length >= 3 && /^[\d\s+()-]+$/.test(q.q)) match.push(Prisma.sql`c."phone_e164" LIKE ${`%${digits}%`}`);
   const where: Prisma.Sql[] = [Prisma.sql`(${Prisma.join(match, " OR ")})`];
-  if (user.role === "MANAGER" && user.team) where.push(Prisma.sql`u."team" = ${user.team}`);
+  if (isDeptHead(user)) where.push(Prisma.sql`u."team" = ${user.team}`);
+  else if (user.role === "MANAGER") where.push(Prisma.sql`(c."user_id" = ${user.id}::uuid OR u."manager_id" = ${user.id}::uuid)`);
   else if (user.role !== "ADMIN") where.push(Prisma.sql`c."user_id" = ${user.id}::uuid`);
   if (q.userId) where.push(Prisma.sql`c."user_id" = ${q.userId}::uuid`);
   if (q.direction) where.push(Prisma.sql`c."direction"::text = ${q.direction}`);
@@ -157,7 +161,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get("/api/me", anyone, async (req) => {
     const u = currentUser(req);
-    return { id: u.id, email: u.email, name: u.name, role: u.role, team: u.team, pictureUrl: u.pictureUrl };
+    return { id: u.id, email: u.email, name: u.name, role: u.role, team: u.team, isHead: u.isHead, pictureUrl: u.pictureUrl };
   });
 
   /** The call list's filters (role scope, fields, transcript search) as a Prisma where. Audits searches. */
@@ -429,8 +433,37 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     if (id === currentUser(req).id && (body.active === false || (body.role && body.role !== "ADMIN"))) {
       throw new HttpError(400, "You can't demote or deactivate yourself");
     }
-    if (!(await deps.db.user.findUnique({ where: { id }, select: { id: true } }))) throw new HttpError(404, "User not found");
-    const user = await deps.db.user.update({ where: { id }, data: body });
+    const before = await deps.db.user.findUnique({ where: { id } });
+    if (!before) throw new HttpError(404, "User not found");
+    const role = body.role ?? before.role;
+    const team = body.team !== undefined ? body.team : before.team;
+    if (body.isHead && (role !== "MANAGER" || !team)) throw new HttpError(400, "Only a manager in a department can be its head");
+    if (body.managerId) {
+      if (body.managerId === id) throw new HttpError(400, "Someone can't report to themselves");
+      const m = await deps.db.user.findUnique({ where: { id: body.managerId } });
+      if (!m || !m.active || m.role !== "MANAGER" || !team || m.team !== team) throw new HttpError(400, "The manager must be a manager in the same department");
+    }
+    const user = await deps.db.$transaction(async (tx) => {
+      // One head per department: a new head moves the old one down to manager.
+      if (body.isHead && team) await tx.user.updateMany({ where: { team, isHead: true, id: { not: id } }, data: { isHead: false } });
+      const updated = await tx.user.update({
+        where: { id },
+        data: {
+          ...body,
+          // Only a MANAGER with a team can be head; only a member (AGENT) reports to a manager.
+          ...(role !== "MANAGER" || !team ? { isHead: false } : {}),
+          ...(role !== "AGENT" || (body.team !== undefined && body.team !== before.team && body.managerId === undefined) ? { managerId: null } : {}),
+        },
+      });
+      // People who reported to this user lose that link when it stops being a manager of their department.
+      if (updated.role !== "MANAGER" || updated.team !== before.team || !updated.active) {
+        await tx.user.updateMany({
+          where: { managerId: id, ...(updated.role === "MANAGER" && updated.active && updated.team ? { NOT: { team: updated.team } } : {}) },
+          data: { managerId: null },
+        });
+      }
+      return updated;
+    });
     if (body.active === false) {
       // Deactivation kills app sessions right away.
       const devices = await deps.db.device.findMany({ where: { userId: id, revokedAt: null } });

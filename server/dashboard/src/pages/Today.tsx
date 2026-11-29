@@ -346,9 +346,9 @@ function ListNext({ list, onFinished }: { list: MyList; onFinished: () => void }
   const progress = next.data?.progress ?? list.progress;
   const aside = (
     <span className="text-sm text-muted-foreground">
-      <Link to={`/lists/${list.id}/work`} className="font-medium text-primary hover:underline">
+      <Button variant="link" size="inline" asChild><Link to={`/lists/${list.id}/work`}>
         {list.name}
-      </Link>{" "}
+      </Link></Button>{" "}
       · <span className="tabular-nums">{progressText(progress)}</span>
     </span>
   );

@@ -7,6 +7,7 @@ import {
   isManager,
   qs,
   type AddItemsResult,
+  type CallPage,
   type CallListItemState,
   type CallListState,
   type ContactFilter,
@@ -24,7 +25,7 @@ import { CsvImportView, listableCount, useCsvImport } from "../components/CsvImp
 import { OutcomeChip } from "../components/Outcomes";
 import { UserMultiSelect, useAssignableUsers } from "../components/UserPicker";
 import { useDialer } from "../dialer";
-import { CONTACT_STATUS_LABEL, formatShortWhen, personName } from "../format";
+import { ago, CONTACT_STATUS_LABEL, DIRECTION_LABEL, formatDuration, formatShortWhen, personName } from "../format";
 import { ArrowLeft, ListChecks, MoreHorizontal, Pause, Pencil, Phone, PhoneCall, Play, Plus, RotateCcw, SkipForward, Trash2, Archive, UserRound } from "lucide-react";
 import {
   AlertDialog,
@@ -37,6 +38,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -214,9 +216,9 @@ function ManagedLists() {
               {q.data.items.map((l) => (
                 <TableRow key={l.id}>
                   <TableCell>
-                    <Link to={`/lists/${l.id}`} className="font-medium text-primary hover:underline">
+                    <Button variant="link" size="inline" asChild><Link to={`/lists/${l.id}`}>
                       {l.name}
-                    </Link>
+                    </Link></Button>
                     <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
                       {l.state !== "ACTIVE" && <Badge variant={STATE_TONE[l.state]}>{STATE_LABEL[l.state]}</Badge>}
                       {formatShortWhen(l.createdAt)}
@@ -472,7 +474,22 @@ export function ListDetailPage() {
         </NativeSelect>
       </div>
       {items.length === 0 ? (
-        <Empty>No numbers in this view. Pick another filter above to see the rest of the list.</Empty>
+        state ? (
+          <Empty
+            title="Nothing in this view"
+            action={
+              <Button variant="outline" className="min-h-11" onClick={() => setState("")}>
+                Show all numbers
+              </Button>
+            }
+          >
+            No numbers are {ITEM_LABEL[state].toLowerCase()}.
+          </Empty>
+        ) : (
+          <Empty icon={<ListChecks />} title="This list is empty">
+            Add numbers to start calling.
+          </Empty>
+        )
       ) : (
         <Card className="overflow-hidden">
           <Table>
@@ -842,9 +859,9 @@ export function ListSessionPage() {
                 >
                   <SkipForward className="size-4" /> {skip.isPending ? "Skipping…" : "Skip"}
                 </Button>
-                <Link to={`/contacts/${c!.id}`} className="inline-flex items-center gap-1 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                <Button variant="link" size="inline" asChild className="font-normal text-muted-foreground hover:text-foreground"><Link to={`/contacts/${c!.id}`}>
                   <UserRound className="size-4" /> Details
-                </Link>
+                </Link></Button>
               </div>
               {skip.error && <FormError error={skip.error} />}
               <Hint className="mt-4">Auto-advance: after you save the outcome, the next number is ready.</Hint>
@@ -852,9 +869,53 @@ export function ListSessionPage() {
             </Card>
           )}
         </div>
-        <ScriptPanel script={list?.script ?? null} />
+        <div className="space-y-4">
+          {c && <RecentWithContact phone={c.phoneE164} contactId={c.id} />}
+          <ScriptPanel script={list?.script ?? null} />
+        </div>
       </div>
     </>
+  );
+}
+
+/** Side panel while dialling: the last few calls with this number, so the rep has context before it connects. */
+function RecentWithContact({ phone, contactId }: { phone: string; contactId: string }) {
+  const recent = useQuery({
+    queryKey: ["calls", "with", phone],
+    queryFn: () => api<CallPage>(`/api/calls?limit=3&q=${encodeURIComponent(phone)}`),
+    staleTime: 30_000,
+  });
+  return (
+    <Card className="h-fit p-4">
+      <aside aria-labelledby="recent-h">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h2 id="recent-h" className="font-semibold">
+            Earlier calls
+          </h2>
+          <Button variant="link" size="inline" asChild className="text-sm"><Link to={`/contacts/${contactId}`}>
+            Contact
+          </Link></Button>
+        </div>
+        {recent.isPending ? (
+          <Skeleton className="h-16 w-full" />
+        ) : !recent.data?.items.length ? (
+          <p className="text-sm text-muted-foreground">No earlier calls with this number.</p>
+        ) : (
+          <ul className="divide-y text-sm">
+            {recent.data.items.map((call) => (
+              <li key={call.id}>
+                <Link to={`/calls/${call.id}`} className="flex items-center justify-between gap-2 py-2 hover:text-primary">
+                  <span>
+                    {DIRECTION_LABEL[call.direction]} · {ago(call.startedAt)}
+                  </span>
+                  <span className="text-xs text-muted-foreground">{call.durationS ? formatDuration(call.durationS) : ""}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </aside>
+    </Card>
   );
 }
 

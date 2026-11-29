@@ -234,9 +234,9 @@ function LastCall({ items }: { items: TimelineItem[] }) {
           {a?.outcome && a.outcomeLabel && <OutcomeChip label={a.outcomeLabel} color={a.outcomeColor} />}
           {a?.outcome && !a.outcomeLabel && <Badge variant="gray">{OUTCOME_LABEL[a.outcome]}</Badge>}
           {latest.id && (
-            <Link to={`/calls/${latest.id}`} className="ml-auto text-sm text-primary hover:underline">
+            <Button variant="link" size="inline" asChild className="ml-auto text-sm"><Link to={`/calls/${latest.id}`}>
               Open call
-            </Link>
+            </Link></Button>
           )}
         </div>
         <Meta when={latest.when} user={latest.user} />
@@ -259,7 +259,7 @@ function EditCard({ detail, onSaved }: { detail: ContactDetail; onSaved: () => v
   const [ownerId, setOwnerId] = useState(c.owner?.id ?? "");
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/api/users"), enabled: manager });
   // Managers may only assign to themselves or their own team (the server enforces the same rule).
-  const owners = users.data?.filter((u) => me.role === "ADMIN" || u.id === me.id || (!!me.team && u.team === me.team));
+  const owners = users.data?.filter((u) => (me.role === "ADMIN" || u.id === me.id || (me.role === "MANAGER" && (me.isHead ? !!me.team && u.team === me.team : u.managerId === me.id))));
 
   const save = useMutation({
     mutationFn: (body: ContactPatch) => api(`/api/contacts/${c.id}`, { method: "PATCH", body }),
@@ -497,9 +497,9 @@ function CallEntry({ item }: { item: Extract<TimelineItem, { kind: "call" }> }) 
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2">
-        <Link to={`/calls/${item.id}`} className="font-medium text-primary hover:underline">
+        <Button variant="link" size="inline" asChild><Link to={`/calls/${item.id}`}>
           Recorded call
-        </Link>
+        </Link></Button>
         <DirectionTag direction={item.direction} />
         <ViaTag via={item.via} />
         <span className="text-sm tabular-nums">{formatDuration(item.durationS)}</span>
@@ -524,17 +524,17 @@ function ActivityEntry({ item }: { item: Extract<TimelineItem, { kind: "activity
         {item.type === "CALL" && <ViaTag via={item.via} />}
         {item.call && (
           <>
-            <Link to={`/calls/${item.call.id}`} className="text-sm text-primary hover:underline">
+            <Button variant="link" size="inline" asChild className="text-sm"><Link to={`/calls/${item.call.id}`}>
               Open recording
-            </Link>
+            </Link></Button>
             <StatusBadge status={item.call.status} />
             {!item.call.hasAudio && <Badge variant="gray">No audio</Badge>}
           </>
         )}
         {!item.call && item.callId && (
-          <Link to={`/calls/${item.callId}`} className="text-sm text-primary hover:underline">
+          <Button variant="link" size="inline" asChild className="text-sm"><Link to={`/calls/${item.callId}`}>
             Open recording
-          </Link>
+          </Link></Button>
         )}
       </div>
       <Meta when={item.occurredAt} user={item.user} />

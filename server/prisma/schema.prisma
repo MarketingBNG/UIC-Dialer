@@ -110,6 +110,12 @@ model User {
   pictureUrl      String?   @map("picture_url")
   role            Role      @default(AGENT)
   team            String?
+  // Department structure: the Head (a MANAGER, one per team) sees the whole team; other MANAGERs see the members
+  // whose managerId points at them. See callScope() in auth/guards.ts.
+  isHead          Boolean   @default(false) @map("is_head")
+  managerId       String?   @map("manager_id") @db.Uuid
+  manager         User?     @relation("ReportsTo", fields: [managerId], references: [id], onDelete: SetNull)
+  reports         User[]    @relation("ReportsTo")
   active          Boolean   @default(true)
   excludedNumbers String[]  @default([]) @map("excluded_numbers")
   lastLoginAt     DateTime? @map("last_login_at")
@@ -136,6 +142,7 @@ model User {
   dncCreated       DncNumber[]
   leadsAssigned    LeadEvent[]
 
+  @@index([managerId])
   @@map("users")
 }
 

@@ -8,7 +8,7 @@ import { personName } from "../format";
 export function useAssignableUsers(me: Me) {
   // The users list is a managers' endpoint; reps never pick other users.
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/api/users"), enabled: isManager(me.role) });
-  const items = (users.data ?? []).filter((u) => u.active && (me.role === "ADMIN" || u.id === me.id || (!!me.team && u.team === me.team)));
+  const items = (users.data ?? []).filter((u) => u.active && (me.role === "ADMIN" || u.id === me.id || (me.role === "MANAGER" && (me.isHead ? !!me.team && u.team === me.team : u.managerId === me.id))));
   return { items, isPending: users.isPending, error: users.error };
 }
 

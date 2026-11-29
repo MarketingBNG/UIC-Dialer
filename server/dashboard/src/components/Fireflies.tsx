@@ -75,9 +75,9 @@ export function FirefliesBanner() {
             <Icon />
             <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
               <span className="min-w-0 break-words">{a.text}</span>
-              <Link to={isAdmin ? "/health#fireflies" : "/health"} className="inline-flex min-h-11 items-center font-medium underline sm:min-h-0">
+              <Button variant="link" size="inline" asChild className="min-h-11 text-inherit underline sm:min-h-0"><Link to={isAdmin ? "/health#fireflies" : "/health"}>
                 {isAdmin ? "Manage" : "Details"}
-              </Link>
+              </Link></Button>
             </AlertDescription>
           </Alert>
         );

@@ -12,7 +12,7 @@ beforeAll(async () => {
   t = await setupTestApp();
   team = `team-${randomUUID().slice(0, 6)}`;
   mgrEmail = uniqueEmail("lmgr");
-  await t.db.user.create({ data: { email: mgrEmail, role: "MANAGER", team } });
+  await t.db.user.create({ data: { email: mgrEmail, role: "MANAGER", team, isHead: true } });
   mgr = await t.sessionFor(mgrEmail);
 });
 afterAll(async () => {

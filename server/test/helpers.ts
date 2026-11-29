@@ -56,7 +56,7 @@ export async function setupTestApp(env: Record<string, string> = {}) {
 
   /** Creates a user and signs in as a phone; returns bearer headers. */
   const loginDevice = async (email: string, role: "ADMIN" | "MANAGER" | "AGENT" = "AGENT", team?: string) => {
-    await db.user.upsert({ where: { email }, create: { email, role, team: team ?? null }, update: {} });
+    await db.user.upsert({ where: { email }, create: { email, role, team: team ?? null, isHead: role === "MANAGER" && !!team }, update: {} });
     const res = await app.inject({
       method: "POST",
       url: "/v1/auth/google",

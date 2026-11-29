@@ -98,9 +98,9 @@ export function DownloadsPage({ signedIn = false }: { signedIn?: boolean }) {
           Only approved company accounts can sign in.
         </p>
         <p className="mt-2 text-center text-sm">
-          <a href={signedIn ? "/today" : "/"} className="text-primary hover:underline">
+          <Button variant="link" size="inline" asChild><a href={signedIn ? "/today" : "/"}>
             {signedIn ? "Back to the app" : "Sign in on the web instead"}
-          </a>
+          </a></Button>
         </p>
       </div>
     </main>

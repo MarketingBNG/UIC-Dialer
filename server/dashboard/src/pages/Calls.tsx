@@ -255,7 +255,7 @@ export function CallsPage() {
 
   return (
     <>
-      <PageHeader title="Calls" subtitle={me.role === "ADMIN" ? "All calls" : me.role === "MANAGER" && me.team ? `Calls from team ${me.team}` : "Your calls"} />
+      <PageHeader title="Calls" subtitle={me.role === "ADMIN" ? "All calls" : me.role === "MANAGER" ? (me.isHead && me.team ? `Calls from ${me.team}` : "Calls from you and your members") : "Your calls"} />
 
       <Card className="mb-4 gap-0 p-3 sm:p-4">
         <Label className="sr-only" htmlFor="q">
@@ -414,7 +414,7 @@ export function CallsPage() {
               </Button>
             }
           >
-            No calls match these filters. Try a wider date range or clear the filters.
+            No calls match these filters. Try a wider date range or clear them.
           </Empty>
         ) : (
           <Empty icon={<PhoneCall />}>No calls yet. Make a call from Today; it shows up here once the phone app uploads the recording.</Empty>
@@ -550,7 +550,17 @@ function ContactCell({ c, company }: { c: CallItem; company?: boolean }) {
         <span className="sr-only">{DIR_WORD[c.direction]}</span>
       </span></Tip>
       <div className="min-w-0">
-        <div className="truncate font-medium">{name || number || "Unknown number"}</div>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate font-medium">{name || number || "Unknown number"}</span>
+          {c.status === "TRANSCRIBED" && (
+            <Tip content="Transcript ready">
+              <span className="shrink-0 text-primary">
+                <FileText className="size-3.5" aria-hidden />
+                <span className="sr-only">Transcript ready</span>
+              </span>
+            </Tip>
+          )}
+        </div>
         {name && <div className="truncate text-xs text-muted-foreground">{[number, company ? c.lead?.company : null].filter(Boolean).join(" · ")}</div>}
       </div>
     </div>

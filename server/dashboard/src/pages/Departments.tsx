@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type DragEvent, type ReactNode } from "react";
-import { Crown, GripVertical, Plus, ShieldCheck } from "lucide-react";
+import { Crown, GripVertical, Plus, ShieldCheck, UserCog, Users } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -11,26 +11,55 @@ import { useMe } from "../App";
 import { ConfirmDialog, ErrorBox, PageHeader, Spinner } from "../ui";
 
 /**
- * Departments board: drag people between departments. A department is the user's team; its head is a MANAGER
- * in that team (sees only that department's calls). Admins see everything. No typing team names by hand.
+ * Departments board: drag people between departments. Each department (the user's team) has one Head (a MANAGER
+ * flagged isHead: sees the whole department), Managers (see their own members' calls) and Members (AGENT: see only
+ * their own calls). A member can report to one of the department's managers. Admins see everything.
  */
 
 /** Where a person can be dropped. */
-type Spot = { kind: "unassigned" } | { kind: "admins" } | { kind: "member"; dept: string } | { kind: "head"; dept: string };
+type Spot =
+  | { kind: "unassigned" }
+  | { kind: "admins" }
+  | { kind: "head"; dept: string }
+  | { kind: "manager"; dept: string }
+  | { kind: "member"; dept: string; managerId: string | null };
 
-/** The role and team a drop on [spot] gives [u]. */
-function placement(u: User, spot: Spot): { role: Role; team: string | null } {
+type Placement = { role: Role; team: string | null; isHead: boolean; managerId: string | null };
+
+/** The role, team, head flag and manager a drop on [spot] gives [u]. */
+function placement(u: User, spot: Spot): Placement {
+  const keepAdmin = u.role === "ADMIN" ? "ADMIN" : "AGENT";
   switch (spot.kind) {
     case "admins":
-      return { role: "ADMIN", team: u.team };
+      return { role: "ADMIN", team: u.team, isHead: false, managerId: null };
     case "unassigned":
-      return { role: u.role === "ADMIN" ? "ADMIN" : "AGENT", team: null };
+      return { role: keepAdmin, team: null, isHead: false, managerId: null };
     case "head":
-      return { role: "MANAGER", team: spot.dept };
+      return { role: "MANAGER", team: spot.dept, isHead: true, managerId: null };
+    case "manager":
+      return { role: "MANAGER", team: spot.dept, isHead: false, managerId: null };
     case "member":
-      // Admins keep seeing everything; a head moved to another department becomes a regular member.
-      return { role: u.role === "ADMIN" ? "ADMIN" : "AGENT", team: spot.dept };
+      // Admins keep seeing everything; a head or manager dropped among members becomes a member.
+      return { role: keepAdmin, team: spot.dept, isHead: false, managerId: keepAdmin === "AGENT" ? spot.managerId : null };
   }
+}
+
+/** A department's people, by level. Members whose manager left the department count as having no manager. */
+function structure(active: User[], dept: string) {
+  const inDept = active.filter((u) => u.team === dept);
+  const head = inDept.find((u) => u.role === "MANAGER" && u.isHead) ?? null;
+  const managers = inDept.filter((u) => u.role === "MANAGER" && u !== head);
+  const ids = new Set(managers.map((m) => m.id));
+  const members = inDept.filter((u) => u.role === "AGENT");
+  // Extra heads (left over from before one-head-per-department) show as managers until someone tidies up.
+  const extraHeads = inDept.filter((u) => u.role === "MANAGER" && u.isHead && u !== head);
+  extraHeads.forEach((h) => ids.add(h.id));
+  return {
+    head,
+    managers,
+    membersOf: (managerId: string) => members.filter((m) => m.managerId === managerId),
+    unmanaged: members.filter((m) => !m.managerId || !ids.has(m.managerId)),
+  };
 }
 
 const DRAG_TYPE = "text/x-uic-user";
@@ -51,7 +80,9 @@ export function DepartmentsPage() {
       await qc.cancelQueries({ queryKey: ["users"] });
       const prev = qc.getQueryData<User[]>(["users"]);
       const p = placement(u, spot);
-      qc.setQueryData<User[]>(["users"], (list) => list?.map((x) => (x.id === u.id ? { ...x, ...p } : x)));
+      qc.setQueryData<User[]>(["users"], (list) =>
+        list?.map((x) => (x.id === u.id ? { ...x, ...p } : p.isHead && x.team === p.team && x.isHead ? { ...x, isHead: false } : x)),
+      );
       return { prev };
     },
     onError: (e, _v, ctx) => {
@@ -74,7 +105,7 @@ export function DepartmentsPage() {
     const u = active.find((x) => x.id === id);
     if (!u) return;
     const p = placement(u, spot);
-    if (p.role === u.role && p.team === u.team) return;
+    if (p.role === u.role && p.team === u.team && p.isHead === !!u.isHead && p.managerId === (u.managerId ?? null)) return;
     if (u.id === me.id && p.role !== u.role) {
       toast.error("You can't change your own role. Ask another admin.");
       return;
@@ -93,15 +124,14 @@ export function DepartmentsPage() {
     setNewName("");
   };
 
-  const card = (u: User) => (
-    <PersonCard key={u.id} user={u} depts={depts} onPick={(spot) => drop(spot)(u.id)} />
-  );
+  const managersByDept = new Map(depts.map((d) => [d, structure(active, d).managers]));
+  const card = (u: User) => <PersonCard key={u.id} user={u} depts={depts} managersByDept={managersByDept} onPick={(spot) => drop(spot)(u.id)} />;
 
   return (
     <>
       <PageHeader
         title="Departments"
-        subtitle="Drag people into a department. The head sees only their department's calls; admins see everything."
+        subtitle="Drag people into place. The Head sees the whole department, a Manager sees their own members, and Members see only their own calls."
       />
       <form
         className="mb-4 flex max-w-md gap-2"
@@ -124,16 +154,31 @@ export function DepartmentsPage() {
           {admins.map(card)}
         </Zone>
         {depts.map((d) => {
-          const heads = active.filter((u) => u.team === d && u.role === "MANAGER");
-          const members = active.filter((u) => u.team === d && u.role === "AGENT");
+          const st = structure(active, d);
           return (
             <Card key={d} className="gap-3 p-4">
               <div className="font-semibold">{d}</div>
-              <Zone id={`head:${d}`} title="Head" icon={<Crown className="size-4" />} hint="Drop here: sees all of this department's calls." over={over} setOver={setOver} onDrop={drop({ kind: "head", dept: d })} compact>
-                {heads.length ? heads.map(card) : <Placeholder>No head yet</Placeholder>}
+              <Zone id={`head:${d}`} title="Head" icon={<Crown className="size-4" />} hint="Drop here: sees the whole department. One per department." over={over} setOver={setOver} onDrop={drop({ kind: "head", dept: d })} compact>
+                {st.head ? card(st.head) : <Placeholder>No head yet</Placeholder>}
               </Zone>
-              <Zone id={`member:${d}`} title="Members" over={over} setOver={setOver} onDrop={drop({ kind: "member", dept: d })} compact>
-                {members.length ? members.map(card) : <Placeholder>Drag people here</Placeholder>}
+              <Zone id={`managers:${d}`} title="Managers" icon={<UserCog className="size-4" />} hint="Drop here: sees the calls of the members under them." over={over} setOver={setOver} onDrop={drop({ kind: "manager", dept: d })} compact>
+                {st.managers.length ? (
+                  st.managers.map((m) => (
+                    <div key={m.id} className="space-y-1">
+                      {card(m)}
+                      <div className="ml-4 border-l pl-2">
+                        <Zone id={`under:${m.id}`} title={`Members under ${m.name || m.email}`} over={over} setOver={setOver} onDrop={drop({ kind: "member", dept: d, managerId: m.id })} compact>
+                          {st.membersOf(m.id).length ? st.membersOf(m.id).map(card) : <Placeholder>Drag members here</Placeholder>}
+                        </Zone>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <Placeholder>No managers yet</Placeholder>
+                )}
+              </Zone>
+              <Zone id={`member:${d}`} title={st.managers.length ? "Members with no manager" : "Members"} icon={<Users className="size-4" />} hint="See only their own calls." over={over} setOver={setOver} onDrop={drop({ kind: "member", dept: d, managerId: null })} compact>
+                {st.unmanaged.length ? st.unmanaged.map(card) : <Placeholder>Drag people here</Placeholder>}
               </Zone>
             </Card>
           );
@@ -157,7 +202,9 @@ export function DepartmentsPage() {
 function describe(s: Spot) {
   if (s.kind === "admins") return "Admins";
   if (s.kind === "unassigned") return "No department";
-  return s.kind === "head" ? `head of ${s.dept}` : s.dept;
+  if (s.kind === "head") return `Head of ${s.dept}`;
+  if (s.kind === "manager") return `Manager in ${s.dept}`;
+  return s.managerId ? `member in ${s.dept}` : s.dept;
 }
 
 function Placeholder({ children }: { children: ReactNode }) {
@@ -182,6 +229,7 @@ function Zone({
   const accept = (e: DragEvent) => {
     if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
     e.preventDefault();
+    e.stopPropagation(); // zones nest (members under a manager): only the innermost one takes the drop
     e.dataTransfer.dropEffect = "move";
     if (!isOver) setOver(id);
   };
@@ -194,6 +242,7 @@ function Zone({
       }}
       onDrop={(e) => {
         e.preventDefault();
+        e.stopPropagation();
         setOver(null);
         const uid = e.dataTransfer.getData(DRAG_TYPE);
         if (uid) onDrop(uid);
@@ -231,7 +280,7 @@ function Zone({
 }
 
 /** A draggable person, with a "Move to" menu for touch screens and keyboards. */
-function PersonCard({ user, depts, onPick }: { user: User; depts: string[]; onPick: (s: Spot) => void }) {
+function PersonCard({ user, depts, managersByDept, onPick }: { user: User; depts: string[]; managersByDept: Map<string, User[]>; onPick: (s: Spot) => void }) {
   const [dragging, setDragging] = useState(false);
   return (
     <div
@@ -255,9 +304,10 @@ function PersonCard({ user, depts, onPick }: { user: User; depts: string[]; onPi
         value=""
         onChange={(e) => {
           const v = e.target.value;
-          if (v === "unassigned" || v === "admins") onPick({ kind: v });
-          else if (v.startsWith("head:")) onPick({ kind: "head", dept: v.slice(5) });
-          else if (v.startsWith("member:")) onPick({ kind: "member", dept: v.slice(7) });
+          if (v === "unassigned" || v === "admins") return onPick({ kind: v });
+          // Values are JSON so department names may hold any character.
+          const spot = JSON.parse(v) as Spot;
+          onPick(spot);
         }}
       >
         <option value="" disabled>
@@ -265,8 +315,16 @@ function PersonCard({ user, depts, onPick }: { user: User; depts: string[]; onPi
         </option>
         {depts.map((d) => (
           <optgroup key={d} label={d}>
-            <option value={`member:${d}`}>{d}</option>
-            <option value={`head:${d}`}>Head of {d}</option>
+            <option value={JSON.stringify({ kind: "head", dept: d })}>Head</option>
+            <option value={JSON.stringify({ kind: "manager", dept: d })}>Manager</option>
+            {(managersByDept.get(d) ?? [])
+              .filter((m) => m.id !== user.id)
+              .map((m) => (
+                <option key={m.id} value={JSON.stringify({ kind: "member", dept: d, managerId: m.id })}>
+                  Member under {m.name || m.email}
+                </option>
+              ))}
+            <option value={JSON.stringify({ kind: "member", dept: d, managerId: null })}>Member, no manager</option>
           </optgroup>
         ))}
         <option value="unassigned">No department</option>

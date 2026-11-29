@@ -137,7 +137,7 @@ function Shell({ me }: { me: Me }) {
   }, []);
   useKeyboardDial(startKeyboardDial);
   const { pathname } = useLocation();
-  const role = me.role.charAt(0) + me.role.slice(1).toLowerCase();
+  const role = me.role === "ADMIN" ? "Admin" : me.role === "MANAGER" ? (me.isHead ? "Head" : "Manager") : "Member";
   const logo = (
     <span className="flex items-center gap-2 font-semibold text-foreground">
       <span aria-hidden className="grid size-8 place-items-center rounded-md bg-sidebar-primary text-xs text-sidebar-primary-foreground">
@@ -244,7 +244,7 @@ function AppSidebar({
     <Sidebar title="UIC Dialer menu">
       <SidebarHeader>
         {logo}
-        <div className="sidebar-ink">
+        <div>
           <PhoneStatusCard />
         </div>
         <QuickSearchButton

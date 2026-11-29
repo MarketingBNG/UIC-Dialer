@@ -193,16 +193,4 @@
   }
 }
 
-/* The phone-status card was drawn for the old navy sidebar (white text); on the light sidebar its
-   white and amber tints are remapped to dark ink so it stays readable without touching that component. */
-.sidebar-ink {
-  --color-white: var(--foreground);
-  --color-amber-300: var(--warning-text);
-}
 
-@layer components {
-  /* Table numbers line up. */
-  .num {
-    @apply text-right tabular-nums;
-  }
-}

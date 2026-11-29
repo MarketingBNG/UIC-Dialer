@@ -15,6 +15,7 @@ import { dncFor, dncInfo, upsertDnc } from "./dnc.js";
 import { ASK_RULES, DEFAULT_OUTCOME_IDS, keepsFollowUp } from "./outcomes.js";
 import { VIA_VALUES } from "./via.js";
 import { LeadFields } from "../leads/tags.js";
+import { isDeptHead, managedUsers } from "../auth/guards.js";
 
 /** A CALL activity and a recorded Call belong together when same rep, same number, start within this window. */
 export const LINK_WINDOW_MS = 10 * 60 * 1000;
@@ -134,7 +135,9 @@ export function repContactScope(userId: string): Prisma.ContactWhereInput {
 /** Which contacts a dashboard user may see. Mirrors callScope() in auth/guards.ts. */
 export function contactScope(user: User): Prisma.ContactWhereInput {
   if (user.role === "ADMIN") return {};
-  if (user.role === "MANAGER" && user.team) return { owner: { team: user.team } };
+  if (isDeptHead(user)) return { owner: { team: user.team } };
+  // Other managers: contacts owned by them or their members, plus the ones they work themselves.
+  if (user.role === "MANAGER") return { OR: [{ owner: managedUsers(user) }, repContactScope(user.id)] };
   return repContactScope(user.id);
 }
 
@@ -147,10 +150,11 @@ export function listableScope(user: User): Prisma.ContactWhereInput {
   return contactScope(user);
 }
 
-/** Reps a manager sees in per-rep views: ADMIN everyone, MANAGER their team (or just themselves without one). */
+/** Reps a manager sees in per-rep views: ADMIN everyone, Head their department, other managers their members. */
 export function repUserScope(user: User): Prisma.UserWhereInput {
   if (user.role === "ADMIN") return {};
-  if (user.team) return { team: user.team };
+  if (user.role === "MANAGER") return managedUsers(user);
+  // Members only ever see themselves, department or not.
   return { id: user.id };
 }
 

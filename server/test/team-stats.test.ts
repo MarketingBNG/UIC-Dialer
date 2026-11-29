@@ -15,7 +15,7 @@ beforeAll(async () => {
   t = await setupTestApp();
   const team = `stats-${randomUUID().slice(0, 6)}`;
   const mgrEmail = uniqueEmail("smgr");
-  await t.db.user.create({ data: { email: mgrEmail, role: "MANAGER", team } });
+  await t.db.user.create({ data: { email: mgrEmail, role: "MANAGER", team, isHead: true } });
   mgr = await t.sessionFor(mgrEmail);
   a = await t.loginDevice(uniqueEmail("sa"), "AGENT", team);
   await t.db.user.update({ where: { id: a.user.id }, data: { name: "Asha", targetCallsPerDay: 8, targetTalkMinPerDay: 2 } });

@@ -265,13 +265,25 @@ export function ContactsPage() {
       ) : contacts.isError ? (
         <ErrorBox error={contacts.error} onRetry={() => void contacts.refetch()} />
       ) : items.length === 0 ? (
-        <Empty>
-          {filters.due === "overdue"
-            ? "No overdue follow-ups."
-            : activeCount || filters.q
-              ? "No contacts match these filters. Try clearing them."
-              : "No contacts yet. Add a lead, import a CSV, or call a number from the phone app: it appears here automatically."}
-        </Empty>
+        filters.due === "overdue" ? (
+          <Empty title="All caught up">No overdue follow-ups.</Empty>
+        ) : activeCount || filters.q ? (
+          <Empty
+            icon={<Search />}
+            title="No matches"
+            action={
+              <Button variant="outline" className="min-h-11" onClick={clear}>
+                <X /> Clear filters
+              </Button>
+            }
+          >
+            No contacts match these filters.
+          </Empty>
+        ) : (
+          <Empty icon={<UserPlus />} title="No contacts yet">
+            Add a lead, import a CSV, or call a number from the phone app: it appears here automatically.
+          </Empty>
+        )
       ) : (
         <>
           <ul className="space-y-2 md:hidden">
@@ -324,9 +336,9 @@ export function ContactsPage() {
                       </TableCell>
                     )}
                     <TableCell className="max-w-80">
-                      <Link to={`/contacts/${c.id}`} className="block truncate font-medium text-primary hover:underline">
+                      <Button variant="link" size="inline" asChild className="block truncate"><Link to={`/contacts/${c.id}`}>
                         {c.name || c.phoneE164}
-                      </Link>
+                      </Link></Button>
                       <div className="truncate text-xs text-muted-foreground">
                         {[c.name ? c.phoneE164 : null, c.company, c.city, manager && c.owner ? personName(c.owner) : null].filter(Boolean).join(" · ")}
                       </div>

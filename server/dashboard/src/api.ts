@@ -10,6 +10,7 @@ export interface Me {
   name: string | null;
   role: Role;
   team: string | null;
+  isHead?: boolean;
   pictureUrl: string | null;
 }
 export interface UserRef {
@@ -96,6 +97,10 @@ export interface User {
   name: string | null;
   role: Role;
   team: string | null;
+  /** Head of their department (a MANAGER). Sees the whole department. */
+  isHead?: boolean;
+  /** The manager a member reports to; that manager sees the member's calls. */
+  managerId?: string | null;
   active: boolean;
   excludedNumbers: string[];
   lastLoginAt: string | null;

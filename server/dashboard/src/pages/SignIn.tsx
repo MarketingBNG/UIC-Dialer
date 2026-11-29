@@ -39,9 +39,9 @@ export function SignInPage() {
         </a>
         </Button>
         <p className="mt-4 text-sm">
-          <a href="/download" className="text-primary hover:underline">
+          <Button variant="link" size="inline" asChild><a href="/download">
             Download the Android or Windows app
-          </a>
+          </a></Button>
         </p>
       </Card>
     </main>

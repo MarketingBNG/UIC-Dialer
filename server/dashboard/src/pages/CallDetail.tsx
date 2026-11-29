@@ -18,7 +18,7 @@ import {
 import { useMe } from "../App";
 import { formatBytes, formatDuration, formatWhen, fromLabel, fromLocalInput, parseSegments, personName } from "../format";
 import { CallButton } from "../dialer";
-import { ArrowLeft, CalendarClock, Check, ChevronDown, Copy, Download, MoreHorizontal, Pencil, RefreshCw, Trash2, X } from "lucide-react";
+import { ArrowLeft, CalendarClock, Check, ChevronDown, Copy, Download, Loader2, MoreHorizontal, Pencil, RefreshCw, Trash2, X } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -41,6 +41,8 @@ import { Card } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Progress } from "@/components/ui/progress";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { callRowStatusText } from "../callStatus";
 import { DirectionTag, ErrorBox, FormError, Spinner, StatusBadge, TalkTag, ViaTag } from "../ui";
@@ -53,7 +55,13 @@ export function CallDetailPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const validId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
-  const call = useQuery({ queryKey: ["call", id], queryFn: () => api<CallDetail>(`/api/calls/${id}`), enabled: validId });
+  const call = useQuery({
+    queryKey: ["call", id],
+    queryFn: () => api<CallDetail>(`/api/calls/${id}`),
+    enabled: validId,
+    // While the recording is still being processed, check back every 15s so results appear without a reload.
+    refetchInterval: (q) => (q.state.data && processingSteps(q.state.data).some((s) => s.state !== "done") ? 15_000 : false),
+  });
 
   const audioRef = useRef<HTMLAudioElement>(null);
   const [posMs, setPosMs] = useState(0);
@@ -164,9 +172,9 @@ export function CallDetailPage() {
             <h1 className="truncate text-xl font-semibold sm:text-2xl">{c.contactName || number || "Unknown number"}</h1>
             <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
               {c.contactName && number && (
-                <a href={`tel:${number}`} className="text-primary hover:underline">
+                <Button variant="link" size="inline" asChild><a href={`tel:${number}`}>
                   {number}
-                </a>
+                </a></Button>
               )}
               <span>{formatWhen(c.startedAt)}</span>
               {c.durationS != null && c.durationS > 0 && <span>· {formatDuration(c.durationS)}</span>}
@@ -216,8 +224,12 @@ export function CallDetailPage() {
         </div>
       </div>
 
-      <div className="space-y-4">
-        <Card role="region" aria-label="Recording" className="p-3">
+      <ProcessingStatus c={c} />
+
+      {/* Laptop: recording + transcript on the left, summary / score / details on the right (like Gong, Aircall). Phone: one column. */}
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
+        <div className="space-y-4 lg:order-1">
+        <Card role="region" aria-label="Recording" className="p-3 lg:sticky lg:top-2 lg:z-10">
           {hasAudio ? (
             <div className="flex flex-wrap items-center gap-2">
               {/* preload="none": opening the page must not count as a play in the audit log. */}
@@ -260,8 +272,6 @@ export function CallDetailPage() {
           )}
         </Card>
 
-        {c.transcript && <SummaryCard t={c.transcript} />}
-
         <Card role="region" aria-labelledby="transcript-h" className="p-4">
           <div className="mb-3 flex items-center justify-between gap-2">
             <h2 id="transcript-h" className="flex items-center gap-2 font-semibold">
@@ -269,28 +279,10 @@ export function CallDetailPage() {
             </h2>
             <div className="flex flex-wrap items-center gap-2">
               {hasEnglish && (
-                <div className="flex gap-1" role="group" aria-label="Transcript language">
-                  {(
-                    [
-                      ["en", "English"],
-                      ["orig", "Original"],
-                    ] as const
-                  ).map(([k, label]) => {
-                    const on = (k === "en") === english;
-                    return (
-                      <Button
-                        key={k}
-                        aria-pressed={on}
-                        size="sm"
-                        variant={on ? "default" : "outline"}
-                        className="min-h-11 rounded-full px-3 text-xs sm:min-h-9"
-                        onClick={() => setLangChoice(k)}
-                      >
-                        {label}
-                      </Button>
-                    );
-                  })}
-                </div>
+                <ToggleGroup type="single" className="gap-1" aria-label="Transcript language" value={english ? "en" : "orig"} onValueChange={(v) => v && setLangChoice(v as "en" | "orig")}>
+                  <ToggleGroupItem value="en" className="min-h-11 rounded-full px-3 text-xs sm:min-h-9">English</ToggleGroupItem>
+                  <ToggleGroupItem value="orig" className="min-h-11 rounded-full px-3 text-xs sm:min-h-9">Original</ToggleGroupItem>
+                </ToggleGroup>
               )}
               {c.transcript && (
                 <Button variant="ghost" className="min-h-11 px-3 sm:min-h-9" onClick={() => void copy()}>
@@ -300,11 +292,6 @@ export function CallDetailPage() {
               )}
             </div>
           </div>
-          {c.transcript?.translationPending && !hasEnglish && (
-            <p className="mb-2 text-xs text-muted-foreground" role="status">
-              English translation in progress.
-            </p>
-          )}
           {!c.transcript ? (
             <p className="text-sm text-muted-foreground">{result.explanation}</p>
           ) : segments.length ? (
@@ -340,6 +327,10 @@ export function CallDetailPage() {
             <p className="whitespace-pre-wrap text-sm leading-relaxed">{(english ? c.transcript.textEn : c.transcript.text) || "Empty transcript."}</p>
           )}
         </Card>
+        </div>
+
+        <div className="space-y-4 lg:order-2">
+        {c.transcript && <SummaryCard t={c.transcript} />}
 
         <ScoreCard score={c.score ?? null} pending={!!c.scorePending} />
 
@@ -390,9 +381,9 @@ export function CallDetailPage() {
                   <>
                     <dt className="text-muted-foreground">Contact</dt>
                     <dd>
-                      <Link to={`/contacts/${contact.id}`} className="text-primary hover:underline">
+                      <Button variant="link" size="inline" asChild><Link to={`/contacts/${contact.id}`}>
                         Open contact
-                      </Link>
+                      </Link></Button>
                     </dd>
                   </>
                 )}
@@ -402,6 +393,7 @@ export function CallDetailPage() {
           </CollapsibleContent>
 </Collapsible>
         </Card>
+        </div>
       </div>
 
       {contact && dialog === "followup" && <FollowUpDialog contact={contact} onClose={() => setDialog(null)} />}
@@ -612,12 +604,7 @@ const SENTIMENT_VARIANT: Record<string, "green" | "gray" | "red" | "amber"> = {
 function ScoreCard({ score, pending }: { score: ScoreDto | null; pending: boolean }) {
   const features = useQuery({ queryKey: ["features"], queryFn: () => api<Features>("/api/features"), staleTime: 5 * 60_000 });
   if (!score) {
-    if (pending)
-      return (
-        <Card role="status" aria-label="AI score" className="p-4 text-sm text-muted-foreground">
-          <span className="font-semibold text-foreground">AI score</span> · Scoring…
-        </Card>
-      );
+    if (pending) return null; // "Scoring" is shown by ProcessingStatus
     // Nothing when scoring is off (or unknown); a short note when it's on but this call has no score yet.
     return features.data?.scoring ? (
       <Card className="p-4 text-sm text-muted-foreground">
@@ -705,11 +692,7 @@ function ScoreCard({ score, pending }: { score: ScoreDto | null; pending: boolea
 /** AI summary, action items, sentiment and tags (same layout as the Android call screen). */
 function SummaryCard({ t }: { t: NonNullable<CallDetail["transcript"]> }) {
   if (!t.summary) {
-    return t.summaryPending ? (
-      <Card className="p-4 text-sm text-muted-foreground" role="status">
-        AI summary in progress.
-      </Card>
-    ) : null;
+    return null; // "in progress" is shown by ProcessingStatus
   }
   const items = Array.isArray(t.actionItems) ? t.actionItems : [];
   const tags = Array.isArray(t.tags) ? t.tags : [];
@@ -788,9 +771,9 @@ function CrmStatus({ callId, crm, isAdmin, transcribed }: { callId: string; crm:
         <p>
           {crm.module === "Contacts" ? "Contact" : "Lead"}{" "}
           {crm.recordUrl ? (
-            <a href={crm.recordUrl} target="_blank" rel="noreferrer" className="text-primary hover:underline">
+            <Button variant="link" size="inline" asChild><a href={crm.recordUrl} target="_blank" rel="noreferrer">
               open in Zoho CRM
-            </a>
+            </a></Button>
           ) : (
             crm.recordId
           )}
@@ -804,5 +787,47 @@ function CrmStatus({ callId, crm, isAdmin, transcribed }: { callId: string; crm:
       )}
       {run.isError && <p className="mt-1 text-destructive">{run.error.message}</p>}
     </div>
+  );
+}
+
+type StepState = "done" | "active" | "waiting";
+/** What still has to happen before this call is fully ready, in order. Steps that don't apply are left out. */
+function processingSteps(c: CallDetail): { label: string; state: StepState }[] {
+  if (c.status === "NO_RECORDING" || c.status === "FAILED" || c.audioDeletedAt) return [];
+  const t = c.transcript;
+  const uploaded = c.status !== "PENDING_UPLOAD";
+  const transcribed = c.status === "TRANSCRIBED";
+  const steps: { label: string; state: StepState }[] = [
+    { label: "Upload", state: uploaded ? "done" : "active" },
+    { label: "Transcript", state: transcribed ? "done" : uploaded ? "active" : "waiting" },
+  ];
+  if (t?.translationPending || (t?.textEn && transcribed)) steps.push({ label: "English", state: t?.translationPending ? (transcribed ? "active" : "waiting") : "done" });
+  if (t?.summaryPending || t?.summary) steps.push({ label: "Summary", state: t?.summary ? "done" : transcribed ? "active" : "waiting" });
+  if (c.scorePending || c.score) steps.push({ label: "Score", state: c.score ? "done" : t?.summary ? "active" : "waiting" });
+  return steps;
+}
+
+/** One clear "still working on it" card instead of separate pending notes (Gong-style "Processing call media"). */
+function ProcessingStatus({ c }: { c: CallDetail }) {
+  const steps = processingSteps(c);
+  if (!steps.some((s) => s.state !== "done")) return null;
+  const now = steps.find((s) => s.state === "active");
+  return (
+    <Alert role="status" aria-live="polite" className="mb-4">
+      <Loader2 className="animate-spin" aria-hidden />
+      <AlertTitle>{now ? `Working on it: ${now.label.toLowerCase()}` : "Waiting for the phone"}</AlertTitle>
+      <AlertDescription>
+        <ol className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          {steps.map((s) => (
+            <li key={s.label} className={cn("flex items-center gap-1", s.state === "waiting" && "text-muted-foreground")}>
+              {s.state === "done" ? <Check className="size-3.5 text-success-text" aria-hidden /> : s.state === "active" ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <span aria-hidden className="size-3.5 rounded-full border" />}
+              {s.label}
+              <span className="sr-only">{s.state === "done" ? " done" : s.state === "active" ? " in progress" : " waiting"}</span>
+            </li>
+          ))}
+        </ol>
+        <p className="mt-1 text-xs text-muted-foreground">This page updates by itself.</p>
+      </AlertDescription>
+    </Alert>
   );
 }
