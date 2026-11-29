@@ -122,6 +122,15 @@ function searchCallIds(db: Deps["db"], user: User, q: z.infer<typeof ListQuery> 
   if (Number(q.v ?? "1") < 2) where.push(Prisma.sql`c."status"::text <> 'NO_RECORDING'`);
   if (q.from) where.push(Prisma.sql`c."started_at" >= ${new Date(q.from)}`);
   if (q.to) where.push(Prisma.sql`c."started_at" <= ${new Date(q.to)}`);
+  // The other list filters too, so the LIMIT doesn't spend its rows on calls listWhere then drops.
+  if (q.phone) where.push(Prisma.sql`c."phone_e164" LIKE ${`%${phoneSearchDigits(q.phone)}%`}`);
+  if (q.ownerId) where.push(Prisma.sql`EXISTS (SELECT 1 FROM "contacts" o WHERE o."phone_e164" = c."phone_e164" AND o."owner_id" = ${q.ownerId}::uuid)`);
+  if (q.tag) where.push(q.tag === "ANY" ? Prisma.sql`t."tag" IS NOT NULL` : Prisma.sql`t."tag" = ${q.tag}`);
+  if (q.answered) {
+    const notConnected = Prisma.join(NOT_CONNECTED_LOG);
+    const yes = Prisma.sql`(c."direction"::text <> 'MISSED' AND (c."status"::text <> 'NO_RECORDING' OR (c."duration_s" > 0 AND (c."log_type" IS NULL OR c."log_type" NOT IN (${notConnected})))))`;
+    where.push(q.answered === "true" ? yes : Prisma.sql`NOT COALESCE(${yes}, false)`);
+  }
   return db.$queryRaw<{ id: string }[]>`
     SELECT c."id" FROM "calls" c
     JOIN "users" u ON u."id" = c."user_id"
