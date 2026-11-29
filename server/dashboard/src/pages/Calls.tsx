@@ -183,6 +183,14 @@ export function CallsPage() {
   const [showFilters, setShowFilters] = useState(() => moreCount > 0);
 
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/api/users"), enabled: manager });
+  // Only people who own customers can be picked as owner (picking anyone else always showed "no calls").
+  const owners = useQuery({
+    queryKey: ["contact-owners"],
+    queryFn: () => api<{ ownerId: string; customers: number }[]>("/api/contacts/owners"),
+    enabled: manager,
+    staleTime: 5 * 60_000,
+  });
+  const ownerCount = new Map((owners.data ?? []).map((o) => [o.ownerId, o.customers]));
 
   const calls = useInfiniteQuery({
     queryKey: ["calls", filters],
@@ -335,11 +343,13 @@ export function CallsPage() {
                 <Label htmlFor="f-owner">Customer owned by</Label>
                 <NativeSelect id="f-owner" value={get("ownerId")} onChange={(e) => set("ownerId", e.target.value)}>
                   <option value="">Any owner</option>
-                  {users.data?.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {personName(u)}
-                    </option>
-                  ))}
+                  {users.data
+                    ?.filter((u) => ownerCount.has(u.id) || u.id === get("ownerId"))
+                    .map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {personName(u)} ({ownerCount.get(u.id) ?? 0} customers)
+                      </option>
+                    ))}
                 </NativeSelect>
               </div>
             )}

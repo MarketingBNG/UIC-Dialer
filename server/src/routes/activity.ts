@@ -261,6 +261,12 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
 
   // ---- Dashboard ----
 
+  /** How many customers each person owns (the Calls page lists only owners with customers). */
+  app.get("/api/contacts/owners", managers, async () => {
+    const rows = await deps.db.contact.groupBy({ by: ["ownerId"], where: { ownerId: { not: null } }, _count: true });
+    return rows.map((r) => ({ ownerId: r.ownerId, customers: r._count }));
+  });
+
   app.get("/api/contacts", anyone, async (req) => {
     const q = DashListQuery.parse(req.query);
     const rows = await deps.db.contact.findMany({
