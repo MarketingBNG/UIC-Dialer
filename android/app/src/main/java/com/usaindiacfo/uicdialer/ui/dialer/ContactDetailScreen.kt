@@ -116,6 +116,20 @@ class ContactDetailViewModel(private val c: AppContainer, val phone: String) : V
         }
     }
 
+    /** Lead Status / Tags: saved straight to the server (Zoho sync runs there). */
+    fun saveLead(leadStatus: String?, tags: List<String>) {
+        val id = _state.value.contact?.id ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(saving = true) }
+            try {
+                val updated = c.apiClient.patchContactLead(id, leadStatus, tags)
+                _state.update { it.copy(saving = false, contact = updated, message = "Saved") }
+            } catch (e: IOException) {
+                _state.update { it.copy(saving = false, message = friendlyError(e)) }
+            }
+        }
+    }
+
     fun addNote(note: String, followUpAtMs: Long?) = viewModelScope.launch {
         c.activityRepository.log(phone, ActivityType.NOTE, note = note, followUpAtMs = followUpAtMs)
         _state.update { it.copy(message = "Note saved; it syncs when online") }
@@ -170,6 +184,9 @@ fun ContactDetailScreen(phone: String, onBack: () -> Unit) {
     var templates by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf(false) }
+    var editingLead by remember { mutableStateOf(false) }
+    var leadCfg by remember { mutableStateOf<com.usaindiacfo.uicdialer.data.api.DeviceConfig?>(null) }
+    LaunchedEffect(Unit) { leadCfg = runCatching { container.deviceConfigRepository.current() }.getOrNull() }
     val contact = state.contact
     val number = contact?.phoneE164 ?: phone
 
@@ -247,6 +264,12 @@ fun ContactDetailScreen(phone: String, onBack: () -> Unit) {
                             }
                         }
                     }
+                    if (contact != null) TextButton(onClick = { editingLead = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Lead: ${leadSummary(contact.leadStatus, contact.tags)}")
+                    }
+                    if (contact?.crm?.status == "ERROR") {
+                        Text("Zoho sync failed: ${contact.crm.error ?: "will retry"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
                     contact?.owner?.let {
                         Text("Owner: ${it.name ?: it.email}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -318,6 +341,9 @@ fun ContactDetailScreen(phone: String, onBack: () -> Unit) {
 
         }
     }
+    if (editingLead && contact != null) {
+        LeadSheet(contact, leadCfg, state.saving, onSave = { st, t -> vm.saveLead(st, t); editingLead = false }, onDismiss = { editingLead = false })
+    }
     if (editing && contact != null) ModalBottomSheet(
         onDismissRequest = { editing = false },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -331,6 +357,33 @@ fun ContactDetailScreen(phone: String, onBack: () -> Unit) {
                 enabled = !state.saving,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             ) { Text("Save") }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LeadSheet(
+    contact: ContactDto,
+    cfg: com.usaindiacfo.uicdialer.data.api.DeviceConfig?,
+    saving: Boolean,
+    onSave: (String?, List<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var status by remember(contact.id) { mutableStateOf(contact.leadStatus) }
+    var tags by remember(contact.id) { mutableStateOf(contact.tags) }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Lead status and tags", style = MaterialTheme.typography.titleMedium)
+            LeadPicker(
+                statuses = com.usaindiacfo.uicdialer.dialer.LeadFields.statuses(cfg),
+                allowedTags = com.usaindiacfo.uicdialer.dialer.LeadFields.allowedTags(cfg),
+                status = status, tags = tags, onStatus = { status = it }, onTags = { tags = it },
+            )
+            Button(onClick = { onSave(status, tags) }, enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Save") }
         }
     }
 }

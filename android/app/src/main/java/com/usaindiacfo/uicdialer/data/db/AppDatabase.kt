@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [RecordingEntity::class, CachedCallEntity::class, ClientHashEntity::class, PendingActivityEntity::class, PendingMissedEntity::class, DncHashEntity::class], version = 7, exportSchema = true)
+@Database(entities = [RecordingEntity::class, CachedCallEntity::class, ClientHashEntity::class, PendingActivityEntity::class, PendingMissedEntity::class, DncHashEntity::class], version = 8, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun recordings(): RecordingDao
     abstract fun cachedCalls(): CachedCallDao
@@ -82,9 +82,18 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** v8: Lead Status / Tags queued with an outcome. */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `pending_activities` ADD COLUMN `leadStatus` TEXT")
+                db.execSQL("ALTER TABLE `pending_activities` ADD COLUMN `leadStatusSet` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `pending_activities` ADD COLUMN `tags` TEXT")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "uic.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
     }

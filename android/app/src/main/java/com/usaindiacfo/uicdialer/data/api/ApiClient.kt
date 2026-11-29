@@ -260,6 +260,17 @@ class ApiClient(
         return json.decodeFromString(send(jsonRequest("/v1/contacts/$id", "PATCH", body.toString())))
     }
 
+    /** PATCH /v1/contacts/:id with lead status (null clears) and the whole tag list. */
+    suspend fun patchContactLead(id: String, leadStatus: String?, tags: List<String>): ContactDto {
+        val body = JsonObject(
+            mapOf(
+                "leadStatus" to (leadStatus?.let { JsonPrimitive(it) } ?: JsonNull),
+                "tags" to kotlinx.serialization.json.JsonArray(tags.map { JsonPrimitive(it) }),
+            ),
+        )
+        return json.decodeFromString(send(jsonRequest("/v1/contacts/$id", "PATCH", body.toString())))
+    }
+
     // ---- Dashboard API ----------------------------------------------------
 
     suspend fun me(): Me = get("/api/me")

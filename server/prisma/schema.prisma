@@ -379,6 +379,8 @@ model Setting {
   costs        Json?
   // Retention + PII masking (see src/privacy/settings.ts).
   privacy      Json?
+  // Allowed contact tags (see src/leads/tags.ts).
+  lead         Json?
   updatedAt    DateTime @updatedAt @map("updated_at")
 
   @@map("settings")
@@ -479,6 +481,21 @@ model Contact {
   city           String?
   // Lead source name, "csv" or "manual" (stage 2/3).
   source         String?
+  // Zoho Lead_Status picklist value (src/leads/tags.ts LEAD_STATUSES); null = not set.
+  leadStatus     String?       @map("lead_status")
+  tags           String[]      @default([])
+  // Zoho CRM sync of leadStatus / tags (src/crm/sync.ts syncContacts). crmStatus: SYNCED | NO_MATCH | ERROR | null.
+  crmStatus        String?   @map("crm_status")
+  crmSyncError     String?   @map("crm_sync_error")
+  crmAttempts      Int       @default(0) @map("crm_attempts")
+  crmNextAttemptAt DateTime? @map("crm_next_attempt_at")
+  crmLockedUntil   DateTime? @map("crm_locked_until")
+  crmQueuedAt      DateTime? @map("crm_queued_at")
+  crmRecordModule  String?   @map("crm_record_module")
+  crmRecordId      String?   @map("crm_record_id")
+  crmSyncedAt      DateTime? @map("crm_synced_at")
+  // Tags last pushed to Zoho (to know which ones to remove there).
+  crmSyncedTags    String[]  @default([]) @map("crm_synced_tags")
   createdAt      DateTime      @default(now()) @map("created_at")
   updatedAt      DateTime      @updatedAt @map("updated_at")
 
@@ -492,6 +509,7 @@ model Contact {
   @@index([status])
   @@index([nextFollowUpAt])
   @@index([lastActivityAt(sort: Desc)])
+  @@index([crmQueuedAt])
   @@map("contacts")
 }
 

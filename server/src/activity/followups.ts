@@ -36,6 +36,9 @@ export interface FollowUpItem {
   lastNote: string | null;
   /** The contact's source (lead source name, "csv", "manual"), for "New lead · Website". */
   source: string | null;
+  /** The contact's Zoho Lead Status and tags (null / [] without a contact). */
+  leadStatus: string | null;
+  tags: string[];
 }
 
 /** Sort by due time, then key (stable across refreshes). */
@@ -49,7 +52,7 @@ export function countItems(items: FollowUpItem[]) {
   return { overdue, today: items.length - overdue };
 }
 
-const contactSelect = { id: true, phoneE164: true, name: true, company: true, status: true, nextFollowUpAt: true, source: true } as const;
+const contactSelect = { id: true, phoneE164: true, name: true, company: true, status: true, nextFollowUpAt: true, source: true, leadStatus: true, tags: true } as const;
 type ContactLite = Prisma.ContactGetPayload<{ select: typeof contactSelect }>;
 const taskInclude = { contact: { select: contactSelect } } as const;
 type TaskRow = Prisma.FollowUpTaskGetPayload<{ include: typeof taskInclude }>;
@@ -80,6 +83,8 @@ function contactItem(c: ContactLite, start: Date, notes: Map<string, string>): F
     overdue: c.nextFollowUpAt! < start,
     lastNote: notes.get(c.id) ?? null,
     source: c.source,
+    leadStatus: c.leadStatus,
+    tags: c.tags,
   };
 }
 
@@ -97,6 +102,8 @@ function taskItem(t: TaskRow, notes: Map<string, string>): FollowUpItem {
     overdue: true, // a missed call or a new lead is always waiting on the rep
     lastNote: (t.contactId && notes.get(t.contactId)) || null,
     source: t.contact?.source ?? null,
+    leadStatus: t.contact?.leadStatus ?? null,
+    tags: t.contact?.tags ?? [],
   };
 }
 

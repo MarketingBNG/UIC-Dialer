@@ -26,6 +26,7 @@ import { Mapping, autoMapping, mapRows, parseCsv, previewImport, runImport } fro
 import { assignLead } from "../leads/assign.js";
 import { addItems, listScope } from "../lists/service.js";
 import { audit } from "../audit.js";
+import { LeadFields, getLeadSettings, leadUpdate } from "../leads/tags.js";
 
 const TIMELINE_MAX = 200;
 
@@ -43,9 +44,10 @@ const NameFields = {
   company: z.string().trim().max(200).nullable().optional(),
   city: z.string().trim().max(200).nullable().optional(),
 };
-const DevicePatch = z.object(NameFields);
+const DevicePatch = z.object({ ...NameFields, ...LeadFields });
 const DashPatch = z.object({
   ...NameFields,
+  ...LeadFields,
   status: z.enum(STATUSES).optional(),
   nextFollowUpAt: z.iso.datetime({ offset: true }).nullable().optional(),
   ownerId: z.uuid().optional(),
@@ -124,7 +126,20 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     });
     // Retry of an already stored activity: return it without touching the contact (409 if not this rep's).
     const prior = await existingActivity(deps, body.clientId, userId);
-    return prior ?? (await addActivity(deps, userId, (await upsertContact(deps, phoneE164, userId, body.name, body.company)).id, resolved));
+    if (prior) return prior;
+    // Lead Status / Tags from the after-call sheet; checked before anything is stored.
+    const existing = await deps.db.contact.findUnique({ where: { phoneE164 }, select: { leadStatus: true, tags: true } });
+    const cur = existing ?? { leadStatus: null, tags: [] };
+    const lead = await leadUpdate(deps.db, cur, body).catch(async (e: unknown) => {
+      // Queued offline, an admin may have removed a tag since: keep the outcome, drop only those tags.
+      if (!(e instanceof HttpError) || e.statusCode !== 400 || !body.tags) throw e;
+      const allowed = new Set((await getLeadSettings(deps.db)).allowedTags);
+      return leadUpdate(deps.db, cur, { ...body, tags: body.tags.filter((t) => allowed.has(t) || cur.tags.includes(t)) });
+    });
+    const contact = await upsertContact(deps, phoneE164, userId, body.name, body.company);
+    const activity = await addActivity(deps, userId, contact.id, resolved);
+    if (Object.keys(lead).length) await deps.db.contact.update({ where: { id: contact.id }, data: lead });
+    return activity;
   };
 
   app.post("/v1/activities", device, async (req) => {
@@ -232,10 +247,11 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
   app.patch("/v1/contacts/:id", device, async (req) => {
     const id = idParam(req);
     const body = DevicePatch.parse(req.body);
-    await findContact({ AND: [{ id }, repContactScope(currentUser(req).id)] });
+    const cur = await findContact({ AND: [{ id }, repContactScope(currentUser(req).id)] });
+    const lead = await leadUpdate(deps.db, cur, body);
     const c = await deps.db.contact.update({
       where: { id },
-      data: { name: blankToNull(body.name), company: blankToNull(body.company), city: blankToNull(body.city) },
+      data: { name: blankToNull(body.name), company: blankToNull(body.company), city: blankToNull(body.city), ...lead },
       include: contactInclude,
     });
     return contactDtoOf(deps.db, c);
@@ -402,11 +418,12 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     const user = currentUser(req);
     const id = idParam(req);
     const body = DashPatch.parse(req.body);
-    await findContact({ AND: [{ id }, contactScope(user)] });
+    const cur = await findContact({ AND: [{ id }, contactScope(user)] });
     if (body.ownerId !== undefined) {
       if (user.role === "AGENT") throw new HttpError(403, "Only managers can change the owner");
       await checkAssignable(deps, user, body.ownerId);
     }
+    const lead = await leadUpdate(deps.db, cur, body);
     const c = await deps.db.contact.update({
       where: { id },
       data: {
@@ -416,6 +433,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
         status: body.status,
         nextFollowUpAt: body.nextFollowUpAt === undefined ? undefined : body.nextFollowUpAt && new Date(body.nextFollowUpAt),
         ownerId: body.ownerId,
+        ...lead,
       },
       include: contactInclude,
     });

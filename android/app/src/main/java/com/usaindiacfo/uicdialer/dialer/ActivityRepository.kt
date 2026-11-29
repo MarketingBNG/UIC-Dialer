@@ -32,6 +32,11 @@ class ActivityRepository(
         callListItemId: String? = null,
         channel: String? = null,
         templateId: String? = null,
+        /** Only sent when [leadStatusSet]; null then clears it. */
+        leadStatus: String? = null,
+        leadStatusSet: Boolean = false,
+        /** Null = not changed. */
+        tags: List<String>? = null,
     ) {
         dao.insert(
             PendingActivityEntity(
@@ -49,6 +54,9 @@ class ActivityRepository(
                 callListItemId = callListItemId,
                 channel = channel,
                 templateId = templateId,
+                leadStatus = leadStatus.takeIf { leadStatusSet },
+                leadStatusSet = leadStatusSet,
+                tags = LeadFields.encodeTags(tags),
             ),
         )
         // Remember whose queue this is, so a different rep signing in later never sends it under their name.

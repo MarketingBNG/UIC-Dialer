@@ -45,6 +45,16 @@ beforeAll(async () => {
     data: { clientId: `missed:${randomUUID()}`, userId: a.user.id, phoneE164: randomMobile(), occurredAt: new Date(start.getTime() - DAY), dueAt: new Date(start.getTime() - DAY) },
   });
 
+  // Calls-table rows (call log / recordings) with no activity: these are most calls.
+  const call = (data: object) =>
+    t.db.call.create({ data: { userId: a.user.id, startedAt: today(15 * 60_000), originalSha256: randomUUID(), ...data } });
+  await call({ direction: "OUTGOING", status: "UPLOADED", durationS: 90 }); // answered, 90s
+  await call({ direction: "MISSED", status: "NO_RECORDING", durationS: 0, logType: "MISSED" }); // not answered
+  await call({ direction: "INCOMING", status: "NO_RECORDING", durationS: 10, logType: "REJECTED" }); // not answered, no talk
+  // A recorded call that also has a linked CALL activity: counted once.
+  const linked = await call({ direction: "OUTGOING", status: "UPLOADED", durationS: 30 });
+  await act(a.user.id, z.id, { durationS: 30, outcome: "INTERESTED", callId: linked.id, occurredAt: today(15 * 60_000) });
+
   const w = await contact(bId);
   await act(bId, w.id, { durationS: 120, outcome: "CALL_BACK", occurredAt: today(5 * 60_000) });
 });
@@ -76,22 +86,22 @@ describe("GET /api/team/stats", () => {
     expect(s.items).toHaveLength(3); // the manager, Asha, Bina (team scope)
     const asha = s.items.find((i: { user: { id: string } }) => i.user.id === a.user.id);
     expect(asha).toMatchObject({
-      calls: 4,
-      connected: 2,
-      talkTimeS: 60,
+      calls: 8,
+      connected: 4,
+      talkTimeS: 180,
       connectRate: 0.5,
       messages: 1,
       followUpsDone: 1,
       followUpsOverdue: 2,
       target: { callsPerDay: 8, talkMinPerDay: 2 },
-      vsTarget: { callsPct: 50, talkPct: 50 },
+      vsTarget: { callsPct: 100, talkPct: 150 },
     });
     expect(new Date(asha.firstCallAt).getTime()).toBeLessThanOrEqual(new Date(asha.lastCallAt).getTime());
     const bina = s.items.find((i: { user: { id: string } }) => i.user.id === bId);
     expect(bina).toMatchObject({ calls: 1, connected: 1, talkTimeS: 120, connectRate: 1, vsTarget: { callsPct: null, talkPct: null } });
-    expect(s.totals).toMatchObject({ calls: 5, connected: 3, talkTimeS: 180, connectRate: 0.6, messages: 1, followUpsDone: 1, followUpsOverdue: 2 });
+    expect(s.totals).toMatchObject({ calls: 9, connected: 5, talkTimeS: 300, connectRate: 0.56, messages: 1, followUpsDone: 1, followUpsOverdue: 2 });
     expect(s.leaderboard.slice(0, 2)).toEqual([
-      { userId: a.user.id, rank: 1, calls: 4, connected: 2, talkTimeS: 60 },
+      { userId: a.user.id, rank: 1, calls: 8, connected: 4, talkTimeS: 180 },
       { userId: bId, rank: 2, calls: 1, connected: 1, talkTimeS: 120 },
     ]);
   });
@@ -100,7 +110,7 @@ describe("GET /api/team/stats", () => {
     const week = await stats("?range=7d");
     expect(week.days).toBe(7);
     const asha = week.items.find((i: { user: { id: string } }) => i.user.id === a.user.id);
-    expect(asha).toMatchObject({ calls: 5, connected: 3, talkTimeS: 90, vsTarget: { callsPct: Math.round((100 * 5) / 56) } });
+    expect(asha).toMatchObject({ calls: 9, connected: 5, talkTimeS: 210, vsTarget: { callsPct: Math.round((100 * 9) / 56) } });
     expect((await stats("?range=30d")).days).toBe(30);
     const { start, end } = istDay();
     const explicit = await stats(`?from=${start.toISOString()}&to=${end.toISOString()}&range=30d`);
@@ -116,14 +126,14 @@ describe("me/today and targets", () => {
   it("returns the caller's numbers with uncapped percentages", async () => {
     const res = await t.app.inject({ method: "GET", url: "/v1/me/today", headers: a.headers });
     expect(res.json()).toEqual({
-      calls: 4,
-      connected: 2,
-      talkTimeS: 60,
+      calls: 8,
+      connected: 4,
+      talkTimeS: 180,
       messages: 1,
       target: { callsPerDay: 8, talkMinPerDay: 2 },
-      progress: { callsPct: 50, talkPct: 50 },
+      progress: { callsPct: 100, talkPct: 150 },
     });
-    expect((await t.app.inject({ method: "GET", url: "/api/me/today", headers: a.headers })).json().calls).toBe(4);
+    expect((await t.app.inject({ method: "GET", url: "/api/me/today", headers: a.headers })).json().calls).toBe(8);
   });
 
   it("admins set targets one by one and in bulk (audited)", async () => {

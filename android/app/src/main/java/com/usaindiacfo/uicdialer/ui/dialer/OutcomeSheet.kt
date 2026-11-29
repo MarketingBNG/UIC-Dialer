@@ -42,6 +42,7 @@ import com.usaindiacfo.uicdialer.appContainer
 import com.usaindiacfo.uicdialer.data.api.ActivityType
 import com.usaindiacfo.uicdialer.data.api.OutcomeDto
 import com.usaindiacfo.uicdialer.dialer.OutcomeLogic
+import com.usaindiacfo.uicdialer.dialer.LeadFields
 import com.usaindiacfo.uicdialer.dialer.DayPick
 import com.usaindiacfo.uicdialer.dialer.TimeSlot
 import com.usaindiacfo.uicdialer.dialer.OutcomePrompt
@@ -65,6 +66,8 @@ private data class OutcomeAsk(
     val durationS: Int?,
     val startedAtMs: Long?,
     val contact: ContactDto?,
+    /** False when the contact lookup failed (offline/slow): its tags are unknown, so the lead picker is hidden. */
+    val contactKnown: Boolean = true,
 )
 
 /**
@@ -106,8 +109,8 @@ fun PendingDialHost() {
         }
         if (DialPrefs(context).pending?.clientId != dial.clientId) return@LaunchedEffect // handled meanwhile
         // Only to know whether to ask for a name; don't keep the rep waiting when offline.
-        val contact = withTimeoutOrNull(3000) { runCatching { c.apiClient.contactByPhone(dial.number).contact }.getOrNull() }
-        ask = OutcomeAsk(dial, entry?.durationS, entry?.dateMs, contact)
+        val lookup = withTimeoutOrNull(3000) { runCatching { c.apiClient.contactByPhone(dial.number) }.getOrNull() }
+        ask = OutcomeAsk(dial, entry?.durationS, entry?.dateMs, lookup?.contact, contactKnown = lookup != null)
     }
 
     ask?.let { a ->
@@ -143,6 +146,12 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
     /** The tapped outcome that still needs a time (quick picks are showing). */
     var dating by remember { mutableStateOf<OutcomeDto?>(null) }
     var showDetails by remember { mutableStateOf(false) }
+    /** Lead Status / Tags: sent with the outcome only when changed. */
+    var leadStatus by remember { mutableStateOf(a.contact?.leadStatus) }
+    var tags by remember { mutableStateOf(a.contact?.tags.orEmpty()) }
+    var showLead by remember { mutableStateOf(false) }
+    var leadCfg by remember { mutableStateOf<com.usaindiacfo.uicdialer.data.api.DeviceConfig?>(null) }
+    LaunchedEffect(Unit) { leadCfg = runCatching { c.deviceConfigRepository.current() }.getOrNull() }
     /** "Pick a day" + "Pick a time" builder under the quick picks. */
     var day by remember { mutableStateOf<java.time.LocalDate?>(null) }
     var time by remember { mutableStateOf(java.time.LocalTime.of(TimeSlot.MORNING.hour, 0)) }
@@ -180,6 +189,9 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
                 name = if (askName) name else null,
                 company = if (askCompany) company else null,
                 callListItemId = a.dial.callListItemId,
+                leadStatus = leadStatus,
+                leadStatusSet = leadStatus != a.contact?.leadStatus,
+                tags = tags.takeIf { !LeadFields.sameTags(it, a.contact?.tags.orEmpty()) },
             )
             DialPrefs(context).pending = null
             saved = true
@@ -248,6 +260,18 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (!a.contactKnown) {
+                // Lookup failed: picked tags would replace tags we can't see. Set them on the contact screen instead.
+            } else if (showLead) {
+                LeadPicker(
+                    statuses = LeadFields.statuses(leadCfg), allowedTags = LeadFields.allowedTags(leadCfg),
+                    status = leadStatus, tags = tags, onStatus = { leadStatus = it }, onTags = { tags = it }, enabled = !saving,
+                )
+            } else {
+                TextButton(onClick = { showLead = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Lead: ${leadSummary(leadStatus, tags)}", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
+            }
             val d = dating
             if (d == null) {
                 // Big tap targets: one per outcome, in the admin's order and colours. The likely one has a thicker border.

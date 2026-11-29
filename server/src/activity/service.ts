@@ -14,6 +14,7 @@ import { numberKey } from "../privacy/clientNumbers.js";
 import { dncFor, dncInfo, upsertDnc } from "./dnc.js";
 import { ASK_RULES, DEFAULT_OUTCOME_IDS, keepsFollowUp } from "./outcomes.js";
 import { VIA_VALUES } from "./via.js";
+import { LeadFields } from "../leads/tags.js";
 
 /** A CALL activity and a recorded Call belong together when same rep, same number, start within this window. */
 export const LINK_WINDOW_MS = 10 * 60 * 1000;
@@ -49,6 +50,8 @@ export const ActivityBody = z.object({
   callListItemId: z.uuid().optional(),
   channel: z.enum(CHANNELS).optional(),
   templateId: z.uuid().optional(),
+  // Zoho Lead Status / Tags from the after-call sheet (optional; applied only when the activity is new).
+  ...LeadFields,
 });
 export type ActivityBody = z.infer<typeof ActivityBody>;
 
@@ -73,6 +76,10 @@ export function contactDto(c: ContactRow, dnc?: Map<string, DncNumber>) {
     lastActivityAt: c.lastActivityAt,
     owner: c.owner,
     dnc: dncInfo(dnc?.get(numberKey(c.phoneE164))),
+    leadStatus: c.leadStatus,
+    tags: c.tags,
+    // Zoho sync of leadStatus / tags: status SYNCED | NO_MATCH | ERROR | null (never tried); queued = waiting to sync.
+    crm: { status: c.crmStatus, error: c.crmSyncError, syncedAt: c.crmSyncedAt, queued: c.crmQueuedAt !== null },
   };
 }
 export type ContactDto = ReturnType<typeof contactDto>;

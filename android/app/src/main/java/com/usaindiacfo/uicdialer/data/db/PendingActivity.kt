@@ -10,6 +10,7 @@ import com.usaindiacfo.uicdialer.data.api.ActivityType
 import com.usaindiacfo.uicdialer.data.api.CallOutcome
 import com.usaindiacfo.uicdialer.data.api.CreateActivityRequest
 import com.usaindiacfo.uicdialer.data.api.DialVia
+import com.usaindiacfo.uicdialer.dialer.LeadFields
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -39,6 +40,11 @@ data class PendingActivityEntity(
     val callListItemId: String? = null,
     val channel: String? = null,
     val templateId: String? = null,
+    /** Lead Status / Tags picked on the outcome sheet. [leadStatusSet] false = not changed; tags null = not changed. */
+    val leadStatus: String? = null,
+    val leadStatusSet: Boolean = false,
+    /** JSON array (LeadFields.encodeTags). */
+    val tags: String? = null,
 )
 
 fun PendingActivityEntity.toRequest() = CreateActivityRequest(
@@ -47,6 +53,7 @@ fun PendingActivityEntity.toRequest() = CreateActivityRequest(
     // Only the outcome sheet logs CALL activities, and it only asks about calls started from the app.
     via = if (type == ActivityType.CALL) DialVia.APP else null,
     outcomeId = outcomeId, callListItemId = callListItemId, channel = channel, templateId = templateId,
+    leadStatus = LeadFields.statusElement(leadStatusSet, leadStatus), tags = LeadFields.decodeTags(tags),
 )
 
 @Dao

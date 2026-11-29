@@ -96,6 +96,9 @@ data class DeviceConfig(
     val businessOnly: Boolean = false,
     /** Only present on GET /v1/device/config (per user); stripped on PUT. */
     val excludedNumbers: List<String> = emptyList(),
+    /** Tags reps may pick and the Lead Status list; empty from older servers (the app then uses defaults). */
+    val allowedTags: List<String> = emptyList(),
+    val leadStatuses: List<String> = emptyList(),
 )
 
 @Serializable
@@ -506,7 +509,14 @@ data class ContactDto(
     val source: String? = null,
     /** Set when the number is on the do-not-call list. */
     val dnc: DncInfo? = null,
+    /** Zoho Lead_Status value; null = not set. */
+    val leadStatus: String? = null,
+    val tags: List<String> = emptyList(),
+    val crm: ContactCrm? = null,
 )
+
+/** Zoho sync of lead status / tags. status: SYNCED | NO_MATCH | ERROR | null. */
+@Serializable data class ContactCrm(val status: String? = null, val error: String? = null, val syncedAt: String? = null, val queued: Boolean = false)
 
 @Serializable data class DncInfo(val reason: String? = null, val createdAt: String = "")
 
@@ -559,6 +569,10 @@ data class CreateActivityRequest(
     val callListItemId: String? = null,
     val channel: String? = null,
     val templateId: String? = null,
+    /** Omitted = unchanged; JSON null = clear (see LeadFields.statusElement). */
+    val leadStatus: kotlinx.serialization.json.JsonElement? = null,
+    /** Omitted = unchanged; replaces the whole list. */
+    val tags: List<String>? = null,
 )
 
 @Serializable data class CreateActivityResponse(val activity: ActivityDto, val contact: ContactDto)

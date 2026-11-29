@@ -8,6 +8,7 @@ import type { Db } from "../db.js";
 import { numberKey } from "../privacy/clientNumbers.js";
 import { type AlertSender, resolveAlert, sendAlert } from "../alerts/cliq.js";
 import { Prisma } from "../generated/prisma/client.js";
+import { getLeadSettings } from "../leads/tags.js";
 import { type ZohoClient, ZohoError, type ZohoModule, type ZohoRecord, isGlobalError } from "./zoho.js";
 
 const MIN = 60_000;
@@ -75,6 +76,21 @@ export async function matchRecord(client: ZohoClient, phone: string): Promise<{ 
   if (leads.length) return { module: "Leads", record: newest(leads)! };
   return null;
 }
+
+/** Lead first, then Contact (the Lead carries Lead_Status). */
+export async function matchLeadFirst(client: ZohoClient, phone: string): Promise<{ module: ZohoModule; record: ZohoRecord } | null> {
+  const key = numberKey(phone);
+  if (key.length < 6) return null;
+  const leads = await client.searchByPhone("Leads", key);
+  if (leads.length) return { module: "Leads", record: newest(leads)! };
+  const contacts = await client.searchByPhone("Contacts", key);
+  if (contacts.length) return { module: "Contacts", record: newest(contacts)! };
+  return null;
+}
+
+/** "Prospect%2FHot,CNR": each tag name encoded, joined by commas. */
+/** Zoho v8 add_tags / remove_tags body. */
+export const tagBody = (tags: string[]) => ({ tags: tags.map((name) => ({ name })) });
 
 const recordName = (r: ZohoRecord) => (r.Full_Name ?? r.Last_Name ?? "") as string;
 
@@ -369,7 +385,149 @@ export class CrmSync {
         throw err;
       }
     }
+    return ids.length + (await this.contactTick());
+  }
+
+  // ---- Contacts: Lead Status / Tags ----
+
+  /** Leases contacts whose leadStatus / tags changed and are due (same lease + backoff rules as calls). */
+  async claimContacts(limit = CRM_BATCH): Promise<string[]> {
+    const now = this.now();
+    const rows = await this.db.$queryRaw<{ id: string }[]>`
+      UPDATE "contacts" SET "crm_locked_until" = ${new Date(now.getTime() + CRM_LEASE_MS)}
+      WHERE "id" IN (
+        SELECT "id" FROM "contacts"
+        WHERE "crm_queued_at" IS NOT NULL
+          AND "crm_attempts" < ${CRM_MAX_ATTEMPTS}
+          AND ("crm_next_attempt_at" IS NULL OR "crm_next_attempt_at" <= ${now})
+          AND ("crm_locked_until" IS NULL OR "crm_locked_until" <= ${now})
+        ORDER BY "crm_queued_at" ASC LIMIT ${limit}
+        FOR UPDATE SKIP LOCKED)
+      RETURNING "id"`;
+    return rows.map((r) => r.id);
+  }
+
+  private async releaseContacts(ids: string[]) {
+    if (ids.length) await this.db.contact.updateMany({ where: { id: { in: ids } }, data: { crmLockedUntil: null } });
+  }
+
+  async contactTick(): Promise<number> {
+    const ids = await this.claimContacts();
+    for (let i = 0; i < ids.length; i++) {
+      try {
+        await this.syncContactClaimed(ids[i]!);
+      } catch (err) {
+        await this.releaseContacts(ids.slice(i + 1));
+        throw err;
+      }
+    }
     return ids.length;
+  }
+
+  /** Syncs one contact now (tests, admin). A global error comes back as ERROR; the contact is untouched. */
+  async syncContact(contactId: string): Promise<{ status: CrmStatus | "BUSY" | "SKIPPED"; error?: string }> {
+    const now = this.now();
+    const n = await this.db.$executeRaw`
+      UPDATE "contacts" SET "crm_locked_until" = ${new Date(now.getTime() + CRM_LEASE_MS)}
+      WHERE "id" = ${contactId}::uuid AND ("crm_locked_until" IS NULL OR "crm_locked_until" <= ${now})`;
+    if (n !== 1) return { status: "BUSY" };
+    try {
+      return { status: await this.syncContactClaimed(contactId) };
+    } catch (err) {
+      if (err instanceof CrmGlobalError) return { status: "ERROR", error: err.message };
+      throw err;
+    }
+  }
+
+  private async syncContactClaimed(contactId: string): Promise<CrmStatus | "SKIPPED"> {
+    try {
+      return await this.syncContactInner(contactId);
+    } catch (err) {
+      const msg = (err instanceof Error ? err.message : String(err)).slice(0, 500);
+      if (isGlobalError(err)) throw new CrmGlobalError(msg);
+      const c = await this.db.contact.findUnique({ where: { id: contactId }, select: { crmAttempts: true } });
+      const attempts = (c?.crmAttempts ?? 0) + 1;
+      await this.db.contact.update({
+        where: { id: contactId },
+        data: {
+          crmStatus: "ERROR",
+          crmSyncError: msg,
+          crmAttempts: attempts,
+          crmNextAttemptAt: new Date(this.now().getTime() + Math.min(2 ** attempts * MIN, 6 * 60 * MIN)),
+          ...(attempts >= CRM_MAX_ATTEMPTS ? { crmQueuedAt: null } : {}),
+        },
+      });
+      return "ERROR";
+    } finally {
+      await this.releaseContacts([contactId]);
+    }
+  }
+
+  /**
+   * Pushes the contact's Lead Status and tags to its Zoho record (found by phone: Leads first, then Contacts).
+   * Leads get Lead_Status (PUT) and tags; Contacts only tags (they have no Lead_Status). Tags removed in UIC are
+   * removed in Zoho only when they are on the allowed list (tags added in Zoho by hand are left alone).
+   */
+  private async syncContactInner(contactId: string): Promise<CrmStatus | "SKIPPED"> {
+    const c = await this.db.contact.findUnique({ where: { id: contactId }, include: { owner: { select: { email: true } } } });
+    if (!c) return "SKIPPED";
+    const now = this.now();
+    const queuedAt = c.crmQueuedAt;
+    const done = { crmSyncError: null, crmAttempts: 0, crmNextAttemptAt: null, crmSyncedAt: now };
+    const clearQueued = () =>
+      this.db.contact.updateMany({ where: { id: c.id, crmQueuedAt: queuedAt }, data: { crmQueuedAt: null } });
+
+    let module = c.crmRecordModule as ZohoModule | null;
+    let id = module ? c.crmRecordId : null;
+    let created = false;
+    if (!id) {
+      const m = await matchLeadFirst(this.client, c.phoneE164);
+      if (m) {
+        module = m.module;
+        id = m.record.id;
+      } else if (this.o.createUnknownLeads) {
+        module = "Leads";
+        const owner = c.owner ? await this.ownerId(c.owner.email) : undefined;
+        id = await this.client.create("Leads", {
+          Last_Name: c.name?.trim() || c.phoneE164,
+          Phone: c.phoneE164,
+          Lead_Source: LEAD_SOURCE,
+          ...(c.company ? { Company: c.company } : {}),
+          ...(c.leadStatus ? { Lead_Status: c.leadStatus } : {}),
+          ...(owner ? { Owner: { id: owner } } : {}),
+        });
+        created = true;
+        // Saved before anything else can fail, so a retry reuses this Lead.
+        await this.db.contact.update({ where: { id: c.id }, data: { crmRecordModule: module, crmRecordId: id, crmSyncedTags: [] } });
+      } else {
+        await this.db.contact.update({ where: { id: c.id }, data: { ...done, crmStatus: "NO_MATCH" } });
+        await clearQueued();
+        return "NO_MATCH";
+      }
+    }
+    if (!module || !id) return "SKIPPED";
+
+    try {
+      if (module === "Leads" && !created) await this.client.update("Leads", id, { Lead_Status: c.leadStatus });
+      const synced = new Set(created ? [] : c.crmSyncedTags);
+      const add = c.tags.filter((t) => !synced.has(t));
+      const allowed = new Set((await getLeadSettings(this.db)).allowedTags);
+      const remove = [...synced].filter((t) => !c.tags.includes(t) && allowed.has(t));
+      if (add.length) await this.client.request("POST", `${module}/${id}/actions/add_tags`, tagBody(add));
+      if (remove.length) await this.client.request("POST", `${module}/${id}/actions/remove_tags`, tagBody(remove));
+    } catch (err) {
+      // The linked record was deleted or converted in Zoho: forget it so the retry matches by phone again.
+      if (isNotFound(err)) {
+        await this.db.contact.update({ where: { id: c.id }, data: { crmRecordModule: null, crmRecordId: null, crmSyncedTags: [] } });
+      }
+      throw err;
+    }
+    await this.db.contact.update({
+      where: { id: c.id },
+      data: { ...done, crmStatus: "SYNCED", crmRecordModule: module, crmRecordId: id, crmSyncedTags: c.tags },
+    });
+    await clearQueued();
+    return "SYNCED";
   }
 
   /** Marks the last N days of transcribed and dialer calls (not yet synced) for the loop. */

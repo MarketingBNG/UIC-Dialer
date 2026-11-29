@@ -38,29 +38,54 @@ export interface RepNumbers {
   messages: number;
 }
 
-/** Calls / connected / talk time / messages per user over [from, to). */
+// Call-log types that never connected, even when the log reports a duration (as dashboard.ts ANSWERED_WHERE).
+const NOT_CONNECTED_LOG = new Set(["MISSED", "REJECTED", "BLOCKED", "VOICEMAIL"]);
+/** Same rule as the Calls page's "Answered": a recording means talk; a log-only call needs a duration and a connected type. */
+export const callAnswered = (c: { direction: string; status: string; durationS: number | null; logType: string | null }) =>
+  c.direction !== "MISSED" &&
+  (c.status !== "NO_RECORDING" || ((c.durationS ?? 0) > 0 && (c.logType === null || !NOT_CONNECTED_LOG.has(c.logType))));
+
+/**
+ * Calls / connected / talk time / messages per user over [from, to). Calls come from the calls table (call log and
+ * recordings, by started_at); CALL activities count too only when not linked to a call row, so nothing counts twice.
+ * Messages are WHATSAPP activities.
+ */
 export async function activityNumbers(db: Deps["db"], userIds: string[], from: Date, to: Date): Promise<Map<string, RepNumbers>> {
-  const acts = userIds.length
-    ? await db.activity.findMany({
-        where: { userId: { in: userIds }, type: { in: ["CALL", "WHATSAPP"] }, occurredAt: { gte: from, lt: to } },
-        select: { userId: true, type: true, outcome: true, durationS: true, occurredAt: true },
-      })
-    : [];
+  const [acts, calls] = userIds.length
+    ? await Promise.all([
+        db.activity.findMany({
+          where: {
+            userId: { in: userIds },
+            occurredAt: { gte: from, lt: to },
+            OR: [{ type: "WHATSAPP" }, { type: "CALL", callId: null }],
+          },
+          select: { userId: true, type: true, outcome: true, durationS: true, occurredAt: true },
+        }),
+        db.call.findMany({
+          where: { userId: { in: userIds }, startedAt: { gte: from, lt: to } },
+          select: { userId: true, direction: true, status: true, durationS: true, logType: true, startedAt: true },
+        }),
+      ])
+    : [[], []];
   const out = new Map<string, RepNumbers>();
   for (const id of userIds) {
     out.set(id, { calls: 0, connected: 0, talkTimeS: 0, connectRate: null, firstCallAt: null, lastCallAt: null, messages: 0 });
   }
+  const addCall = (n: RepNumbers, connected: boolean, durationS: number | null, at: Date) => {
+    n.calls++;
+    if (connected) n.connected++;
+    n.talkTimeS += durationS != null && durationS > 0 ? durationS : 0;
+    if (!n.firstCallAt || at < n.firstCallAt) n.firstCallAt = at;
+    if (!n.lastCallAt || at > n.lastCallAt) n.lastCallAt = at;
+  };
   for (const a of acts) {
     const n = out.get(a.userId)!;
-    if (a.type === "WHATSAPP") {
-      n.messages++;
-      continue;
-    }
-    n.calls++;
-    if (isConnected(a)) n.connected++;
-    n.talkTimeS += a.durationS ?? 0;
-    if (!n.firstCallAt || a.occurredAt < n.firstCallAt) n.firstCallAt = a.occurredAt;
-    if (!n.lastCallAt || a.occurredAt > n.lastCallAt) n.lastCallAt = a.occurredAt;
+    if (a.type === "WHATSAPP") n.messages++;
+    else addCall(n, isConnected(a), a.durationS, a.occurredAt);
+  }
+  for (const c of calls) {
+    const answered = callAnswered(c);
+    addCall(out.get(c.userId)!, answered, answered ? c.durationS : 0, c.startedAt);
   }
   for (const n of out.values()) n.connectRate = rate(n.connected, n.calls);
   return out;

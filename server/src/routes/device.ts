@@ -8,6 +8,7 @@ import { requireDevice } from "../auth/guards.js";
 import { HttpError, currentDevice, currentUser, type Deps } from "../context.js";
 import { hashKey } from "../privacy/clientNumbers.js";
 import { getSettings, updateRequired } from "../settings.js";
+import { LEAD_STATUSES, getLeadSettings } from "../leads/tags.js";
 import { SimReport, setSimNumber, upsertSims } from "../devices/sims.js";
 
 const Heartbeat = z.object({
@@ -38,7 +39,9 @@ export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/v1/device/config", auth, async (req) => {
     const user = currentUser(req);
     const { deviceConfig } = await getSettings(deps.db);
-    return { ...deviceConfig, excludedNumbers: user.excludedNumbers };
+    // Lead Status / Tags pickers for the after-call sheet and contact screen (older apps ignore these keys).
+    const { allowedTags } = await getLeadSettings(deps.db);
+    return { ...deviceConfig, excludedNumbers: user.excludedNumbers, allowedTags, leadStatuses: LEAD_STATUSES };
   });
 
   /**

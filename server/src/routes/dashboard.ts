@@ -3,6 +3,7 @@ import { z } from "zod";
 import { callScope, requireSession } from "../auth/guards.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { Prisma, type AuditAction, type User } from "../generated/prisma/client.js";
+import { LEAD_STATUSES, LeadSettings, getLeadSettings, saveLeadSettings } from "../leads/tags.js";
 import { AppUpdatePolicy, DeviceConfig, getSettings } from "../settings.js";
 import { bucketName, callsWithoutRecordings, fewRecordings, isThrottled } from "../devices/health.js";
 import { fromNumbers, isNewSim, setSimNumber } from "../devices/sims.js";
@@ -560,7 +561,18 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
 
   // ---- Settings & health ------------------------------------------------
 
-  app.get("/api/settings", admins, async () => getSettings(deps.db));
+  app.get("/api/settings", admins, async () => ({ ...(await getSettings(deps.db)), lead: { ...(await getLeadSettings(deps.db)), leadStatuses: LEAD_STATUSES } }));
+
+  /** Lead Status choices and allowed tags, for anyone editing a contact. */
+  app.get("/api/lead-options", anyone, async () => ({ leadStatuses: LEAD_STATUSES, allowedTags: (await getLeadSettings(deps.db)).allowedTags }));
+
+  /** Admin: the tags reps may put on contacts (whole list; add / remove in the dashboard). */
+  app.put("/api/settings/lead-tags", admins, async (req) => {
+    const body = LeadSettings.parse(req.body);
+    const saved = await saveLeadSettings(deps.db, body);
+    await audit(req, "SETTINGS_CHANGE", undefined, { leadTags: saved.allowedTags });
+    return saved;
+  });
 
   /** Queues English translation for every transcript that doesn't have one yet. */
   app.post("/api/admin/translate-backfill", admins, async (req) => {
