@@ -60,7 +60,7 @@ export function TeamPage() {
     <>
       <PageHeader
         title="Team"
-        subtitle={me.role === "MANAGER" ? (me.isHead && me.team ? `Calls and follow-ups for ${me.team}` : "Calls and follow-ups for you and your members") : "Calls and follow-ups by rep"}
+        subtitle={me.role === "MANAGER" && me.team ? `Calls and follow-ups for ${me.team}` : "Calls and follow-ups by rep"}
         actions={
           <Tabs value={range} onValueChange={(v) => setRange(v as Range)}>
             <TabsList aria-label="Date range">

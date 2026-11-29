@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { callScope, isDeptHead, requireDevice, requireSession } from "../auth/guards.js";
+import { callScope, requireDevice, requireSession } from "../auth/guards.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import type { Prisma, User } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
@@ -82,13 +82,12 @@ const ImportBody = z.object({
 /** Blank strings clear a field; undefined leaves it. */
 const blankToNull = (v: string | null | undefined) => (v === undefined ? undefined : v || null);
 
-/** A MANAGER may only pick people they oversee (Head: their department; others: their members) or themselves. */
+/** A MANAGER (Head or not) may only pick people in their department, or themselves. */
 export async function checkAssignable(deps: Deps, by: User, userId: string) {
   const u = await deps.db.user.findUnique({ where: { id: userId } });
   if (!u || !u.active) throw new HttpError(400, "Unknown or inactive user");
   if (by.role === "MANAGER" && u.id !== by.id) {
-    const ok = isDeptHead(by) ? u.team === by.team : u.managerId === by.id;
-    if (!ok) throw new HttpError(403, isDeptHead(by) ? "User must be in your department" : "User must report to you");
+    if (!by.team || u.team !== by.team) throw new HttpError(403, "User must be in your department");
   }
   return u;
 }

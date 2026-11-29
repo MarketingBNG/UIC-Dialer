@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { callScope, isDeptHead, requireSession } from "../auth/guards.js";
+import { callScope, requireSession } from "../auth/guards.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { Prisma, type AuditAction, type User } from "../generated/prisma/client.js";
 import { LEAD_STATUSES, LeadSettings, getLeadSettings, saveLeadSettings } from "../leads/tags.js";
@@ -118,8 +118,7 @@ function searchCallIds(db: Deps["db"], user: User, q: z.infer<typeof ListQuery> 
   // Only when the box holds a number, so "gst 2024" doesn't match phone numbers.
   if (digits.length >= 3 && /^[\d\s+()-]+$/.test(q.q)) match.push(Prisma.sql`c."phone_e164" LIKE ${`%${digits}%`}`);
   const where: Prisma.Sql[] = [Prisma.sql`(${Prisma.join(match, " OR ")})`];
-  if (isDeptHead(user)) where.push(Prisma.sql`u."team" = ${user.team}`);
-  else if (user.role === "MANAGER") where.push(Prisma.sql`(c."user_id" = ${user.id}::uuid OR u."manager_id" = ${user.id}::uuid)`);
+  if (user.role === "MANAGER" && user.team) where.push(Prisma.sql`u."team" = ${user.team}`);
   else if (user.role !== "ADMIN") where.push(Prisma.sql`c."user_id" = ${user.id}::uuid`);
   if (q.userId) where.push(Prisma.sql`c."user_id" = ${q.userId}::uuid`);
   if (q.direction) where.push(Prisma.sql`c."direction"::text = ${q.direction}`);

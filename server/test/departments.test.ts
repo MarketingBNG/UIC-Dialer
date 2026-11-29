@@ -3,8 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { setupTestApp, uniqueEmail } from "./helpers.js";
 
 /**
- * Department structure: one Head (whole department), Managers (themselves + members who report to them),
- * Members (only their own calls, department or not). Mirrors callScope() / managedUsers() in auth/guards.ts.
+ * Department structure: one Head and any Managers (all see the whole department), Members (only their own
+ * calls, department or not). Mirrors callScope() / managedUsers() in auth/guards.ts.
  */
 let t: Awaited<ReturnType<typeof setupTestApp>>;
 type H = { cookie: string; origin: string };
@@ -59,11 +59,10 @@ describe("department visibility", () => {
     expect(ids).not.toContain(calls["outsider"]);
   });
 
-  it("a Manager sees themselves and their own members only", async () => {
+  it("every Manager sees the whole department too, nobody outside it", async () => {
     const ids = await callIds(u["mgr1"]!.s);
-    expect(ids.sort()).toEqual([calls["mgr1"]!, calls["mem1"]!].sort());
-    // Asking for someone else's calls gives nothing.
-    expect(await callIds(u["mgr1"]!.s, `&userId=${u["mem2"]!.id}`)).toEqual([]);
+    for (const k of ["head", "mgr1", "mgr2", "mem1", "mem2", "loose"]) expect(ids).toContain(calls[k]);
+    expect(ids).not.toContain(calls["outsider"]);
   });
 
   it("a Member sees only their own calls, even inside a department", async () => {
@@ -90,15 +89,6 @@ describe("department changes (PATCH /api/users/:id)", () => {
     expect((await patch(u["head"]!.id, { isHead: true })).statusCode).toBe(200);
   });
 
-  it("assigns a member to a manager in the same department only", async () => {
-    expect((await patch(u["loose"]!.id, { managerId: u["mgr1"]!.id })).statusCode).toBe(200);
-    expect(await callIds(u["mgr1"]!.s)).toContain(calls["loose"]);
-    // A manager from another department (or not a manager) is refused.
-    const other = await mk("otherMgr", "MANAGER", `other-${run}`);
-    expect((await patch(u["loose"]!.id, { managerId: other.id })).statusCode).toBe(400);
-    expect((await patch(u["loose"]!.id, { managerId: u["mem2"]!.id })).statusCode).toBe(400);
-    expect((await patch(u["loose"]!.id, { managerId: null })).statusCode).toBe(200);
-  });
 
   it("only a manager in a department can be Head", async () => {
     expect((await patch(u["mem1"]!.id, { isHead: true })).statusCode).toBe(400);

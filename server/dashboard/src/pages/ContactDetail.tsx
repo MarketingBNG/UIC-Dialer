@@ -259,7 +259,7 @@ function EditCard({ detail, onSaved }: { detail: ContactDetail; onSaved: () => v
   const [ownerId, setOwnerId] = useState(c.owner?.id ?? "");
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/api/users"), enabled: manager });
   // Managers may only assign to themselves or their own team (the server enforces the same rule).
-  const owners = users.data?.filter((u) => (me.role === "ADMIN" || u.id === me.id || (me.role === "MANAGER" && (me.isHead ? !!me.team && u.team === me.team : u.managerId === me.id))));
+  const owners = users.data?.filter((u) => (me.role === "ADMIN" || u.id === me.id || (me.role === "MANAGER" && !!me.team && u.team === me.team)));
 
   const save = useMutation({
     mutationFn: (body: ContactPatch) => api(`/api/contacts/${c.id}`, { method: "PATCH", body }),

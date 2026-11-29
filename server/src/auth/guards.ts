@@ -144,12 +144,12 @@ export function requireWorker(deps: Deps) {
 export const isDeptHead = (u: Pick<User, "role" | "isHead" | "team">) => u.role === "MANAGER" && u.isHead && !!u.team;
 
 /**
- * The people whose work a MANAGER oversees: the Head, their whole department; any other manager, themselves and
- * the members who report to them (managerId). Only meaningful for MANAGER.
+ * The people whose work a MANAGER oversees: every manager in a department (Head or not) sees the whole department;
+ * a manager without one sees only themselves. Only meaningful for MANAGER.
  */
 export function managedUsers(user: User): Prisma.UserWhereInput {
-  if (isDeptHead(user)) return { team: user.team };
-  return { OR: [{ id: user.id }, { managerId: user.id }] };
+  if (user.team) return { team: user.team };
+  return { id: user.id };
 }
 
 /** Which calls a dashboard user may see. */

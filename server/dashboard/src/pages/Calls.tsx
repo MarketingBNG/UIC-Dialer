@@ -255,7 +255,7 @@ export function CallsPage() {
 
   return (
     <>
-      <PageHeader title="Calls" subtitle={me.role === "ADMIN" ? "All calls" : me.role === "MANAGER" ? (me.isHead && me.team ? `Calls from ${me.team}` : "Calls from you and your members") : "Your calls"} />
+      <PageHeader title="Calls" subtitle={me.role === "ADMIN" ? "All calls" : me.role === "MANAGER" && me.team ? `Calls from ${me.team}` : "Your calls"} />
 
       <Card className="mb-4 gap-0 p-3 sm:p-4">
         <Label className="sr-only" htmlFor="q">

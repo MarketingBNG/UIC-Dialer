@@ -15,7 +15,7 @@ import { dncFor, dncInfo, upsertDnc } from "./dnc.js";
 import { ASK_RULES, DEFAULT_OUTCOME_IDS, keepsFollowUp } from "./outcomes.js";
 import { VIA_VALUES } from "./via.js";
 import { LeadFields } from "../leads/tags.js";
-import { isDeptHead, managedUsers } from "../auth/guards.js";
+import { managedUsers } from "../auth/guards.js";
 
 /** A CALL activity and a recorded Call belong together when same rep, same number, start within this window. */
 export const LINK_WINDOW_MS = 10 * 60 * 1000;
@@ -135,9 +135,7 @@ export function repContactScope(userId: string): Prisma.ContactWhereInput {
 /** Which contacts a dashboard user may see. Mirrors callScope() in auth/guards.ts. */
 export function contactScope(user: User): Prisma.ContactWhereInput {
   if (user.role === "ADMIN") return {};
-  if (isDeptHead(user)) return { owner: { team: user.team } };
-  // Other managers: contacts owned by them or their members, plus the ones they work themselves.
-  if (user.role === "MANAGER") return { OR: [{ owner: managedUsers(user) }, repContactScope(user.id)] };
+  if (user.role === "MANAGER" && user.team) return { owner: managedUsers(user) };
   return repContactScope(user.id);
 }
 
