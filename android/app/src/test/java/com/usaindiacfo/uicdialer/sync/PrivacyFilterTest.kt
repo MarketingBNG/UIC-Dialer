@@ -28,10 +28,10 @@ class PrivacyFilterTest {
 
     @Test fun offModeUploadsEverythingExceptExcluded() {
         val f = Fake(contacts = setOf("9876543210"))
-        assertEquals(PrivacyDecision.Upload, decide("+91 98765 43210", DeviceConfig(), f))
+        assertEquals(PrivacyDecision.Upload, decide("+91 98765 43210", DeviceConfig(businessOnly = false), f))
         assertEquals(
             PrivacyDecision.Skip(PrivacyFilter.EXCLUDED),
-            decide("+91 98765 43210", DeviceConfig(excludedNumbers = listOf("09876543210")), f),
+            decide("+91 98765 43210", DeviceConfig(businessOnly = false, excludedNumbers = listOf("09876543210")), f),
         )
         assertEquals(emptyList<String>(), f.asked) // contacts never read when the mode is off
     }
@@ -43,11 +43,17 @@ class PrivacyFilterTest {
         assertEquals(PrivacyDecision.Upload, decide("+91 91111 22222", business, f)) // not a saved contact
     }
 
-    @Test fun businessOnlyUploadsUnknownNumbers() {
+    @Test fun businessOnlySkipsHiddenNumbers() {
         val f = Fake(contacts = null)
-        assertEquals(PrivacyDecision.Upload, decide(null, business, f))
-        assertEquals(PrivacyDecision.Upload, decide(" ", business, f))
-        assertEquals(PrivacyDecision.Upload, decide("Private", business, f))
+        val hidden = PrivacyDecision.Skip(PrivacyFilter.HIDDEN)
+        assertEquals(hidden, decide(null, business, f))
+        assertEquals(hidden, decide(" ", business, f))
+        assertEquals(hidden, decide("Private", business, f))
+    }
+
+    @Test fun businessOnlyIsTheDefault() {
+        assertEquals(true, DeviceConfig().businessOnly)
+        assertEquals(false, DeviceConfig().backlogEnabled)
     }
 
     @Test fun businessOnlyHoldsWithoutContactsPermission() {

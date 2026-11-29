@@ -89,11 +89,11 @@ data class CallLogEntryRequest(
 data class DeviceConfig(
     val recorderFolders: List<String> = emptyList(),
     val liveNetwork: String = "any", // "any" | "wifi"
-    val backlogEnabled: Boolean = true,
+    val backlogEnabled: Boolean = false,
     val backlogCutoffDays: Int = 365,
     val maxParallelUploads: Int = 2,
     val compressAudio: Boolean = true,
-    val businessOnly: Boolean = false,
+    val businessOnly: Boolean = true,
     /** Only present on GET /v1/device/config (per user); stripped on PUT. */
     val excludedNumbers: List<String> = emptyList(),
     /** Tags reps may pick and the Lead Status list; empty from older servers (the app then uses defaults). */

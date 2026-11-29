@@ -31,11 +31,11 @@ export const DEFAULT_DEVICE_CONFIG: DeviceConfig = {
     "CallRecordings",
   ],
   liveNetwork: "any",
-  backlogEnabled: true,
+  backlogEnabled: false,
   backlogCutoffDays: 365,
   maxParallelUploads: 2,
   compressAudio: true,
-  businessOnly: false,
+  businessOnly: true,
   minVersionCode: null,
   requireLatest: false,
 };
