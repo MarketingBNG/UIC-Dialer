@@ -275,7 +275,7 @@ function PersonCard({ user, depts, onPick }: { user: User; depts: string[]; onPi
       </div>
       <NativeSelect
         aria-label={`Move ${user.name || user.email} to`}
-        className="w-auto max-w-32 shrink-0 [&_select]:min-h-8 [&_select]:text-xs"
+        className="w-auto max-w-32 shrink-0 min-h-8 text-xs sm:text-xs"
         value=""
         onChange={(e) => {
           const v = e.target.value;

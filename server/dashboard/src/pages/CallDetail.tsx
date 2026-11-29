@@ -1,3 +1,4 @@
+import type * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
@@ -18,7 +19,7 @@ import {
 import { useMe } from "../App";
 import { formatBytes, formatDuration, formatWhen, fromLabel, fromLocalInput, parseSegments, personName } from "../format";
 import { CallButton } from "../dialer";
-import { ArrowLeft, CalendarClock, Check, ChevronDown, Copy, Download, Loader2, MoreHorizontal, Pencil, RefreshCw, Trash2, X } from "lucide-react";
+import { ArrowLeft, CalendarClock, Check, ChevronDown, Copy, Download, Loader2, MoreHorizontal, Pause, Pencil, Play, RefreshCw, Trash2, X } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -43,6 +44,8 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { DateTimeInput } from "@/components/ui/date-input";
+import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import { callRowStatusText } from "../callStatus";
 import { DirectionTag, ErrorBox, FormError, Spinner, StatusBadge, TalkTag, ViaTag } from "../ui";
@@ -231,36 +234,17 @@ export function CallDetailPage() {
         <div className="space-y-4 lg:order-1">
         <Card role="region" aria-label="Recording" className="p-3 lg:sticky lg:top-2 lg:z-10">
           {hasAudio ? (
-            <div className="flex flex-wrap items-center gap-2">
-              {/* preload="none": opening the page must not count as a play in the audit log. */}
-              <audio
-                ref={audioRef}
-                controls
-                preload="none"
-                src={`/api/calls/${c.id}/audio`}
-                className="h-10 min-w-0 flex-1"
-                onTimeUpdate={(e) => setPosMs(e.currentTarget.currentTime * 1000)}
-                onPlay={(e) => {
-                  e.currentTarget.playbackRate = speed;
-                }}
-              />
-              <NativeSelect
-                aria-label="Playback speed"
-                className="w-20"
-                value={String(speed)}
-                onChange={(e) => {
-                  const s = Number(e.target.value);
-                  setSpeed(s);
-                  if (audioRef.current) audioRef.current.playbackRate = s;
-                }}
-              >
-                {SPEEDS.map((s) => (
-                  <option key={s} value={s}>
-                    {s}x
-                  </option>
-                ))}
-              </NativeSelect>
-            </div>
+            <AudioPlayer
+              audioRef={audioRef}
+              src={`/api/calls/${c.id}/audio`}
+              durationS={c.durationS}
+              speed={speed}
+              onSpeed={(v) => {
+                setSpeed(v);
+                if (audioRef.current) audioRef.current.playbackRate = v;
+              }}
+              onTime={setPosMs}
+            />
           ) : (
             <p className="text-sm text-muted-foreground">
               {c.audioDeletedAt
@@ -476,7 +460,7 @@ function WhenPicker({ picks, label, disabled, onPick }: { picks: { key: string; 
       <div className="flex flex-wrap items-end gap-2">
         <div className="grow">
           <Label htmlFor="cd-when">{label}</Label>
-          <Input id="cd-when" type="datetime-local" value={custom} onChange={(e) => setCustom(e.target.value)} />
+          <DateTimeInput id="cd-when" value={custom} onChange={(e) => setCustom(e.target.value)} />
         </div>
         <Button variant="outline" disabled={!custom || disabled} onClick={() => onPick(fromLocalInput(custom)!)}>
           <Check /> Save
@@ -829,5 +813,82 @@ function ProcessingStatus({ c }: { c: CallDetail }) {
         <p className="mt-1 text-xs text-muted-foreground">This page updates by itself.</p>
       </AlertDescription>
     </Alert>
+  );
+}
+
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+/**
+ * Recording player in the app's style (the browser's own controls didn't match): play / pause, seek bar, times,
+ * speed. preload="none": opening the page must not count as a play in the audit log.
+ */
+function AudioPlayer({
+  audioRef, src, durationS, speed, onSpeed, onTime,
+}: {
+  audioRef: React.RefObject<HTMLAudioElement | null>;
+  src: string;
+  durationS: number | null;
+  speed: number;
+  onSpeed: (v: number) => void;
+  onTime: (ms: number) => void;
+}) {
+  const [playing, setPlaying] = useState(false);
+  const [pos, setPos] = useState(0);
+  const [dur, setDur] = useState(durationS ?? 0);
+  const toggle = () => {
+    const a = audioRef.current;
+    if (!a) return;
+    if (a.paused) {
+      a.playbackRate = speed;
+      void a.play().catch(() => {});
+    } else a.pause();
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <audio
+        ref={audioRef}
+        preload="none"
+        src={src}
+        className="hidden"
+        onPlay={(e) => {
+          e.currentTarget.playbackRate = speed;
+          setPlaying(true);
+        }}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+        onLoadedMetadata={(e) => Number.isFinite(e.currentTarget.duration) && setDur(e.currentTarget.duration)}
+        onTimeUpdate={(e) => {
+          setPos(e.currentTarget.currentTime);
+          onTime(e.currentTarget.currentTime * 1000);
+        }}
+      />
+      <Button size="icon" className="size-10 shrink-0 rounded-full" aria-label={playing ? "Pause" : "Play"} onClick={toggle}>
+        {playing ? <Pause /> : <Play />}
+      </Button>
+      <span className="w-10 shrink-0 text-xs tabular-nums text-muted-foreground">{clock(pos)}</span>
+      <Slider
+        className="min-w-24 flex-1"
+        aria-label="Seek"
+        min={0}
+        max={Math.max(dur, 1)}
+        step={0.5}
+        value={[Math.min(pos, Math.max(dur, 1))]}
+        onValueChange={([v]) => {
+          const a = audioRef.current;
+          if (!a || v == null) return;
+          setPos(v);
+          if (a.readyState >= 1) a.currentTime = v;
+          else a.addEventListener("loadedmetadata", () => (a.currentTime = v), { once: true });
+        }}
+      />
+      <span className="w-10 shrink-0 text-right text-xs tabular-nums text-muted-foreground">{clock(dur)}</span>
+      <NativeSelect aria-label="Playback speed" className="w-20" value={String(speed)} onChange={(e) => onSpeed(Number(e.target.value))}>
+        {SPEEDS.map((v) => (
+          <option key={v} value={v}>
+            {v}x
+          </option>
+        ))}
+      </NativeSelect>
+    </div>
   );
 }

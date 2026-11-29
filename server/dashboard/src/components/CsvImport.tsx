@@ -1,8 +1,9 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, type ImportMapping, type ImportPreview, type ImportResult } from "../api";
-import { FileSpreadsheet } from "lucide-react";
+import { FileSpreadsheet, Upload } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -76,12 +77,18 @@ export function CsvImportView({ state }: { state: CsvImportState }) {
   return (
     <div className="space-y-3">
       <div>
-        <Label htmlFor="csv-file">{fileName ? "Choose another CSV file" : "CSV file"}</Label>
+        <Label htmlFor="csv-file">CSV file</Label>
+        {/* The browser's own "Choose file" box doesn't match the app: a shadcn Button opens the hidden file input. */}
+        <Button variant="outline" asChild className="cursor-pointer">
+          <label htmlFor="csv-file">
+            <Upload aria-hidden /> {fileName ? "Choose another CSV file" : "Choose CSV file"}
+          </label>
+        </Button>
         <Input
           id="csv-file"
           type="file"
           accept=".csv,.txt,text/csv,text/plain"
-          className="cursor-pointer py-2"
+          className="sr-only"
           aria-describedby="csv-file-hint"
           onChange={(e) => {
             const f = e.target.files?.[0];

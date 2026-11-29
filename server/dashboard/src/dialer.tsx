@@ -28,6 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { FormError } from "./ui";
 import { Tip } from "@/components/ui/tooltip";
+import { DateTimeInput } from "@/components/ui/date-input";
 
 /** "Pick a day" buttons in the outcome dialog: label and days from today. */
 const DAY_PICKS: [string, number][] = [["Tomorrow", 1], ["2 days", 2], ["3 days", 3], ["4 days", 4], ["7 days", 7], ["10 days", 10]];
@@ -522,7 +523,7 @@ function OutcomeDialog({
               <div className="flex flex-wrap items-end gap-2">
                 <div className="grow">
                   <Label htmlFor="oc-fu">{prompt}</Label>
-                  <Input id="oc-fu" type="datetime-local" autoFocus value={followUp} onChange={(e) => setFollowUp(e.target.value)} />
+                  <DateTimeInput id="oc-fu" value={followUp} onChange={(e) => setFollowUp(e.target.value)} />
                 </div>
                 <Button
                   disabled={!followUp || save.isPending}

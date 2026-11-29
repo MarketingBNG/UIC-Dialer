@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { api, type CallOutcome, type OutcomeDto, type OutcomeInput, type OutcomeRule } from "../../api";
 import { OUTCOME_LABEL } from "../../format";
@@ -171,7 +172,7 @@ function OutcomeDialog({ initial, onClose, onSaved }: { initial: OutcomeDto | nu
             </div>
             <div>
               <Label htmlFor="o-color">Colour</Label>
-              <Input id="o-color" type="color" className="h-10 w-14 cursor-pointer p-1" value={f.color} onChange={(e) => set("color", e.target.value.toUpperCase())} />
+              <ColorPicker id="o-color" value={f.color} onChange={(c) => set("color", c)} />
             </div>
           </div>
           <div>
@@ -236,5 +237,49 @@ function OutcomeDialog({ initial, onClose, onSaved }: { initial: OutcomeDto | nu
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+const SWATCHES = ["#16A34A", "#22C55E", "#0EA5E9", "#2563EB", "#7C3AED", "#DB2777", "#DC2626", "#EA580C", "#F59E0B", "#CA8A04", "#64748B", "#0F172A"];
+
+/** Colour field: preset swatches and a hex box in a shadcn Popover (the browser's own colour dialog didn't match). */
+function ColorPicker({ id, value, onChange }: { id: string; value: string; onChange: (c: string) => void }) {
+  const [hex, setHex] = useState(value);
+  return (
+    <Popover onOpenChange={(o) => o && setHex(value)}>
+      <PopoverTrigger asChild>
+        <Button id={id} variant="outline" className="min-h-10 gap-2 px-3 font-mono text-xs" aria-label={`Colour ${value}`}>
+          <span aria-hidden className="size-5 rounded border" style={{ backgroundColor: value }} />
+          {value}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="w-56">
+        <div className="grid grid-cols-6 gap-2">
+          {SWATCHES.map((c) => (
+            <Button
+              key={c}
+              variant="ghost"
+              size="icon-sm"
+              aria-label={c}
+              aria-pressed={c === value}
+              className={cn("size-7 rounded-md border p-0", c === value && "ring-2 ring-ring ring-offset-1")}
+              style={{ backgroundColor: c }}
+              onClick={() => onChange(c)}
+            />
+          ))}
+        </div>
+        <Input
+          className="mt-3 font-mono text-xs"
+          aria-label="Hex colour"
+          value={hex}
+          maxLength={7}
+          onChange={(e) => {
+            const v = e.target.value.toUpperCase();
+            setHex(v);
+            if (/^#[0-9A-F]{6}$/.test(v)) onChange(v);
+          }}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }

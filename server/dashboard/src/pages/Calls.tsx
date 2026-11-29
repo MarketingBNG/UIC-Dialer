@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { DateInput } from "@/components/ui/date-input";
 import { cn } from "@/lib/utils";
 import { Empty, ErrorBox, PageHeader, Pill, ScorePill, Spinner, TalkTag, ViaTag } from "../ui";
 
@@ -251,7 +252,7 @@ export function CallsPage() {
   // shadcn Label + NativeSelect; a picker that's narrowing the list is tinted so it stands out.
   const pickerWrap = "flex items-center gap-2";
   const picker = (on: boolean) =>
-    cn("w-auto [&_select]:min-h-11 [&_select]:font-medium", on && "[&_select]:border-primary [&_select]:bg-primary-soft [&_select]:text-primary");
+    cn("w-auto min-h-11 font-medium", on && "border-primary bg-primary-soft text-primary");
 
   return (
     <>
@@ -318,11 +319,11 @@ export function CallsPage() {
           <div className="mt-3 grid grid-cols-2 gap-3 sm:max-w-md">
             <div>
               <Label htmlFor="f-from">From (IST)</Label>
-              <Input id="f-from" type="date" value={get("from")} max={get("to") || undefined} onChange={(e) => set("from", e.target.value)} />
+              <DateInput id="f-from" value={get("from")} max={get("to") || undefined} onChange={(e) => set("from", e.target.value)} />
             </div>
             <div>
               <Label htmlFor="f-to">To (IST)</Label>
-              <Input id="f-to" type="date" value={get("to")} min={get("from") || undefined} onChange={(e) => set("to", e.target.value)} />
+              <DateInput id="f-to" value={get("to")} min={get("from") || undefined} onChange={(e) => set("to", e.target.value)} />
             </div>
           </div>
         )}

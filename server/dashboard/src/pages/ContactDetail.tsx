@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { DateTimeInput } from "@/components/ui/date-input";
 import { ContactStatusBadge, DirectionTag, ErrorBox, FormError, PageHeader, Spinner, StatusBadge, ViaTag } from "../ui";
 
 export function ContactDetailPage() {
@@ -195,7 +196,7 @@ function FollowUpPick({ contact }: { contact: Contact }) {
           </DialogHeader>
           <div>
             <Label htmlFor="fu-when">Date and time</Label>
-            <Input id="fu-when" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+            <DateTimeInput id="fu-when" value={when} onChange={(e) => setWhen(e.target.value)} />
           </div>
           <FormError error={save.error} />
           <DialogFooter>

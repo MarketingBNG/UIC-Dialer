@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Tip } from "@/components/ui/tooltip";
+import { DateInput } from "@/components/ui/date-input";
 
 type Range = "today" | "7d" | "30d" | "custom";
 const RANGES: [Range, string][] = [
@@ -79,13 +80,13 @@ export function TeamPage() {
             <Label htmlFor="t-from">
               From (IST)
             </Label>
-            <Input id="t-from" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value || today)} />
+            <DateInput id="t-from" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value || today)} />
           </div>
           <div>
             <Label htmlFor="t-to">
               To (IST)
             </Label>
-            <Input id="t-to" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value || from)} />
+            <DateInput id="t-to" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value || from)} />
           </div>
           <Hint className="w-full">Overdue counts each rep's follow-ups as of now and ignores the dates.</Hint>
         </Card>
