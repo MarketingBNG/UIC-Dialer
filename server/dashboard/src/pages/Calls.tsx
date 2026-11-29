@@ -195,6 +195,11 @@ export function CallsPage() {
   const loaded = calls.data?.pages.length ?? 0;
   const items = calls.data?.pages[Math.min(page, Math.max(0, loaded - 1))]?.items ?? [];
   const hasNext = page + 1 < loaded || !!calls.hasNextPage;
+  // Fetch the next page in the background while this one is read, so Next opens instantly.
+  const { hasNextPage, isFetching, fetchNextPage } = calls;
+  useEffect(() => {
+    if (page + 1 >= loaded && hasNextPage && !isFetching) void fetchNextPage();
+  }, [page, loaded, hasNextPage, isFetching, fetchNextPage]);
   const groups = groupByDay(items);
   // The server stops a word search at 1,000 matches; say so instead of looking complete.
   const capped = calls.data?.pages.some((p) => {
@@ -206,7 +211,8 @@ export function CallsPage() {
   const loadMoreError = calls.isFetchNextPageError ? calls.error : null;
   const loadMore = () => {
     if (page + 1 < loaded) return setPage(page + 1);
-    void calls.fetchNextPage().then((r) => { if (!r.isError) setPage(page + 1); });
+    // Joins the background fetch if it's already running.
+    void calls.fetchNextPage({ cancelRefetch: false }).then((r) => { if (!r.isError) setPage(page + 1); });
   };
 
 
@@ -513,8 +519,8 @@ export function CallsPage() {
             <span className="text-sm text-muted-foreground">
               Page {page + 1} · calls {page * 50 + (items.length ? 1 : 0)}–{page * 50 + items.length}
             </span>
-            <Button variant="outline" className="min-h-11" disabled={!hasNext || calls.isFetchingNextPage} onClick={loadMore}>
-              {calls.isFetchingNextPage ? "Loading…" : "Next"}
+            <Button variant="outline" className="min-h-11" disabled={!hasNext} onClick={loadMore}>
+              Next
             </Button>
           </nav>
           {loadMoreError && <ErrorBox error={loadMoreError} onRetry={loadMore} />}
