@@ -111,6 +111,8 @@ export function CallsPage() {
     setParams(
       (p) => {
         const n = new URLSearchParams(p);
+        // A real filter change starts again at page 1.
+        if (Object.entries(vals).some(([k, v]) => (n.get(k) ?? "") !== v)) n.delete("page");
         for (const [k, v] of Object.entries(vals)) {
           if (v) n.set(k, v);
           else n.delete(k);
@@ -187,19 +189,23 @@ export function CallsPage() {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
-  // Page by page (50 a page); pages already fetched are kept, so Previous is instant.
-  const filterKey = JSON.stringify(filters);
-  const [pageState, setPageState] = useState({ key: filterKey, n: 0 });
-  const page = pageState.key === filterKey ? pageState.n : 0;
-  const setPage = (n: number) => { setPageState({ key: filterKey, n }); window.scrollTo({ top: 0 }); };
+  // Page by page (50 a page); pages already fetched are kept, so Previous is instant. The page is in the URL
+  // (?page=2) so Back from a call returns to the same page; changing a filter drops it (see setMany).
+  const wanted = Math.max(0, (parseInt(params.get("page") ?? "", 10) || 1) - 1);
+  const setPage = (n: number) => {
+    setMany({ page: n > 0 ? String(n + 1) : "" });
+    window.scrollTo({ top: 0 });
+  };
   const loaded = calls.data?.pages.length ?? 0;
-  const items = calls.data?.pages[Math.min(page, Math.max(0, loaded - 1))]?.items ?? [];
+  // Until the wanted page is fetched again (e.g. after a reload), show the furthest one loaded.
+  const page = Math.min(wanted, Math.max(0, loaded - 1));
+  const items = calls.data?.pages[page]?.items ?? [];
   const hasNext = page + 1 < loaded || !!calls.hasNextPage;
   // Fetch the next page in the background while this one is read, so Next opens instantly.
   const { hasNextPage, isFetching, fetchNextPage } = calls;
   useEffect(() => {
-    if (page + 1 >= loaded && hasNextPage && !isFetching) void fetchNextPage();
-  }, [page, loaded, hasNextPage, isFetching, fetchNextPage]);
+    if (wanted + 1 >= loaded && hasNextPage && !isFetching) void fetchNextPage();
+  }, [wanted, loaded, hasNextPage, isFetching, fetchNextPage]);
   const groups = groupByDay(items);
   // The server stops a word search at 1,000 matches; say so instead of looking complete.
   const capped = calls.data?.pages.some((p) => {
