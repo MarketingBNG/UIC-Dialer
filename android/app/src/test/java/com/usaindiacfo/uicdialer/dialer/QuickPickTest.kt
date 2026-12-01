@@ -23,6 +23,7 @@ class QuickPickTest {
         val now = ms(2026, 11, 30, 23, 50)
         assertEquals(ms(2026, 12, 1, 11, 0), OutcomeLogic.quickPickMs(QuickPick.TOMORROW_11, now, zone))
         assertEquals(ms(2026, 12, 7, 11, 0), OutcomeLogic.quickPickMs(QuickPick.NEXT_WEEK, now, zone))
+        assertEquals(ms(2026, 12, 30, 11, 0), OutcomeLogic.quickPickMs(QuickPick.NEXT_MONTH, now, zone))
     }
 
     @Test fun whichOutcomesNeedADate() {
@@ -38,7 +39,7 @@ class QuickPickTest {
     @Test fun picksPerRule() {
         assertEquals(emptyList<QuickPick>(), OutcomeLogic.quickPicks(def("NONE")))
         assertEquals(QuickPick.entries, OutcomeLogic.quickPicks(def("ASK_CALLBACK")))
-        assertEquals(listOf(QuickPick.TOMORROW_11, QuickPick.NEXT_WEEK), OutcomeLogic.quickPicks(def("ASK_FOLLOW_UP")))
+        assertEquals(listOf(QuickPick.TOMORROW_11, QuickPick.NEXT_WEEK, QuickPick.NEXT_MONTH), OutcomeLogic.quickPicks(def("ASK_FOLLOW_UP")))
     }
 
     @Test fun daysAheadAtTimeSlot() {

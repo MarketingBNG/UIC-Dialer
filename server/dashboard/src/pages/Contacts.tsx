@@ -17,7 +17,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ContactStatusBadge, Empty, ErrorBox, PageHeader, Spinner } from "../ui";
-import { LeadBadges } from "../components/LeadFields";
+import { LeadBadges, useLeadOptions } from "../components/LeadFields";
 import type { NewListState } from "./Lists";
 
 function useDebounced<T>(value: T, ms: number) {
@@ -29,7 +29,7 @@ function useDebounced<T>(value: T, ms: number) {
   return v;
 }
 
-const FILTER_KEYS = ["q", "ownerId", "status", "due", "filter"] as const;
+const FILTER_KEYS = ["q", "ownerId", "status", "leadStatus", "due", "filter"] as const;
 /** Quick chips set the same params as the "More filters" dropdowns, so the two can never disagree. One chip at a time. */
 type Chip = { label: string; status?: ContactStatus; mine?: true; filter?: ContactFilterKey; due?: "today" | "overdue" };
 const CHIPS: Chip[] = [
@@ -79,10 +79,11 @@ export function ContactsPage() {
     q: get("q"),
     ownerId: manager || ownerParam === me.id ? ownerParam : "",
     status: legacy?.status ?? get("status"),
+    leadStatus: get("leadStatus"),
     due: get("due"),
     filter: chip === "dnc" && !manager ? "" : chip,
   };
-  const activeCount = [filters.ownerId, filters.status, filters.due, filters.filter].filter(Boolean).length;
+  const activeCount = [filters.ownerId, filters.status, filters.leadStatus, filters.due, filters.filter].filter(Boolean).length;
   const navigate = useNavigate();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [importing, setImporting] = useState(false);
@@ -109,6 +110,7 @@ export function ContactsPage() {
   useEffect(() => setSelected(new Set()), [filterKey]);
 
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/api/users"), enabled: manager });
+  const leadOptions = useLeadOptions();
   const contacts = useInfiniteQuery({
     queryKey: ["contacts", filters],
     queryFn: ({ pageParam }) => api<ContactPage>(`/api/contacts${qs({ ...filters, cursor: pageParam, limit: 50 })}`),
@@ -148,13 +150,14 @@ export function ContactsPage() {
   const activeChips: { key: string; label: string; clear: () => void }[] = [
     filters.q && { key: "q", label: `Search: ${filters.q}`, clear: () => { setQ(""); set("q", ""); } },
     filters.status && { key: "status", label: CONTACT_STATUS_LABEL[filters.status as ContactStatus] ?? filters.status, clear: () => { set("status", ""); if (legacy?.status) set("filter", ""); } },
+    filters.leadStatus && { key: "leadStatus", label: `Lead: ${filters.leadStatus}`, clear: () => set("leadStatus", "") },
     filters.ownerId && { key: "owner", label: `Owner: ${ownerName(filters.ownerId)}`, clear: () => { set("ownerId", ""); if (legacy?.mine) set("filter", ""); } },
     filters.due && { key: "due", label: filters.due === "today" ? "Due today" : "Overdue", clear: () => set("due", "") },
     filters.filter && { key: "filter", label: filters.filter === "never" ? "Never called" : "Do not call", clear: () => set("filter", "") },
   ].filter(Boolean) as { key: string; label: string; clear: () => void }[];
 
   // Owner/Status live behind "More filters"; open it when a link already uses them.
-  const [more, setMore] = useState(() => !!(params.get("status") || (params.get("ownerId") && params.get("ownerId") !== me.id)));
+  const [more, setMore] = useState(() => !!(params.get("status") || params.get("leadStatus") || (params.get("ownerId") && params.get("ownerId") !== me.id)));
 
   const followUp = (iso: string | null) =>
     iso ? <span className={isOverdue(iso, now) ? "font-medium text-destructive" : ""}>{formatShortWhen(iso)}{isOverdue(iso, now) ? " · overdue" : ""}</span> : "—";
@@ -237,6 +240,17 @@ export function ContactsPage() {
                 {(Object.keys(CONTACT_STATUS_LABEL) as ContactStatus[]).map((s) => (
                   <option key={s} value={s}>
                     {CONTACT_STATUS_LABEL[s]}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+            <div>
+              <Label htmlFor="c-lead">Lead status (Zoho)</Label>
+              <NativeSelect id="c-lead" value={get("leadStatus")} onChange={(e) => set("leadStatus", e.target.value)}>
+                <option value="">Any lead status</option>
+                {(leadOptions.data?.leadStatuses ?? []).map((s) => (
+                  <option key={s} value={s}>
+                    {s}
                   </option>
                 ))}
               </NativeSelect>

@@ -59,7 +59,7 @@ export type QuickPick = { key: string; label: string; at: Date };
 
 /**
  * One-tap times offered after a dated outcome: in 1 hour (rounded up to 5 min), tomorrow 11 am, next week
- * (7 days from today) 11 am. A follow-up date rule has no time of day, so it skips "In 1 hour".
+ * (7 days from today) 11 am, next month (same day next month) 11 am. A follow-up date rule has no time of day, so it skips "In 1 hour".
  */
 export function quickPicks(o: OutcomeDto, now = new Date()): QuickPick[] {
   if (!datePrompt(o)) return [];
@@ -75,6 +75,7 @@ export function quickPicks(o: OutcomeDto, now = new Date()): QuickPick[] {
     { key: "1h", label: "In 1 hour", at: inHour },
     { key: "tomorrow", label: "Tomorrow 11 am", at: at11(1) },
     { key: "week", label: "Next week", at: at11(7) },
+    { key: "month", label: "Next month", at: (() => { const d = at11(0); d.setMonth(d.getMonth() + 1); return d; })() },
   ];
   return o.rule === "ASK_FOLLOW_UP" ? picks.slice(1) : picks;
 }

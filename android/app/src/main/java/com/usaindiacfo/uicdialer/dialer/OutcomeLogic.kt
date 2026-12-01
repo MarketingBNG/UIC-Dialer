@@ -5,7 +5,7 @@ import com.usaindiacfo.uicdialer.data.api.OutcomeDto
 import com.usaindiacfo.uicdialer.data.api.OutcomeRule
 
 /** One-tap follow-up times offered after a dated outcome ("Pick…" opens the platform picker instead). */
-enum class QuickPick(val label: String) { IN_1_HOUR("In 1 hour"), TOMORROW_11("Tomorrow 11 am"), NEXT_WEEK("Next week") }
+enum class QuickPick(val label: String) { IN_1_HOUR("In 1 hour"), TOMORROW_11("Tomorrow 11 am"), NEXT_WEEK("Next week"), NEXT_MONTH("Next month") }
 
 /** "Pick a day" chips on the outcome sheet: days from today. */
 enum class DayPick(val label: String, val days: Long) {
@@ -50,13 +50,13 @@ object OutcomeLogic {
     /** Quick picks for [def]: none when it needs no date; date-only rules (follow-up) skip "In 1 hour". */
     fun quickPicks(def: OutcomeDto): List<QuickPick> = when {
         !needsDate(def) -> emptyList()
-        prompt(def.ruleEnum) == OutcomePrompt.DATE -> listOf(QuickPick.TOMORROW_11, QuickPick.NEXT_WEEK)
+        prompt(def.ruleEnum) == OutcomePrompt.DATE -> listOf(QuickPick.TOMORROW_11, QuickPick.NEXT_WEEK, QuickPick.NEXT_MONTH)
         else -> QuickPick.entries
     }
 
     /**
      * Epoch ms for [pick] from [nowMs] in [zone]: now + 1 h (rounded up to the next 5 minutes);
-     * tomorrow 11:00; next week = 7 days from today at 11:00.
+     * tomorrow 11:00; next week = 7 days from today at 11:00; next month = same day next month at 11:00.
      */
     fun quickPickMs(pick: QuickPick, nowMs: Long, zone: java.time.ZoneId): Long {
         val today = java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
@@ -69,6 +69,7 @@ object OutcomeLogic {
             }
             QuickPick.TOMORROW_11 -> today.plusDays(1).atTime(at11).atZone(zone).toInstant().toEpochMilli()
             QuickPick.NEXT_WEEK -> today.plusDays(7).atTime(at11).atZone(zone).toInstant().toEpochMilli()
+            QuickPick.NEXT_MONTH -> today.plusMonths(1).atTime(at11).atZone(zone).toInstant().toEpochMilli()
         }
     }
 

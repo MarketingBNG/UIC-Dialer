@@ -3,6 +3,7 @@ import type { Deps } from "../context.js";
 import { Prisma, type User } from "../generated/prisma/client.js";
 import { dncExistsSql } from "./dnc.js";
 import { OUTCOMES, contactScope, istDay } from "./service.js";
+import { LEAD_STATUSES } from "../leads/tags.js";
 
 export const STATUSES = ["NEW", ...OUTCOMES] as const;
 /** Contacts list chips. `dnc` is meant for the dashboard. */
@@ -16,6 +17,8 @@ export const ContactFilter = z.object({
   filter: z.enum(CONTACT_FILTERS).optional(),
   ownerId: z.uuid().optional(),
   due: z.enum(["today", "overdue"]).optional(),
+  /** Zoho Lead status, e.g. "Qualified" / "Solution Meeting" (the meeting pipeline). */
+  leadStatus: z.enum(LEAD_STATUSES).optional(),
 });
 export type ContactFilter = z.infer<typeof ContactFilter>;
 
@@ -26,7 +29,8 @@ export type ContactFilter = z.infer<typeof ContactFilter>;
 export function phoneSearchDigits(q: string): string {
   let d = q.replace(/\D/g, "");
   if (d.length > 10 && d.startsWith("91")) d = d.slice(2);
-  d = d.replace(/^0+/, "");
+  // A leading 0 is the trunk prefix of a full number (09876543210). In a partial number ("000007") the zeros are real digits.
+  if (d.length > 10) d = d.replace(/^0+/, "");
   return d.slice(-10);
 }
 
@@ -76,6 +80,7 @@ export async function dashContactWhere(db: Deps["db"], user: User, q: ContactFil
   const and: Prisma.ContactWhereInput[] = [contactScope(user), searchWhere(q.q), await filterWhere(db, q.filter, user.id)];
   if (q.ownerId) and.push({ ownerId: q.ownerId });
   if (q.status) and.push({ status: q.status });
+  if (q.leadStatus) and.push({ leadStatus: q.leadStatus });
   if (q.due === "overdue") and.push({ nextFollowUpAt: { lt: start } });
   if (q.due === "today") and.push({ nextFollowUpAt: { gte: start, lt: end } });
   return { AND: and };
