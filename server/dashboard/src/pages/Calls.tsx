@@ -250,7 +250,7 @@ export function CallsPage() {
     showKey === "all" && filters.status && { key: "status", label: STATUS_LABEL[filters.status as CallStatus] ?? filters.status, clear: () => set("status", "") },
     showKey === "all" && show && { key: "show2", label: show === "answered" ? "Answered" : "No answer", clear: () => set("show", "") },
     filters.userId && { key: "user", label: `Called by: ${userName(filters.userId)}`, clear: () => set("userId", "") },
-    filters.ownerId && { key: "owner", label: `Owned by: ${userName(filters.ownerId)}`, clear: () => set("ownerId", "") },
+    filters.ownerId && { key: "owner", label: `${userName(filters.ownerId)}'s customers`, clear: () => set("ownerId", "") },
     filters.tag && { key: "tag", label: TAG_LABEL[filters.tag] ?? filters.tag, clear: () => set("tag", "") },
     whenLabel && whenKey !== "any" && { key: "when", label: `When: ${whenLabel}`, clear: () => pickWhen("any") },
     !whenLabel && get("from") && { key: "from", label: `From ${get("from")}`, clear: () => set("from", "") },
@@ -338,11 +338,11 @@ export function CallsPage() {
 
         {showFilters && (
           <div id="filters" className="mt-3 grid grid-cols-1 gap-3 border-t pt-3 sm:grid-cols-2 lg:grid-cols-3">
-            {manager && (
+            {manager && (ownerCount.size > 0 || !!get("ownerId")) && (
               <div>
-                <Label htmlFor="f-owner">Customer owned by</Label>
+                <Label htmlFor="f-owner">Calls with customers of</Label>
                 <NativeSelect id="f-owner" value={get("ownerId")} onChange={(e) => set("ownerId", e.target.value)}>
-                  <option value="">Any owner</option>
+                  <option value="">Anyone's customers</option>
                   {users.data
                     ?.filter((u) => ownerCount.has(u.id) || u.id === get("ownerId"))
                     .map((u) => (
