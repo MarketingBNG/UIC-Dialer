@@ -11,6 +11,7 @@ export const V2_AUDIT_ACTIONS = [
   "OUTCOME_CHANGE",
   "TEMPLATE_CHANGE",
   "TARGET_CHANGE",
+  "DNC_OVERRIDE",
 ] as const satisfies readonly AuditAction[];
 
 /** Writes an audit row; failures are logged, never fail the request. */

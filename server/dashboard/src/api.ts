@@ -279,7 +279,8 @@ export type AuditAction =
   | "LEAD_SOURCE_CHANGE"
   | "OUTCOME_CHANGE"
   | "TEMPLATE_CHANGE"
-  | "TARGET_CHANGE";
+  | "TARGET_CHANGE"
+  | "DNC_OVERRIDE";
 /** Zoho CRM sync state of one call (absent on older servers). */
 export interface CallCrm {
   enabled: boolean;

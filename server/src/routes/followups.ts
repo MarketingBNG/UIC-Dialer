@@ -5,6 +5,7 @@ import { HttpError, currentUser, type Deps } from "../context.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
 import { isDnc } from "../activity/dnc.js";
+import { audit } from "../audit.js";
 import { FollowUpPatch, MissedItem, followUpsToday, patchTask, phoneStatus, saveMissed } from "../activity/followups.js";
 
 const DialIntentBody = z.object({
@@ -59,6 +60,16 @@ export async function followupRoutes(app: FastifyInstance, deps: Deps) {
     patchTask(deps, currentUser(req).id, taskParam(req), FollowUpPatch.parse(req.body)),
   );
 
+  /** The rep tapped "Call anyway" on a do-not-call number in the app: kept in the audit log. */
+  app.post("/v1/dnc-overrides", device, async (req) => {
+    const body = z.object({ phone: z.string().trim().min(1).max(40) }).parse(req.body);
+    const phoneE164 = toE164(body.phone, deps.config.DEFAULT_PHONE_REGION);
+    if (!phoneE164) throw new HttpError(400, "Invalid phone number");
+    const logged = !!(await isDnc(deps.db, phoneE164));
+    if (logged) await audit(deps, req, "DNC_OVERRIDE", { phone: phoneE164, via: "app" });
+    return { logged };
+  });
+
   // ---- Dashboard / desktop ----
 
   app.get("/api/followups/today", anyone, async (req) => followUpsToday(deps, currentUser(req).id, new Date(), { v2: isV2(req) }));
@@ -79,8 +90,9 @@ export async function followupRoutes(app: FastifyInstance, deps: Deps) {
     };
     const prior = await deps.db.dialIntent.findUnique({ where: { clientId: body.clientId } });
     if (prior) return own(prior);
-    if (!body.override && (await isDnc(deps.db, phoneE164))) {
-      throw new HttpError(409, "Number is on the do-not-call list", "DNC");
+    if (await isDnc(deps.db, phoneE164)) {
+      if (!body.override) throw new HttpError(409, "Number is on the do-not-call list", "DNC");
+      await audit(deps, req, "DNC_OVERRIDE", { phone: phoneE164, via: "laptop" });
     }
     try {
       return intentDto(await deps.db.dialIntent.create({ data: { clientId: body.clientId, userId, phoneE164 } }));

@@ -30,12 +30,15 @@ export const AUDIT_LABELS: Record<AuditAction, string> = {
   OUTCOME_CHANGE: "Outcomes changed",
   TEMPLATE_CHANGE: "Templates changed",
   TARGET_CHANGE: "Targets changed",
+  DNC_OVERRIDE: "Called a do-not-call number",
 };
 
 /** One-line summary of the detail JSON (same wording as the Android Audit screen). */
 export function auditSummary(e: Pick<AuditEntry, "action" | "detail">): string {
   const d = (e.detail ?? {}) as Record<string, unknown>;
   switch (e.action) {
+    case "DNC_OVERRIDE":
+      return `${String(d["phone"] ?? "")}${d["via"] ? ` (${String(d["via"])})` : ""}`;
     case "SEARCH":
       return typeof d["q"] === "string" ? `"${d["q"]}"` : "";
     case "EXPORT":

@@ -92,6 +92,20 @@ describe("do-not-call list", () => {
     expect(blocked.json()).toEqual({ error: "Number is on the do-not-call list", code: "DNC" });
     const ok = await inject("POST", "/api/dial-intents", h, { clientId: randomUUID(), phone, override: true });
     expect(ok.statusCode).toBe(200);
+    const e164 = ok.json().phoneE164;
+    expect(await t.db.auditLog.count({ where: { action: "DNC_OVERRIDE", detail: { path: ["phone"], equals: e164 } } })).toBe(1);
+  });
+
+  it("the app's Call anyway on a DNC number is audit-logged; other numbers are not", async () => {
+    const rep = await t.loginDevice(uniqueEmail("dover"));
+    const phone = randomMobile();
+    await inject("POST", "/api/dnc", admin, { phone, reason: "Asked" });
+    const res = await inject("POST", "/v1/dnc-overrides", rep.headers, { phone });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ logged: true });
+    const clean = await inject("POST", "/v1/dnc-overrides", rep.headers, { phone: randomMobile() });
+    expect(clean.json()).toEqual({ logged: false });
+    expect(await t.db.auditLog.count({ where: { action: "DNC_OVERRIDE", detail: { path: ["via"], equals: "app" }, userId: rep.user.id } })).toBe(1);
   });
 
   it("contact DTOs carry dnc; activities on DNC numbers are still accepted", async () => {

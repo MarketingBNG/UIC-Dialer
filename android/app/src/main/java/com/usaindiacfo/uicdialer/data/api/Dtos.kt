@@ -760,3 +760,5 @@ data class CallScore(
 
 @Serializable
 data class DncDto(val id: String, val phoneE164: String? = null, val raw: String = "", val reason: String? = null, val source: String = "MANUAL", val createdAt: String? = null)
+
+@Serializable data class DncOverrideRequest(val phone: String)

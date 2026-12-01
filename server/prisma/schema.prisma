@@ -76,6 +76,8 @@ enum AuditAction {
   OUTCOME_CHANGE
   TEMPLATE_CHANGE
   TARGET_CHANGE
+  // A rep dialled a do-not-call number anyway (legal record).
+  DNC_OVERRIDE
 }
 
 // Emails that may never sign in (admin "Blocked" list), whether or not they have an account yet.

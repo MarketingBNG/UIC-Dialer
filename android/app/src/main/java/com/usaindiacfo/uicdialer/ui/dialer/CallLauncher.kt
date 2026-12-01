@@ -56,6 +56,7 @@ class Caller internal constructor(private val start: (DialRequest) -> Unit) {
 fun rememberCaller(): Caller {
     val context = LocalContext.current
     val dncCheck = appContainer().dncCheck
+    val api = appContainer().apiClient
     val scope = rememberCoroutineScope()
     var waiting by remember { mutableStateOf<DialRequest?>(null) }
     // The number survives rotation / process death while the permission dialog is open; the callbacks can't.
@@ -123,7 +124,12 @@ fun rememberCaller(): Caller {
             confirmButton = {
                 val skip = r.onSkip
                 if (skip != null) TextButton(onClick = { warn = null; skip() }) { Text("Skip") }
-                else TextButton(onClick = { warn = null; placeNow(r) }) { Text("Call anyway") }
+                else TextButton(onClick = {
+                    warn = null
+                    placeNow(r)
+                    // Legal record of the override; best effort (offline: not logged).
+                    scope.launch { runCatching { api.reportDncOverride(r.number) } }
+                }) { Text("Call anyway") }
             },
             dismissButton = { TextButton(onClick = { warn = null }) { Text("Cancel") } },
         )
