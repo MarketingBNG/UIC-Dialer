@@ -5,7 +5,7 @@ description = "UIC Dialer transcription worker: claims jobs from the API and pos
 requires-python = ">=3.13,<3.14"
 dependencies = [
   "anthropic==2.5.0",
-  "httpx==0.28.1",
+  "httpx==0.29.0",
   "numpy==2.5.5",
   "onnxruntime==1.32.0",
   "structlog==26.1.0",
