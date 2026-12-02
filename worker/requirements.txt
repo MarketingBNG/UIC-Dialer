@@ -46,7 +46,7 @@ onnxruntime==1.32.0
     # via uic-worker
 opentelemetry-api==1.45.2
     # via anthropic
-packaging==26.3
+packaging==26.4
     # via onnxruntime
 protobuf==7.36.2
     # via onnxruntime
