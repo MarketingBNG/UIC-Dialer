@@ -7,6 +7,7 @@ import { LINK_WINDOW_MS, closeMissedTasks, linkCallToActivity } from "../activit
 import { decideCallVia } from "../activity/via.js";
 import { toE164 } from "../phone.js";
 import { upsertSims } from "../devices/sims.js";
+import { contactFromCall } from "../activity/callContacts.js";
 import { ChecksumMismatchError, UploadTooLargeError, mimeFromContentType } from "../storage/local.js";
 
 export const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/);
@@ -209,6 +210,8 @@ async function afterRegister(deps: Deps, row: CallRow, source: CallSource, bodyV
   }
   // The rep may have logged the call's outcome in the dialer before the recording was found.
   await linkCallToActivity(deps, call);
+  // Every called number is a contact (fills gaps only; staff/DNC/excluded skipped). Never fails the upload.
+  if (call.phoneE164) await contactFromCall(deps.db, call.id).catch(() => 0);
 }
 
 /** Android CallLog.Calls.TYPE values by name (the phone maps the ints). */

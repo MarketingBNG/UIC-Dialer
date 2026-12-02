@@ -57,6 +57,15 @@ async function dncContactIds(db: Deps["db"]): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
+/** Contacts with no CALL activity and no row in calls for their number. */
+async function neverCalledIds(db: Deps["db"]): Promise<string[]> {
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    SELECT c."id" FROM "contacts" c
+    WHERE NOT EXISTS (SELECT 1 FROM "activities" a WHERE a."contact_id" = c."id" AND a."type" = 'CALL')
+      AND NOT EXISTS (SELECT 1 FROM "calls" k WHERE k."phone_e164" = c."phone_e164")`;
+  return rows.map((r) => r.id);
+}
+
 export async function filterWhere(db: Deps["db"], filter: ContactFilterKey | undefined, userId: string): Promise<Prisma.ContactWhereInput> {
   switch (filter) {
     case "interested":
@@ -64,7 +73,8 @@ export async function filterWhere(db: Deps["db"], filter: ContactFilterKey | und
     case "callback":
       return { status: "CALL_BACK" };
     case "never":
-      return { activities: { none: { type: "CALL" } } };
+      // No CALL activity and no recorded/logged call to the number.
+      return { id: { in: await neverCalledIds(db) } };
     case "mine":
       return { ownerId: userId };
     case "dnc":

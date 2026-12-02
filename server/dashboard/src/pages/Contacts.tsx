@@ -307,7 +307,7 @@ export function ContactsPage() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="truncate font-medium">{c.name || c.phoneE164}</div>
-                      <div className="truncate text-sm text-muted-foreground">{[c.name ? c.phoneE164 : null, c.company, c.city].filter(Boolean).join(" · ")}</div>
+                      <div className="truncate text-sm text-muted-foreground">{[c.name ? c.phoneE164 : null, c.company, c.city, c.source === "call" ? "From calls" : null].filter(Boolean).join(" · ")}</div>
                     </div>
                     <RowLabel c={c} />
                   </div>
@@ -354,7 +354,7 @@ export function ContactsPage() {
                         {c.name || c.phoneE164}
                       </Link></Button>
                       <div className="truncate text-xs text-muted-foreground">
-                        {[c.name ? c.phoneE164 : null, c.company, c.city, manager && c.owner ? personName(c.owner) : null].filter(Boolean).join(" · ")}
+                        {[c.name ? c.phoneE164 : null, c.company, c.city, manager && c.owner ? personName(c.owner) : null, c.source === "call" ? "From calls" : null].filter(Boolean).join(" · ")}
                       </div>
                       <LeadBadges leadStatus={c.leadStatus} tags={c.tags} />
                     </TableCell>

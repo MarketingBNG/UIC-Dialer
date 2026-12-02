@@ -280,11 +280,16 @@ export async function resolveActivity(db: Deps["db"] | Prisma.TransactionClient,
 }
 
 /** Contact changes implied by a new activity (see docs/dialer-plan.md). */
-function contactUpdate(contact: { lastActivityAt: Date | null }, a: ResolvedActivity): Prisma.ContactUpdateInput {
+function contactUpdate(
+  contact: { lastActivityAt: Date | null },
+  a: ResolvedActivity,
+  newestActivityAt: Date | null,
+): Prisma.ContactUpdateInput {
   const data: Prisma.ContactUpdateInput = {};
   if (!contact.lastActivityAt || contact.lastActivityAt < a.occurredAt) data.lastActivityAt = a.occurredAt;
-  // An older activity synced late (offline phone) must not overwrite newer status/follow-up.
-  if (contact.lastActivityAt && a.occurredAt < contact.lastActivityAt) return data;
+  // An older activity synced late (offline phone) must not overwrite newer status/follow-up. Compared with the newest
+  // activity, not lastActivityAt: a recorded call also moves lastActivityAt and must not block its own outcome.
+  if (newestActivityAt && a.occurredAt < newestActivityAt) return data;
   if (a.type === "CALL" && a.outcome) {
     data.status = a.outcome;
     data.nextFollowUpAt = keepsFollowUp(a.def, a.outcome) ? (a.followUpAt ?? null) : null;
@@ -388,6 +393,7 @@ export async function addActivity(deps: Deps, userId: string, contactId: string,
       // Row lock serialises activities on one contact: no lost contact update, no Call claimed twice.
       await tx.$executeRaw`SELECT 1 FROM contacts WHERE id = ${contactId}::uuid FOR UPDATE`;
       const contact = await tx.contact.findUniqueOrThrow({ where: { id: contactId } });
+      const newest = await tx.activity.findFirst({ where: { contactId }, orderBy: { occurredAt: "desc" }, select: { occurredAt: true } });
       const call = a.type === "CALL" ? await findCallFor(tx as Deps["db"], userId, contact.phoneE164, a.occurredAt) : null;
       // A list item from a list this rep is not assigned to is ignored (the activity is still stored).
       const item = a.callListItemId
@@ -416,7 +422,7 @@ export async function addActivity(deps: Deps, userId: string, contactId: string,
         },
         include: outcomeDefSelect,
       });
-      await tx.contact.update({ where: { id: contactId }, data: contactUpdate(contact, a) });
+      await tx.contact.update({ where: { id: contactId }, data: contactUpdate(contact, a, newest?.occurredAt ?? null) });
       if (a.type === "CALL" || a.type === "WHATSAPP") await closeMissedTasks(tx as Deps["db"], userId, contact.phoneE164, a.occurredAt);
       await applyListEffects(tx, userId, contact, a, item?.id ?? null);
       if (call && a.outcome) await requeueSyncedCall(tx, call.id);

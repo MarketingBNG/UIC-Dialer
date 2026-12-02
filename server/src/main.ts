@@ -9,6 +9,7 @@ import { loadConfig } from "./config.js";
 import { createDb } from "./db.js";
 import { LocalStorage } from "./storage/local.js";
 import { startRetentionLoop } from "./privacy/retention.js";
+import { backfillContactsFromCalls } from "./activity/callContacts.js";
 import { CrmLoop, crmFromConfig, startCrmLoop } from "./crm/sync.js";
 import { ZohoClient } from "./crm/zoho.js";
 
@@ -80,6 +81,9 @@ logCrmError = (err) => app.log.error({ err: err instanceof Error ? err.message :
 const crmRunner = crmLoop
   ? startCrmLoop(crmLoop)
   : (app.log.info("ZOHO_REFRESH_TOKEN not set: Zoho CRM sync disabled"), { stop: async () => {} });
+
+// One-time: every number already called becomes a contact (guarded by alert_states; no-op once done).
+void backfillContactsFromCalls(db, (m) => app.log.info(m)).catch((err) => app.log.error({ err }, "contacts backfill failed"));
 
 // Daily audio retention; a no-op until an admin sets retentionMonths (default: keep forever).
 const stopRetention = startRetentionLoop(
