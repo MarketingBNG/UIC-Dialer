@@ -27,7 +27,7 @@ httpcore2==2.16.0 ; sys_platform != 'emscripten'
     # via httpx2
 httpx==0.28.1
     # via uic-worker
-httpx2==2.16.0
+httpx2==2.16.2
     # via anthropic
 httpx2-jsfetch==1.0 ; sys_platform == 'emscripten'
     # via httpx2
