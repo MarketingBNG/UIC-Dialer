@@ -15,7 +15,7 @@ export function SignInPage() {
   return (
     <main className="grid min-h-dvh place-items-center px-4">
       <Card className="w-full max-w-sm p-6 text-center sm:p-8">
-        <div aria-hidden className="mx-auto mb-4 grid size-12 place-items-center rounded-xl bg-primary text-sm font-semibold text-white">
+        <div aria-hidden className="mx-auto mb-4 grid size-12 place-items-center rounded-xl bg-primary text-sm font-semibold text-primary-foreground">
           UIC
         </div>
         <h1 className="text-xl font-semibold">UIC Dialer</h1>

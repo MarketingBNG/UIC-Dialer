@@ -76,7 +76,7 @@ export function DownloadsPage({ signedIn = false }: { signedIn?: boolean }) {
     <main className="min-h-dvh bg-background px-4 py-10 sm:py-16">
       <div className="mx-auto max-w-4xl">
         <header className="text-center">
-          <div aria-hidden className="mx-auto mb-4 grid size-12 place-items-center rounded-xl bg-primary text-sm font-semibold text-white">
+          <div aria-hidden className="mx-auto mb-4 grid size-12 place-items-center rounded-xl bg-primary text-sm font-semibold text-primary-foreground">
             UIC
           </div>
           <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Download UIC Dialer</h1>

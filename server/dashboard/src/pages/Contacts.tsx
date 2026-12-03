@@ -387,15 +387,15 @@ export function ContactsPage() {
         </>
       )}
       {manager && selected.size > 0 && (
-        <div role="region" aria-label="Selection" className="sticky bottom-3 z-20 mx-auto mt-4 flex max-w-xl flex-wrap items-center gap-2 rounded-2xl bg-navy p-3 text-sm text-white shadow-lg">
-          <span className="mr-auto">{selected.size} selected</span>
-          <Button className="bg-white text-navy hover:bg-slate-100" onClick={() => toList({ contactIds: [...selected] })}>
+        <Card role="region" aria-label="Selection" className="sticky bottom-3 z-20 mx-auto mt-4 flex max-w-xl flex-row flex-wrap items-center gap-2 rounded-2xl p-3 text-sm shadow-lg">
+          <span className="mr-auto font-medium">{selected.size} selected</span>
+          <Button onClick={() => toList({ contactIds: [...selected] })}>
             <ListPlus /> Create call list from selected
           </Button>
-          <Button variant="ghost" className="text-white hover:bg-white/10 hover:text-white" onClick={() => setSelected(new Set())}>
+          <Button variant="ghost" onClick={() => setSelected(new Set())}>
             Clear
           </Button>
-        </div>
+        </Card>
       )}
       {importing && <ImportDialog onClose={() => setImporting(false)} onList={(ids) => toList({ contactIds: ids })} />}
       {newLead && <NewLeadDialog onClose={() => setNewLead(false)} />}
