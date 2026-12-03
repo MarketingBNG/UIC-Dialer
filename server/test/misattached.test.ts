@@ -213,6 +213,81 @@ describe("misattached recordings repair", () => {
     expect((await t.db.call.findUniqueOrThrow({ where: { id: r.id } })).phoneE164).toBe("+919251026409");
   });
 
+  /**
+   * Back-to-back calls to one number: p (20 s, no file) then k (5 s) 40 s later. r copied k; both file names fit k.
+   * rEnd/kEnd: transcript end (s) of r's/k's file; omitted = no transcript.
+   */
+  async function backToBack(o: { rEnd?: number; kEnd?: number; pDur?: number; userId?: string; extra?: object } = {}) {
+    const userId = o.userId ?? (await user());
+    const start = new Date(Date.UTC(2026, 8, 16, 12, 24, 18));
+    const num = "9206326416";
+    const p = await mk(userId, {
+      startedAt: new Date(start.getTime() - 40_000), durationS: o.pDur ?? 20, status: "NO_RECORDING", callLogKey: `p-${randomUUID()}`,
+      phoneRaw: num, phoneE164: `+91${num}`, direction: "OUTGOING",
+    });
+    const k = await mk(userId, {
+      startedAt: start, durationS: 5, status: "TRANSCRIBED", callLogKey: `k-${randomUUID()}`, phoneRaw: num, phoneE164: `+91${num}`,
+      direction: "OUTGOING", filePath: "k.mp3", mimeType: "audio/mpeg", originalName: fileName(num, num, new Date(start.getTime() + 8_000)), ...o.extra,
+    });
+    const r = await mk(userId, {
+      startedAt: start, durationS: 5, status: "TRANSCRIBED", phoneRaw: num, phoneE164: `+91${num}`, filePath: "r.mp3", mimeType: "audio/mpeg",
+      originalName: fileName(num, num, new Date(start.getTime() - 25_000)), ...o.extra,
+    });
+    const tx = (callId: string, end: number) =>
+      t.db.transcript.create({ data: { callId, text: "x", provider: "test", segments: [{ start: 0.5, end, text: "x" }] } });
+    if (o.rEnd !== undefined) await tx(r.id, o.rEnd);
+    if (o.kEnd !== undefined) await tx(k.id, o.kEnd);
+    return { p, k, r, start };
+  }
+
+  it("by transcript length: moves the stray recording onto the earlier same-number call it belongs to", async () => {
+    const { p, k, r } = await backToBack({ rEnd: 17, kEnd: 3 });
+    const rep = await run();
+    expect(rep.byLength).toBe(1);
+    expect(await t.db.call.findUnique({ where: { id: p.id } })).toBeNull();
+    const r2 = await t.db.call.findUniqueOrThrow({ where: { id: r.id } });
+    expect(r2.callLogKey).toBe(p.callLogKey);
+    expect(r2.durationS).toBe(20);
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: k.id } })).callLogKey).toBe(k.callLogKey);
+  });
+
+  it("by file size: the keyed row holds the earlier call's file, so the key is swapped and that file moved", async () => {
+    const userId = await user();
+    const device = await t.db.device.create({ data: { userId, installId: randomUUID() } });
+    // This device writes 1000 + 4000 B/s.
+    for (let i = 0; i < 25; i++) {
+      const d = 15 + i * 7;
+      await mk(userId, {
+        startedAt: new Date(Date.UTC(2026, 7, 1, 6, i)), durationS: d, status: "TRANSCRIBED", callLogKey: `m-${randomUUID()}`,
+        phoneE164: "+919000000001", filePath: `m${i}`, mimeType: "audio/mpeg", deviceId: device.id, fileSize: 1000 + 4000 * d,
+      });
+    }
+    const { p, k, r } = await backToBack({ userId, extra: { deviceId: device.id } });
+    await t.db.call.update({ where: { id: k.id }, data: { fileSize: 1000 + 4000 * 19 } }); // k holds the 20 s call's file
+    await t.db.call.update({ where: { id: r.id }, data: { fileSize: 1000 + 4000 * 6 } });
+    const rep = await run();
+    expect(rep.byLength).toBe(1);
+    expect(rep.swap).toBe(1);
+    expect(await t.db.call.findUnique({ where: { id: p.id } })).toBeNull();
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: r.id } })).callLogKey).toBe(k.callLogKey);
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: k.id } })).callLogKey).toBe(p.callLogKey);
+  });
+
+  it("by length: skips when both files match the shared call", async () => {
+    const { p, r } = await backToBack({ rEnd: 4, kEnd: 3 });
+    await run();
+    expect(await t.db.call.findUnique({ where: { id: p.id } })).not.toBeNull();
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: r.id } })).callLogKey).toBeNull();
+  });
+
+  it("by length: skips when no nearby call matches the stray recording's length", async () => {
+    const { p, r } = await backToBack({ rEnd: 60, kEnd: 3 });
+    const rep = await run();
+    expect(rep.skipped["length_unclear"]).toBeGreaterThanOrEqual(1);
+    expect(await t.db.call.findUnique({ where: { id: p.id } })).not.toBeNull();
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: r.id } })).callLogKey).toBeNull();
+  });
+
   it("leaves a same-number recording whose time does not fit when no call-log row matches", async () => {
     const { r, start } = await scenario({ rNum: "9251026409", rAt: 3600_000 });
     await run();

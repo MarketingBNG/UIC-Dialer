@@ -14,7 +14,8 @@ import { moveOnto } from "./dedupe.js";
  * - the wrong row w moves onto an existing call-log row without a file for its number/time ("move", n deleted),
  *   else (different number only) gets its number/time from the file name ("meta").
  * Zoho Calls/Notes w logged on the wrong lead are deleted first, then w is re-queued for sync.
- * Anything unclear is left alone. Off unless REPAIR_MISATTACHED=true.
+ * When both files fit the shared call (back-to-back calls to one number), the recordings' lengths decide: see
+ * decideByLength. Anything unclear is left alone. Off unless REPAIR_MISATTACHED=true.
  */
 const IST_MS = 5.5 * 3600_000;
 const SLACK_MS = 30_000;
@@ -166,6 +167,100 @@ export function chooseFix(info: NameInfo, sameNumber: boolean, candidates: Candi
   return sameNumber ? { kind: "skip", reason: "same_number_no_target" } : { kind: "meta" };
 }
 
+/** Estimated audio length within max(5 s, 15%) of a call's duration. */
+export function lenMatches(est: number, durationS: number | null): boolean {
+  return durationS !== null && Math.abs(est - durationS) <= Math.max(5, 0.15 * durationS);
+}
+
+/** Total length error of the chosen pairing must beat the swapped one by this much. */
+const LEN_MARGIN_S = 10;
+
+/** File time fits the candidate (and, for a name-only file, the candidate carries that name). */
+const timeFits = (info: NameInfo, c: Candidate) =>
+  fitsCall(info.at, c.startedAt, c.durationS) &&
+  (!!info.e164 || (!!info.contactName && nameKey(c.contactName) === nameKey(info.contactName)));
+
+export type LengthFix = { kind: "fix"; wrongIsK: boolean; target: string } | { kind: "skip"; reason: "length_unknown" | "length_unclear" };
+
+/**
+ * Both files (r's and k's) fit call k. Which one is k's? Each file has an estimated audio length (s); the other file
+ * must go to a candidate call-log row whose time fits that file's name. One pairing must match both lengths, the
+ * swapped pairing must not, it must be the only matching pairing, and its target must have no file.
+ * r's own duration is ignored: it was copied from k.
+ */
+export function decideByLength(
+  k: { durationS: number | null },
+  r: { info: NameInfo; est: number | null },
+  kf: { info: NameInfo; est: number | null },
+  candidates: Candidate[],
+): LengthFix {
+  if (r.est === null || kf.est === null || k.durationS === null) return { kind: "skip", reason: "length_unknown" };
+  const dk = k.durationS;
+  const opts: Candidate[] = [];
+  const wrong: boolean[] = [];
+  for (const [keep, moved, wrongIsK] of [[kf.est, r, false], [r.est, kf, true]] as const) {
+    if (!lenMatches(keep, dk)) continue;
+    for (const c of candidates) {
+      if (c.durationS === null || !timeFits(moved.info, c) || !lenMatches(moved.est!, c.durationS)) continue;
+      // The swapped pairing (kept file on c, moved file on k) must clearly fail.
+      if (lenMatches(keep, c.durationS) && lenMatches(moved.est!, dk)) continue;
+      const cost = Math.abs(keep - dk) + Math.abs(moved.est! - c.durationS);
+      const swapped = Math.abs(keep - c.durationS) + Math.abs(moved.est! - dk);
+      if (swapped - cost < LEN_MARGIN_S) continue;
+      opts.push(c);
+      wrong.push(wrongIsK);
+    }
+  }
+  if (opts.length !== 1 || opts[0]!.hasFile) return { kind: "skip", reason: "length_unclear" };
+  return { kind: "fix", wrongIsK: wrong[0]!, target: opts[0]!.id };
+}
+
+/** Transcripts end at the last speech, a little before the audio ends. */
+const TX_TAIL_S = 2.5;
+/** Fewest correctly matched recordings a device/format needs before its size model is trusted. */
+const MIN_MODEL_ROWS = 20;
+
+type SizeModels = Map<string, { a: number; b: number; n: number }>;
+const modelKey = (deviceId: string | null, mime: string | null, compressed: boolean) => `${deviceId}|${mime}|${compressed}`;
+
+/**
+ * Per device + format (+ compressed or not): file_size ≈ a + b·seconds, fitted on recordings matched by the call
+ * log (> 10 s), after dropping rows whose bytes/s is far from that group's median (wrong matches, odd files).
+ */
+async function loadSizeModels(db: Db): Promise<SizeModels> {
+  const rows = await db.$queryRaw<{ device_id: string; mime_type: string | null; cz: boolean; a: number; b: number; n: bigint }[]>`
+    WITH base AS (
+      SELECT device_id, mime_type, compressed_at IS NOT NULL AS cz, file_size::float8 AS fs, duration_s::float8 AS d FROM calls
+      WHERE call_log_key IS NOT NULL AND file_path IS NOT NULL AND file_size > 0 AND duration_s > 10 AND device_id IS NOT NULL
+    ), med AS (
+      SELECT device_id, mime_type, cz, percentile_cont(0.5) WITHIN GROUP (ORDER BY fs / d) AS m FROM base GROUP BY 1, 2, 3
+    )
+    SELECT device_id::text, mime_type, cz, regr_intercept(fs, d) AS a, regr_slope(fs, d) AS b, count(*) AS n
+    FROM base JOIN med USING (device_id, mime_type, cz) WHERE fs / d BETWEEN 0.5 * m AND 2 * m GROUP BY 1, 2, 3`;
+  return new Map(rows.map((x) => [modelKey(x.device_id, x.mime_type, x.cz), { a: Number(x.a), b: Number(x.b), n: Number(x.n) }]));
+}
+
+/** Audio length (s): transcript end when transcribed, else from file size; null when neither is trustworthy. */
+async function estimateLengths(db: Db, rows: FullRow[], models: SizeModels): Promise<Map<string, number | null>> {
+  const ids = rows.map((x) => x.id);
+  const tx = await db.$queryRaw<{ call_id: string; e: number | null }[]>`
+    SELECT call_id::text, (SELECT max((s->>'end')::float8) FROM jsonb_array_elements(segments) s) AS e FROM transcripts
+    WHERE call_id = ANY(${ids}::uuid[]) AND jsonb_typeof(segments) = 'array'`;
+  const ends = new Map(tx.map((x) => [x.call_id, x.e === null ? null : Number(x.e)]));
+  const out = new Map<string, number | null>();
+  for (const row of rows) {
+    const end = ends.get(row.id);
+    if (end != null && end > 0) {
+      out.set(row.id, end + TX_TAIL_S);
+      continue;
+    }
+    const m = models.get(modelKey(row.deviceId, row.mimeType, row.compressedAt !== null));
+    const est = m && m.n >= MIN_MODEL_ROWS && m.b > 0 && row.fileSize ? (Number(row.fileSize) - m.a) / m.b : null;
+    out.set(row.id, est !== null && est > 0 ? est : null);
+  }
+  return out;
+}
+
 export type ZohoDeleter = Pick<ZohoClient, "request">;
 
 export interface RepairOptions {
@@ -180,6 +275,8 @@ export interface RepairReport {
   meta: number;
   move: number;
   swap: number;
+  /** Fixes decided by recording length (both file names fit the shared call). */
+  byLength: number;
   skipped: Record<string, number>;
   zohoCallsDeleted: number;
   zohoNotesDeleted: number;
@@ -234,7 +331,7 @@ const fmt = (r: { phoneE164: string | null; startedAt: Date; durationS: number |
 /** One bounded, idempotent pass. One transaction per pair; Zoho deletes happen just before it. */
 export async function repairMisattached(db: Db, o: RepairOptions): Promise<RepairReport> {
   const now = o.now ?? new Date();
-  const rep: RepairReport = { pairs: 0, meta: 0, move: 0, swap: 0, skipped: {}, zohoCallsDeleted: 0, zohoNotesDeleted: 0, samples: [] };
+  const rep: RepairReport = { pairs: 0, meta: 0, move: 0, swap: 0, byLength: 0, skipped: {}, zohoCallsDeleted: 0, zohoNotesDeleted: 0, samples: [] };
   const skip = (reason: string) => (rep.skipped[reason] = (rep.skipped[reason] ?? 0) + 1);
   const pairs = await db.$queryRaw<{ r: string; k: string }[]>`
     SELECT r.id AS r, k.id AS k FROM calls r
@@ -245,6 +342,7 @@ export async function repairMisattached(db: Db, o: RepairOptions): Promise<Repai
     LIMIT ${MAX_PAIRS}`;
   rep.pairs = pairs.length;
   const used = new Set<string>();
+  let models: SizeModels | undefined;
   for (const p of pairs) {
     if (rep.meta + rep.move >= MAX_FIXES) break;
     if (used.has(p.r) || used.has(p.k)) { skip("already_handled"); continue; }
@@ -257,20 +355,41 @@ export async function repairMisattached(db: Db, o: RepairOptions): Promise<Repai
       const info = parseCallName(row.originalName, o.region);
       infos.set(row.id, info && (await resolveName(db, row.userId, info, o.region)));
     }
-    const c = classifyPair(r, k, o.region, infos);
-    if (c.kind === "skip") { skip(c.reason); continue; }
-    const w = c.wrong as FullRow;
-    const lo = new Date(c.info.at.getTime() - 6 * 3600_000);
-    const hi = new Date(c.info.at.getTime() + NEAR_MS);
-    const cands = (
-      await db.$queryRaw<{ id: string; started_at: Date; duration_s: number | null; has_file: boolean; contact_name: string | null }[]>`
-        SELECT id, started_at, duration_s, file_path IS NOT NULL AS has_file, contact_name FROM calls
-        WHERE user_id = ${w.userId}::uuid AND call_log_key IS NOT NULL AND id <> ${w.id}::uuid AND id <> ${r.id}::uuid
-          AND started_at BETWEEN ${lo} AND ${hi}
-          AND (${c.info.e164 === null} OR right(regexp_replace(coalesce(phone_e164, phone_raw, ''), '[^0-9]', '', 'g'), 10) = ${last10(c.info.e164)})`
-    ).map((x) => ({ id: x.id, startedAt: x.started_at, durationS: x.duration_s, hasFile: x.has_file, contactName: x.contact_name }));
-    const fix = chooseFix(c.info, c.sameNumber, cands);
+    // Call-log rows near a file's time with its number (any number for a name-only file), other than r and k.
+    const near = async (info: NameInfo): Promise<Candidate[]> =>
+      (
+        await db.$queryRaw<{ id: string; started_at: Date; duration_s: number | null; has_file: boolean; contact_name: string | null }[]>`
+          SELECT id, started_at, duration_s, file_path IS NOT NULL AS has_file, contact_name FROM calls
+          WHERE user_id = ${r.userId}::uuid AND call_log_key IS NOT NULL AND id <> ${k.id}::uuid AND id <> ${r.id}::uuid
+            AND started_at BETWEEN ${new Date(info.at.getTime() - 6 * 3600_000)} AND ${new Date(info.at.getTime() + NEAR_MS)}
+            AND (${info.e164 === null} OR right(regexp_replace(coalesce(phone_e164, phone_raw, ''), '[^0-9]', '', 'g'), 10) = ${last10(info.e164)})`
+      ).map((x) => ({ id: x.id, startedAt: x.started_at, durationS: x.duration_s, hasFile: x.has_file, contactName: x.contact_name }));
+    let c = classifyPair(r, k, o.region, infos);
+    let fix: Fix;
+    let lenNote = "";
+    if (c.kind === "skip" && c.reason === "both_fit") {
+      // Both file names fit k: the recordings' lengths decide which one is k's and where the other goes.
+      const ri = infos.get(r.id)!;
+      const ki = infos.get(k.id)!;
+      models ??= await loadSizeModels(db);
+      const est = await estimateLengths(db, [r, k], models);
+      const seen = new Set<string>();
+      const cands = [...(await near(ri)), ...(await near(ki))].filter((x) => !seen.has(x.id) && !!seen.add(x.id));
+      const d = decideByLength(k, { info: ri, est: est.get(r.id) ?? null }, { info: ki, est: est.get(k.id) ?? null }, cands);
+      if (d.kind === "skip") { skip(d.reason); continue; }
+      c = d.wrongIsK
+        ? { kind: "fix", wrong: k, info: ki, sameNumber: true, giveKeyTo: r }
+        : { kind: "fix", wrong: r, info: ri, sameNumber: true };
+      fix = { kind: "move", target: d.target };
+      const t = cands.find((x) => x.id === d.target)!;
+      const [we, ke] = d.wrongIsK ? [est.get(k.id)!, est.get(r.id)!] : [est.get(r.id)!, est.get(k.id)!];
+      lenNote = ` len=${Math.round(we)}s->target ${t.durationS}s, other file len=${Math.round(ke)}s->k ${k.durationS}s`;
+    } else {
+      if (c.kind === "skip") { skip(c.reason); continue; }
+      fix = chooseFix(c.info, c.sameNumber, await near(c.info));
+    }
     if (fix.kind === "skip") { skip(fix.reason); continue; }
+    const w = c.wrong as FullRow;
     if (fix.kind === "move" && used.has(fix.target)) { skip("target_taken"); continue; }
 
     // Zoho: remove what w logged on the wrong lead (ids no other row shares).
@@ -342,13 +461,14 @@ export async function repairMisattached(db: Db, o: RepairOptions): Promise<Repai
     used.add(r.id).add(k.id);
     if (fix.kind === "move") { used.add(fix.target); rep.move++; } else rep.meta++;
     if (c.giveKeyTo) rep.swap++;
-    const action = `${fix.kind}${c.giveKeyTo ? "+swap" : ""}${c.info.contactName && !parseCallName(w.originalName, o.region)?.e164 ? "+name" : ""}`;
+    if (lenNote) rep.byLength++;
+    const action = `${fix.kind}${c.giveKeyTo ? "+swap" : ""}${lenNote ? "+len" : ""}${c.info.contactName && !parseCallName(w.originalName, o.region)?.e164 ? "+name" : ""}`;
     if (rep.samples.filter((x) => x.action === action).length < 10) {
       const after = await db.call.findUnique({ where: { id: w.id } });
       rep.samples.push({
         id: w.id,
         action,
-        before: `${fmt(w)} file=${w.originalName}`,
+        before: `${fmt(w)} file=${w.originalName}${lenNote}`,
         after: after ? fmt(after) : "(gone)",
       });
     }
