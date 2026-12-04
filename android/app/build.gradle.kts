@@ -68,6 +68,8 @@ android {
         compose = true
         buildConfig = true
     }
+    // Compose Preview in the editor compiles the app's resources into its unit-test setup.
+    testOptions.unitTests.isIncludeAndroidResources = true
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
@@ -85,6 +87,14 @@ tasks.matching { it.name == "preReleaseBuild" }.configureEach {
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// The editor's Compose Preview needs unit tests on every variant; AGP turns them off for release and
+// benchmark, which broke the VS Code Gradle sync ("Unit tests are disabled for this variant").
+androidComponents {
+    beforeVariants(selector().all()) { variant ->
+        variant.hostTests[com.android.build.api.variant.HostTestBuilder.UNIT_TEST_TYPE]?.enable = true
+    }
 }
 
 dependencies {
