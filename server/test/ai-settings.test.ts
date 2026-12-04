@@ -81,6 +81,8 @@ describe("claim payload carries the admin's AI choices", () => {
   };
 
   it("sends no model / language until an admin saves them, then sends them per kind", async () => {
+    // Other test files can leave jobs queued in the shared test DB; clear them so only this test's jobs are claimed.
+    await t.db.job.updateMany({ where: { status: "QUEUED" }, data: { status: "DONE" } });
     await job("summarize");
     await job("transcribe");
     const before = await claim(["summarize", "transcribe"]);
@@ -96,6 +98,7 @@ describe("claim payload carries the admin's AI choices", () => {
       payload: { models: { translate: "claude-opus-5-5", summary: "claude-haiku-5-5", score: "claude-sonnet-5-5", brief: "claude-sonnet-5-5" }, transcribeLanguage: "hi" },
     });
     expect(put.statusCode).toBe(200);
+    await t.db.job.updateMany({ where: { status: "QUEUED" }, data: { status: "DONE" } });
     await job("summarize");
     await job("transcribe");
     await job("translate");

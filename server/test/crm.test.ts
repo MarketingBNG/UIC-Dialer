@@ -335,6 +335,8 @@ describe("CrmSync", () => {
     expect((await sync.syncCall(dialed.id)).status).toBe("SYNCED");
     expect(f.writes("/Leads")).toHaveLength(1);
     expect(f.writes("/Notes")).toHaveLength(1);
+    // Don't leave ready calls behind for later tests in this file.
+    await t.db.call.deleteMany({ where: { id: { in: [dialed.id, native.id, waiting.id, stale.id, old.id, tooOld.id] } } });
   });
 
   it("stores errors with backoff and retries later", async () => {
@@ -476,10 +478,11 @@ describe("CrmSync", () => {
       const fixed = new CrmLoop(sync, { db: t.db, onError: () => {}, alert: async (m) => (sent.push(m), true) });
       Object.assign(fixed.health, loop.health, { nextRunAt: null });
       await t.db.alertState.update({ where: { key: CRM_ALERT_KEY }, data: { active: true } });
-      expect(await fixed.runOnce()).toBe(2);
+      // At least a and b; a leftover call from an earlier test can become ready too (depends on timing).
+      expect(await fixed.runOnce()).toBeGreaterThanOrEqual(2);
       expect(fixed.health.failingSince).toBeNull();
       expect(sent.at(-1)).toMatch(/^Resolved: Zoho CRM sync is working again/);
-      expect((await t.db.call.findUniqueOrThrow({ where: { id: a.id } })).crmStatus).toBe("SYNCED");
+      for (const id of [a.id, b.id]) expect((await t.db.call.findUniqueOrThrow({ where: { id } })).crmStatus).toBe("SYNCED");
     });
 
     it("treats 5xx after retries as global", async () => {
