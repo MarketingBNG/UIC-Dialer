@@ -104,3 +104,13 @@ test("reminder clicks raise the window only for app URLs marked from=reminder", 
   assert.equal(r.isReminderOpen("https://evil.example/today?from=reminder", APP), false);
   assert.equal(r.isReminderOpen("not a url", APP), false);
 });
+
+test("the DEV app is a separate app with its own server, sign-in link and update channel", () => {
+  const { FLAVORS } = require("../src/flavor.js");
+  assert.equal(require("../src/flavor.js").name, "UIC Dialer"); // the normal build
+  assert.notEqual(FLAVORS.dev.appId, FLAVORS.prod.appId);
+  assert.notEqual(FLAVORS.dev.scheme, FLAVORS.prod.scheme);
+  assert.equal(new URL(FLAVORS.dev.url).hostname, "dev-calls.usaindiacfo.us");
+  assert.equal(FLAVORS.dev.updateChannel, "dev");
+  assert.equal(FLAVORS.prod.updateChannel, null);
+});

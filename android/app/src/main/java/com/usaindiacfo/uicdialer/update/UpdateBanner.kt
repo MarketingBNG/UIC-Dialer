@@ -27,6 +27,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.io.File
 
+/** "7 Dec" for the date an optional update becomes required, in the phone's time zone; null if unknown. */
+internal fun requiredOnLabel(iso: String?, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String? =
+    iso?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+        ?.let { java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH).format(it.atZone(zone)) }
+
 /** Renders nothing unless a newer APK is published. Changing [checkKey] re-checks. */
 @Composable
 fun UpdateBanner(modifier: Modifier = Modifier, checkKey: Any = Unit) {
@@ -52,6 +57,7 @@ fun UpdateBanner(modifier: Modifier = Modifier, checkKey: Any = Unit) {
                 style = MaterialTheme.typography.titleSmall,
             )
             if (required) Text("Calls and recordings keep working until you update.", style = MaterialTheme.typography.bodySmall)
+            else requiredOnLabel(l.requiredAt)?.let { Text("Required from $it.", style = MaterialTheme.typography.bodySmall) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {

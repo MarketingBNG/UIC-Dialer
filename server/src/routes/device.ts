@@ -7,7 +7,7 @@ import { z } from "zod";
 import { requireDevice } from "../auth/guards.js";
 import { HttpError, currentDevice, currentUser, type Deps } from "../context.js";
 import { hashKey } from "../privacy/clientNumbers.js";
-import { getSettings, updateRequired } from "../settings.js";
+import { getSettings, updateState } from "../settings.js";
 import { LEAD_STATUSES, getLeadSettings } from "../leads/tags.js";
 import { SimReport, setSimNumber, upsertSims } from "../devices/sims.js";
 
@@ -108,8 +108,10 @@ export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
     if (!latestApp) return { available: false, required: false };
     // Phones send their own versionCode (?versionCode=N) so the server can say "you must update".
     const code = z.coerce.number().int().positive().safeParse((req.query as Record<string, unknown>)?.versionCode);
-    const required = updateRequired(deviceConfig, latestApp, code.success ? code.data : null);
-    return { available: true, ...latestApp, downloadPath: "/v1/app/download", required };
+    const { required, requiredAt } = updateState(deviceConfig, latestApp, code.success ? code.data : null);
+    const { history: _h, requiredFrom: _r, ...app } = latestApp;
+    // requiredAt: when this optional update becomes required (the phone shows the date).
+    return { available: true, ...app, downloadPath: "/v1/app/download", required, requiredAt };
   });
 
   // Public link for first installs (people without the app yet). Sign-in still limits who can use it.
@@ -134,7 +136,7 @@ export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/downloads", async (_req, reply) => {
     const { latestApp } = await getSettings(deps.db);
     const apk = latestApp ? await stat(path.join(deps.storage.root, "apk", latestApp.fileName)).catch(() => null) : null;
-    const win = await latestWindows();
+    const win = await latestWindows(deps.config.APP_FLAVOR === "dev");
     reply.header("cache-control", "no-store");
     return {
       android: latestApp && apk?.isFile() ? { version: latestApp.versionName, sizeBytes: apk.size, url: "/app.apk" } : null,
@@ -143,7 +145,7 @@ export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.get("/download/windows", async (_req, reply) => {
-    const win = await latestWindows();
+    const win = await latestWindows(deps.config.APP_FLAVOR === "dev");
     if (!win) throw new HttpError(503, "The Windows app isn't available right now. Try again in a minute.");
     reply.header("cache-control", "no-store");
     return reply.redirect(win.url, 302);
@@ -152,18 +154,23 @@ export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
 
 /** The newest Windows installer on GitHub Releases (CI publishes it there); cached for 10 minutes. */
 const RELEASES_URL = "https://api.github.com/repos/MarketingBNG/UIC-Dialer/releases/latest";
+/** The DEV app is published as pre-releases (dev branch); /releases/latest never returns those. */
+const DEV_RELEASES_URL = "https://api.github.com/repos/MarketingBNG/UIC-Dialer/releases?per_page=30";
+type GhRelease = { tag_name?: string; prerelease?: boolean; assets?: { name: string; browser_download_url: string; size: number }[] };
 type WinRelease = { version: string; url: string; sizeBytes: number };
 let winCache: { at: number; value: WinRelease | null } | null = null;
 
-async function latestWindows(): Promise<WinRelease | null> {
+async function latestWindows(dev = false): Promise<WinRelease | null> {
   if (winCache && Date.now() - winCache.at < 10 * 60_000) return winCache.value;
   let value: WinRelease | null = null;
   try {
-    const res = await fetch(RELEASES_URL, { headers: { accept: "application/vnd.github+json", "user-agent": "uic-dialer-server" }, signal: AbortSignal.timeout(5000) });
+    const res = await fetch(dev ? DEV_RELEASES_URL : RELEASES_URL, { headers: { accept: "application/vnd.github+json", "user-agent": "uic-dialer-server" }, signal: AbortSignal.timeout(5000) });
     if (res.ok) {
-      const body = (await res.json()) as { tag_name?: string; assets?: { name: string; browser_download_url: string; size: number }[] };
-      const exe = body.assets?.find((a) => /^UIC-Dialer-Setup-.*\.exe$/.test(a.name));
-      if (exe) value = { version: (body.tag_name ?? "").replace(/^v/, ""), url: exe.browser_download_url, sizeBytes: exe.size };
+      const json = (await res.json()) as GhRelease | GhRelease[];
+      const pattern = dev ? /^UIC-Dialer-DEV-Setup-.*\.exe$/ : /^UIC-Dialer-Setup-.*\.exe$/;
+      const body = Array.isArray(json) ? json.find((r) => r.prerelease && r.assets?.some((a) => pattern.test(a.name))) : json;
+      const exe = body?.assets?.find((a) => pattern.test(a.name));
+      if (exe) value = { version: (body?.tag_name ?? "").replace(/^v/, ""), url: exe.browser_download_url, sizeBytes: exe.size };
     }
   } catch {
     // GitHub unreachable: keep the last known version if there is one.

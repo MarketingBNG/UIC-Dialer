@@ -16,7 +16,7 @@ afterAll(async () => {
   await t.db.$disconnect();
 });
 
-const publish = (apk: Buffer, versionCode: number, opts: { token?: string; sha?: string } = {}) =>
+const publish = (apk: Buffer, versionCode: number, opts: { token?: string; sha?: string; required?: boolean } = {}) =>
   t.app.inject({
     method: "POST",
     url: "/internal/app/publish",
@@ -26,6 +26,7 @@ const publish = (apk: Buffer, versionCode: number, opts: { token?: string; sha?:
       "x-version-code": String(versionCode),
       "x-version-name": `0.3.${versionCode}`,
       "x-content-sha256": opts.sha ?? sha256(apk),
+      ...(opts.required ? { "x-update-required": "true" } : {}),
     },
     payload: apk,
   });
@@ -66,31 +67,45 @@ describe("POST /internal/app/publish", () => {
   });
 });
 
-describe("force update", () => {
-  it("tells phones below the admin minimum they must update, and keeps the policy when other settings are saved", async () => {
-    const admin = await t.loginDevice(uniqueEmail(), "ADMIN");
+describe("automatic update policy", () => {
+  it("records publish dates, makes older phones update after the grace period, and at once for a required release", async () => {
     const phone = await t.loginDevice(uniqueEmail());
     const latest = (code?: number) =>
       t.app.inject({ url: `/v1/app/latest${code ? `?versionCode=${code}` : ""}`, headers: phone.headers }).then((r) => r.json());
-    try {
-      expect((await latest(90)).required).toBe(false);
-      const put = await t.app.inject({ method: "PUT", url: "/api/settings/app-update", headers: admin.headers, payload: { minVersionCode: 100, requireLatest: false } });
-      expect(put.statusCode).toBe(200);
-      expect((await latest(99)).required).toBe(true);
-      expect((await latest(100)).required).toBe(false);
-      expect((await latest()).required).toBe(false); // older apps don't send their version
 
-      const cfg = (await t.app.inject({ url: "/api/settings", headers: admin.headers })).json().deviceConfig;
-      const { minVersionCode: _m, requireLatest: _r, ...rest } = cfg;
-      await t.app.inject({ method: "PUT", url: "/api/settings/device-config", headers: admin.headers, payload: rest });
-      expect((await latest(99)).required).toBe(true);
+    // 103 is fresh: optional, with the date it becomes required.
+    const fresh = await latest(102);
+    expect(fresh).toMatchObject({ versionCode: 103, required: false });
+    expect(Date.parse(fresh.requiredAt) - Date.now()).toBeGreaterThan(2.9 * 24 * 3600_000);
+    expect(fresh.history).toBeUndefined();
+    expect((await latest()).required).toBe(false); // older apps don't send their version
 
-      await t.app.inject({ method: "PUT", url: "/api/settings/app-update", headers: admin.headers, payload: { minVersionCode: null, requireLatest: true } });
-      expect((await latest(102)).required).toBe(true);
-      expect((await latest(103)).required).toBe(false);
-      expect((await t.app.inject({ method: "PUT", url: "/api/settings/app-update", headers: phone.headers, payload: { minVersionCode: 1, requireLatest: false } })).statusCode).toBe(403);
-    } finally {
-      await t.app.inject({ method: "PUT", url: "/api/settings/app-update", headers: admin.headers, payload: { minVersionCode: null, requireLatest: false } });
-    }
+    // Pretend 103 came out 4 days ago.
+    const old = new Date(Date.now() - 4 * 24 * 3600_000).toISOString();
+    await t.db.$executeRaw`UPDATE settings SET latest_app = jsonb_set(latest_app, '{publishedAt}', to_jsonb(${old}::text))`;
+    expect((await latest(102)).required).toBe(true);
+
+    // 104 is fresh, but a phone on 102 has been missing 103 for 4 days.
+    expect((await publish(randomBytes(3000), 104)).statusCode).toBe(201);
+    expect((await latest(102)).required).toBe(true);
+    expect((await latest(103)).required).toBe(false);
+
+    // A release marked required: everything older must update now.
+    expect((await publish(randomBytes(3000), 105, { required: true })).statusCode).toBe(201);
+    expect(await latest(104)).toMatchObject({ required: true, requiredAt: null });
+    // ...and stays the floor for later normal releases.
+    expect((await publish(randomBytes(3000), 106)).statusCode).toBe(201);
+    expect((await latest(104)).required).toBe(true);
+    expect((await latest(105)).required).toBe(false);
+  });
+
+  it("the old admin endpoint is gone; saving phone settings keeps the saved floor", async () => {
+    const admin = await t.loginDevice(uniqueEmail(), "ADMIN");
+    expect((await t.app.inject({ method: "PUT", url: "/api/settings/app-update", headers: admin.headers, payload: { minVersionCode: 1 } })).statusCode).toBe(404);
+    const cfg = (await t.app.inject({ url: "/api/settings", headers: admin.headers })).json().deviceConfig;
+    expect(cfg.requireLatest).toBeUndefined();
+    const put = await t.app.inject({ method: "PUT", url: "/api/settings/device-config", headers: admin.headers, payload: { ...cfg, minVersionCode: 999 } });
+    expect(put.statusCode).toBe(200);
+    expect(put.json().minVersionCode).toBe(cfg.minVersionCode);
   });
 });

@@ -26,6 +26,12 @@ function startUpdater({ log, onChange, isIdle }) {
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.disableWebInstaller = true; // we ship the full installer, not the web one
+  // The DEV app updates from the dev pre-releases (dev.yml); the normal app never sees those.
+  const { updateChannel, name } = require("./flavor.js");
+  if (updateChannel) {
+    autoUpdater.channel = updateChannel;
+    autoUpdater.allowPrerelease = true;
+  }
   autoUpdater.logger = { info: () => {}, warn: (m) => log(`update: ${m}`), error: (m) => log(`update error: ${m}`), debug: () => {} };
 
   let timer = null;
@@ -73,7 +79,7 @@ function startUpdater({ log, onChange, isIdle }) {
     readyAt = Date.now();
     set("ready", info.version);
     if (Notification.isSupported()) {
-      new Notification({ title: "UIC Dialer update ready", body: `Version ${info.version} installs when you restart UIC Dialer (tray menu → Restart to update).` }).show();
+      new Notification({ title: `${name} update ready`, body: `Version ${info.version} installs when you restart ${name} (tray menu → Restart to update).` }).show();
     }
     schedule(CHECK_EVERY_MS / 4);
   });

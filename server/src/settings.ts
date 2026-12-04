@@ -11,10 +11,8 @@ export const DeviceConfig = z.object({
   maxParallelUploads: z.number().int().min(1).max(4),
   compressAudio: z.boolean(),
   businessOnly: z.boolean(),
-  /** Force update: phones below this versionCode must update (null = no forcing). Defaults keep older saved rows valid. */
+  /** Legacy floor (no longer edited in the dashboard): phones below this versionCode must update. */
   minVersionCode: z.number().int().positive().max(2_000_000_000).nullable().default(null),
-  /** Force update: every newly published version is required. */
-  requireLatest: z.boolean().default(false),
   // Set in Settings > Calling / Phones (settings.calling) and merged in by getSettings. Optional with today's values,
   // so old rows and old apps (they ignore unknown keys) keep working.
   /** Hour (phone's own time zone) for the Tomorrow / Next week / Next month follow-up quick picks. */
@@ -59,7 +57,6 @@ export const DEFAULT_DEVICE_CONFIG: DeviceConfig = {
   compressAudio: true,
   businessOnly: true,
   minVersionCode: null,
-  requireLatest: false,
   callbackDefaultHour: 11,
   callbackSlotHours: { morning: 10, afternoon: 15, evening: 18 },
   morningReminderHour: 9,
@@ -74,17 +71,38 @@ export function withoutCallingKeys<T extends object>(c: T): Omit<T, (typeof CALL
   return out as Omit<T, (typeof CALLING_KEYS)[number]>;
 }
 
-export const AppUpdatePolicy = DeviceConfig.pick({ minVersionCode: true, requireLatest: true });
-export type AppUpdatePolicy = z.infer<typeof AppUpdatePolicy>;
+/** A new version is optional (the phone asks, daily) for this long, then required. */
+export const UPDATE_GRACE_DAYS = 3;
+const GRACE_MS = UPDATE_GRACE_DAYS * 24 * 3600_000;
+
+export type UpdateState = { required: boolean; requiredAt: string | null };
 
 /**
- * Must the phone on [deviceCode] update? Only when a newer build is published (so it can), and that build is
- * below the minimum. Unknown device version (older apps) is never forced.
+ * Automatic update policy (no admin switch): a phone behind the published build must update once any newer build
+ * has been out for UPDATE_GRACE_DAYS, or straight away if it is below a release's requiredFrom (CI marks a release
+ * required when older phones would break). Unknown device version (older apps) is never forced.
  */
-export function updateRequired(policy: AppUpdatePolicy, latest: { versionCode: number } | null, deviceCode: number | null | undefined): boolean {
-  if (!latest || !deviceCode || deviceCode >= latest.versionCode) return false;
-  const min = policy.requireLatest ? latest.versionCode : policy.minVersionCode;
-  return min != null && deviceCode < min;
+export function updateState(
+  policy: { minVersionCode: number | null },
+  latest: LatestApp | null,
+  deviceCode: number | null | undefined,
+  now = new Date(),
+): UpdateState {
+  if (!latest || !deviceCode || deviceCode >= latest.versionCode) return { required: false, requiredAt: null };
+  if (policy.minVersionCode != null && deviceCode < policy.minVersionCode) return { required: true, requiredAt: null };
+  if (latest.requiredFrom != null && deviceCode < latest.requiredFrom) return { required: true, requiredAt: null };
+  // The oldest newer build this phone is missing decides when the grace period ends.
+  const newer = [...(latest.history ?? []), { versionCode: latest.versionCode, publishedAt: latest.publishedAt }]
+    .filter((r) => r.versionCode > deviceCode && r.publishedAt)
+    .map((r) => Date.parse(r.publishedAt as string))
+    .filter((t) => Number.isFinite(t));
+  if (!newer.length) return { required: false, requiredAt: null }; // published before dates were kept
+  const at = new Date(Math.min(...newer) + GRACE_MS);
+  return { required: now >= at, requiredAt: at.toISOString() };
+}
+
+export function updateRequired(policy: { minVersionCode: number | null }, latest: LatestApp | null, deviceCode: number | null | undefined, now = new Date()) {
+  return updateState(policy, latest, deviceCode, now).required;
 }
 
 export const LatestApp = z.object({
@@ -92,6 +110,12 @@ export const LatestApp = z.object({
   versionName: z.string().max(40),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   fileName: z.string().regex(/^[\w.-]+\.apk$/),
+  /** When this build was published (ISO). Missing on builds published before the automatic policy. */
+  publishedAt: z.iso.datetime().optional(),
+  /** Phones below this versionCode must update now (CI sets it when a release breaks older phones). */
+  requiredFrom: z.number().int().positive().optional(),
+  /** Earlier builds and when they were published (newest last), for the grace period of skipped versions. */
+  history: z.array(z.object({ versionCode: z.number().int().positive(), publishedAt: z.iso.datetime() })).max(30).optional(),
 });
 export type LatestApp = z.infer<typeof LatestApp>;
 

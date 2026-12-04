@@ -113,7 +113,8 @@ jobs:
     name: Publish desktop update
     needs: [desktop, secrets]
     # On main, when desktop/ changed: a GitHub release that installed apps pick up by themselves (src/updater.js).
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # On dev: the separate "UIC Dialer DEV" app (dev server) as a pre-release, which the normal app never sees.
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: windows-2025
     permissions:
       contents: write # create the release
@@ -154,6 +155,18 @@ jobs:
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: |
           npm ci --no-fund
+          if [ "${{ github.ref }}" = "refs/heads/dev" ]; then
+            # UIC Dialer DEV: own app id, name, sign-in link and update channel (dev.yml), so it installs next to
+            # the normal app. Pre-release: the normal app and the prod /download page never pick it up.
+            v="1.2.${{ github.run_number }}-dev"
+            npm version --no-git-tag-version "$v"
+            npm pkg set uicFlavor=dev build.appId=com.usaindiacfo.uicdialer.dev "build.productName=UIC Dialer DEV"               'build.artifactName=UIC-Dialer-DEV-Setup-${version}.${ext}' "build.nsis.shortcutName=UIC Dialer DEV"               "build.nsis.uninstallDisplayName=UIC Dialer DEV" "build.protocols[0].name=UIC Dialer DEV sign-in"               "build.protocols[0].schemes[0]=uicdialer-dev" build.publish[0].channel=dev
+            node -e "const b=require('./package.json').build; console.log(b.appId, b.productName, b.protocols[0].schemes, b.publish[0].channel)"
+            npx electron-builder --win nsis --publish never
+            ls dist
+            gh release create "v$v" --prerelease --target "${{ github.sha }}" --title "UIC Dialer DEV for Windows $v"               --notes "Test build from the dev branch (dev-calls server). Installs next to the normal app."               "dist/UIC-Dialer-DEV-Setup-$v.exe" "dist/UIC-Dialer-DEV-Setup-$v.exe.blockmap" dist/dev.yml
+            exit 0
+          fi
           # Always higher than any earlier build: 1.2.<run number>.
           v="1.2.${{ github.run_number }}"
           npm version --no-git-tag-version "$v"
@@ -236,10 +249,16 @@ jobs:
           rm -f "$RUNNER_TEMP/release.jks"
       - name: Publish to the server
         if: steps.ready.outputs.ok == 'true'
+        env:
+          # A commit message containing "[required update]" makes older phones update at once (otherwise after
+          # 3 days): use it when older phones would break with this release.
+          COMMIT_MESSAGES: ${{ toJSON(github.event.commits.*.message) }}
         run: |
           apk=android/app/build/outputs/apk/release/app-release.apk
           sha=$(sha256sum "$apk" | cut -d' ' -f1)
-          code=$(curl -sS -o "$RUNNER_TEMP/publish.json" -w '%{http_code}' -X POST "$API_URL/internal/app/publish"             -H "Authorization: Bearer $PUBLISH_TOKEN"             -H "Content-Type: application/vnd.android.package-archive"             -H "X-Version-Code: $VERSION_CODE" -H "X-Version-Name: $VERSION_NAME" -H "X-Content-SHA256: $sha"             --data-binary "@$apk")
+          required=false
+          if printf '%s' "$COMMIT_MESSAGES" | grep -qi '\[required update\]'; then required=true; echo "Marked as a required update" >> "$GITHUB_STEP_SUMMARY"; fi
+          code=$(curl -sS -o "$RUNNER_TEMP/publish.json" -w '%{http_code}' -X POST "$API_URL/internal/app/publish"             -H "Authorization: Bearer $PUBLISH_TOKEN"             -H "Content-Type: application/vnd.android.package-archive"             -H "X-Version-Code: $VERSION_CODE" -H "X-Version-Name: $VERSION_NAME" -H "X-Content-SHA256: $sha" -H "X-Update-Required: $required"             --data-binary "@$apk")
           cat "$RUNNER_TEMP/publish.json"; echo
           [ "$code" = 201 ] || [ "$code" = 200 ] || { echo "::error::Publish failed with HTTP $code"; exit 1; }
           echo "Published $VERSION_NAME (versionCode $VERSION_CODE)" >> "$GITHUB_STEP_SUMMARY"

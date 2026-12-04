@@ -14,11 +14,13 @@ const Meta = z.object({
   versionCode: z.coerce.number().int().positive(),
   versionName: z.string().trim().min(1).max(40),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  /** "true" when older phones would break with this release: they must update now, not after the grace period. */
+  required: z.enum(["true", "false"]).default("false"),
 });
 
 /**
  * CI publishes a signed release APK here (POST body = the APK); phones see it via /v1/app/latest and show the
- * update banner. Disabled unless APP_PUBLISH_TOKEN is set. Only a higher versionCode replaces the current one.
+ * update banner (required after UPDATE_GRACE_DAYS, or at once with X-Update-Required: true). Disabled unless APP_PUBLISH_TOKEN is set. Only a higher versionCode replaces the current one.
  */
 export async function publishRoutes(app: FastifyInstance, deps: Deps) {
   const token = deps.config.APP_PUBLISH_TOKEN;
@@ -36,6 +38,7 @@ export async function publishRoutes(app: FastifyInstance, deps: Deps) {
       versionCode: req.headers["x-version-code"],
       versionName: req.headers["x-version-name"],
       sha256: req.headers["x-content-sha256"],
+      required: req.headers["x-update-required"] ?? undefined,
     });
     const { latestApp: current } = await getSettings(deps.db);
     if (current && meta.versionCode <= current.versionCode) {
@@ -57,7 +60,19 @@ export async function publishRoutes(app: FastifyInstance, deps: Deps) {
       throw new HttpError(422, "Checksum mismatch");
     }
 
-    const latestApp: LatestApp = { versionCode: meta.versionCode, versionName: meta.versionName, sha256: meta.sha256, fileName };
+    const history = current?.publishedAt
+      ? [...(current.history ?? []), { versionCode: current.versionCode, publishedAt: current.publishedAt }].slice(-30)
+      : (current?.history ?? []);
+    const requiredFrom = meta.required === "true" ? meta.versionCode : current?.requiredFrom;
+    const latestApp: LatestApp = {
+      versionCode: meta.versionCode,
+      versionName: meta.versionName,
+      sha256: meta.sha256,
+      fileName,
+      publishedAt: new Date().toISOString(),
+      ...(requiredFrom ? { requiredFrom } : {}),
+      ...(history.length ? { history } : {}),
+    };
     await deps.db.setting.upsert({
       where: { id: 1 },
       create: { id: 1, deviceConfig: DEFAULT_DEVICE_CONFIG, latestApp },

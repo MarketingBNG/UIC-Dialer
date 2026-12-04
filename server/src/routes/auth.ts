@@ -20,6 +20,8 @@ const GoogleLogin = z.object({
 });
 /** Desktop app (UIC Dialer) sign-in: PKCE-style S256 challenge from the app; the code comes back via uicdialer://. */
 export const DESKTOP_SCHEME = "uicdialer";
+/** The DEV Windows app registers its own link scheme, so both apps can be installed side by side. */
+export const desktopScheme = (flavor: "prod" | "dev") => (flavor === "dev" ? `${DESKTOP_SCHEME}-dev` : DESKTOP_SCHEME);
 const DESKTOP_CODE_TTL_S = 120;
 /** Header the desktop app adds when it redeems its sign-in code (see desktop/src/main.js). */
 export const DESKTOP_HEADER = "x-uic-desktop";
@@ -134,7 +136,7 @@ export async function authRoutes(app: FastifyInstance, deps: Deps) {
       if (typeof checks["desktop"] === "string") {
         // Signed in from the desktop app's browser tab: hand a one-time code back to the app instead of a cookie.
         const code = await deps.tokens.seal({ typ: "desktop_code", uid: user.id, ch: checks["desktop"], jti: randomUUID() }, DESKTOP_CODE_TTL_S);
-        const target = escapeHtml(`${DESKTOP_SCHEME}://auth?code=${encodeURIComponent(code)}&state=${encodeURIComponent(checks["desktop"])}`);
+        const target = escapeHtml(`${desktopScheme(deps.config.APP_FLAVOR)}://auth?code=${encodeURIComponent(code)}&state=${encodeURIComponent(checks["desktop"])}`);
         return reply
           .type("text/html; charset=utf-8")
           .header("cache-control", "no-store")

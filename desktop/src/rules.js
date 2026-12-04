@@ -3,8 +3,10 @@
 
 const crypto = require("node:crypto");
 
-const DEFAULT_APP_URL = "https://calls.usaindiacfo.us";
-const SCHEME = "uicdialer";
+const flavor = require("./flavor.js");
+
+const DEFAULT_APP_URL = flavor.url;
+const SCHEME = flavor.scheme;
 /** Sign-ins kept waiting at once: each click starts one, and people often finish in an older browser tab. */
 const MAX_FLOWS = 5;
 /** A sign-in not finished in this time is forgotten (the server's code lives two minutes after Google). */

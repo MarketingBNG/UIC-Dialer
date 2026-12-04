@@ -14,6 +14,8 @@ const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().default(8000),
   PUBLIC_URL: z.url().default("http://localhost:8000"),
+  /** "dev" on the test server: Windows sign-in goes to the UIC Dialer DEV app, /download offers its installer. */
+  APP_FLAVOR: z.enum(["prod", "dev"]).default("prod"),
   DATABASE_URL: z.string().min(1),
   STORAGE_DIR: z.string().default("./data/recordings"),
   MAX_UPLOAD_MB: z.coerce.number().int().positive().default(200),

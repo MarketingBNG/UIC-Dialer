@@ -167,8 +167,10 @@ data class LatestApp(
     val sha256: String? = null,
     val fileName: String? = null,
     val downloadPath: String? = null,
-    /** Admin set a minimum version above this phone's: it must update. Absent from older servers. */
+    /** This phone must update now (the new version has been out for a few days, or older phones would break). */
     val required: Boolean = false,
+    /** ISO time this optional update becomes required; null when already required or the server doesn't know. */
+    val requiredAt: String? = null,
 )
 
 // ---- Dashboard API (/api, Bearer accepted) -----------------------------------

@@ -14,12 +14,14 @@ const fs = require("node:fs");
 const path = require("node:path");
 const rules = require("./rules.js");
 const { startUpdater } = require("./updater.js");
+const flavor = require("./flavor.js");
 
 const APP_URL = rules.resolveAppUrl(process.env.UIC_URL);
 // Logo for the window and tray; the .exe and installer get build/icon.ico from electron-builder.
 const APP_ICON = path.join(__dirname, "..", "build", "icon.png");
 const SCHEME = rules.SCHEME;
-const APP_ID = "com.usaindiacfo.uicdialer";
+const APP_ID = flavor.appId;
+const APP_NAME = flavor.name;
 /** Started by "Start with Windows": come up in the tray without a window. */
 const startHidden = process.argv.includes("--hidden");
 
@@ -215,7 +217,7 @@ function createWindow() {
     minWidth: 380,
     minHeight: 520,
     show: false,
-    title: "UIC Dialer",
+    title: APP_NAME,
     icon: APP_ICON,
     autoHideMenuBar: true,
     backgroundColor: "#ffffff",
@@ -237,7 +239,7 @@ function createWindow() {
   if (process.platform === "win32") {
     // Installed, the .exe carries icon.ico (Windows can't read icons inside app.asar).
     const appIconPath = app.isPackaged ? process.execPath : path.join(__dirname, "..", "build", "icon.ico");
-    win.setAppDetails({ appId: APP_ID, appIconPath, appIconIndex: 0, relaunchDisplayName: "UIC Dialer" });
+    win.setAppDetails({ appId: APP_ID, appIconPath, appIconIndex: 0, relaunchDisplayName: APP_NAME });
   }
   const wc = win.webContents;
 
@@ -311,7 +313,7 @@ function createWindow() {
     void dialog
       .showMessageBox(win, {
         type: "warning",
-        title: "UIC Dialer is not responding",
+        title: `${APP_NAME} is not responding`,
         message: "The page has stopped responding.",
         detail: "Reload it, or wait for it to recover. Calls and outcomes already saved are safe.",
         buttons: ["Reload", "Wait"],
@@ -355,7 +357,7 @@ function showWindow() {
 async function createTray() {
   const icon = nativeImage.createFromPath(APP_ICON).resize({ width: 16, height: 16 });
   tray = new Tray(icon.isEmpty() ? nativeImage.createEmpty() : icon);
-  tray.setToolTip("UIC Dialer");
+  tray.setToolTip(APP_NAME);
   tray.on("click", showWindow);
   refreshTray();
 }
@@ -364,7 +366,7 @@ function refreshTray() {
   if (!tray) return;
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: "Open UIC Dialer", click: showWindow },
+      { label: `Open ${APP_NAME}`, click: showWindow },
       { label: `Version ${app.getVersion()}`, enabled: false },
       ...updateMenuItems(),
       { type: "separator" },

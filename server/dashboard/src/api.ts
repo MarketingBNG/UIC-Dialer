@@ -236,9 +236,8 @@ export interface DeviceConfig {
   maxParallelUploads: number;
   compressAudio: boolean;
   businessOnly: boolean;
-  /** Force update: phones below this versionCode must update (null = off). */
+  /** Legacy update floor, kept as saved (updates are now required automatically). */
   minVersionCode: number | null;
-  requireLatest: boolean;
   /** Filled from Settings > Calling / Phones; read-only here (device-config PUT never stores them). */
   callbackDefaultHour?: number;
   callbackSlotHours?: { morning: number; afternoon: number; evening: number };
@@ -323,7 +322,7 @@ export interface AuditPage {
 }
 export interface Settings {
   deviceConfig: DeviceConfig;
-  latestApp: { versionCode: number; versionName: string; sha256: string; fileName: string } | null;
+  latestApp: { versionCode: number; versionName: string; sha256: string; fileName: string; publishedAt?: string } | null;
   lead?: LeadOptions;
 }
 
