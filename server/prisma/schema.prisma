@@ -390,6 +390,8 @@ model Setting {
   privacy      Json?
   // Allowed contact tags (see src/leads/tags.ts).
   lead         Json?
+  // AI hints: coaching after each call, next call plans (see src/ai/settings.ts). null = env defaults.
+  ai           Json?
   updatedAt    DateTime @updatedAt @map("updated_at")
 
   @@map("settings")
@@ -513,6 +515,7 @@ model Contact {
   followUpTasks FollowUpTask[]
   listItems  CallListItem[]
   leadEvents LeadEvent[]
+  brief      ContactBrief?
 
   @@index([ownerId])
   @@index([status])
@@ -855,3 +858,25 @@ model WebSession {
   @@map("web_sessions")
 }
 
+/// Per-contact "next call plan" built by the worker after each scored/summarized call; shown before dialling.
+model ContactBrief {
+  contactId      String   @id @map("contact_id") @db.Uuid
+  basedOnCallId  String?  @map("based_on_call_id") @db.Uuid
+  callsUsed      Int      @map("calls_used")
+  recap          String
+  openItems      Json     @map("open_items") // [{text, kind: "objection"|"promise"|"question"}]
+  opener         String
+  talkingPoints  Json     @map("talking_points") // string[3..5]
+  avoid          Json     // string[0..3]
+  goal           String   // the outcome to aim for on the next call
+  model          String
+  inputTokens    Int?     @map("input_tokens")
+  outputTokens   Int?     @map("output_tokens")
+  costUsd        Float?   @map("cost_usd")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@map("contact_briefs")
+}

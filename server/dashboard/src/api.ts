@@ -784,7 +784,55 @@ export interface ScoreDto {
 export interface Features {
   scoring: boolean;
   summaries: boolean;
+  /** Next call plans are on (older servers leave it out). */
+  briefs?: boolean;
 }
+
+/** One unresolved thing from earlier calls, shown as a chip on the next call plan. */
+export interface BriefOpenItem {
+  text: string;
+  kind: "objection" | "promise" | "question";
+}
+/** Per-contact "next call plan" built by the worker after each summarized call. */
+export interface ContactBrief {
+  recap: string;
+  openItems: BriefOpenItem[];
+  opener: string;
+  talkingPoints: string[];
+  avoid: string[];
+  goal: string;
+  callsUsed: number;
+  basedOnCallId: string | null;
+  updatedAt: string;
+  /** A newer summarized call exists than the one the plan was built from. */
+  stale: boolean;
+}
+/** Coaching from the newest scored call on the number that this user may see. */
+export interface LastCoaching {
+  callId: string;
+  startedAt: string;
+  overall: number;
+  strengths: string[];
+  improvements: string[];
+  nextStep: string | null;
+}
+export interface BriefResponse {
+  enabled: boolean;
+  pending: boolean;
+  brief: ContactBrief | null;
+  lastCoaching: LastCoaching | null;
+}
+/** Admin AI switches; worker* = a worker claimed that kind of job in the last 10 minutes. */
+export interface AiSettings {
+  coaching: boolean;
+  briefs: boolean;
+  workerScoring?: boolean;
+  workerBriefs?: boolean;
+}
+export const getContactBrief = (id: string) => api<BriefResponse>(`/api/contacts/${id}/brief`);
+export const refreshContactBrief = (id: string) => api<{ pending: boolean }>(`/api/contacts/${id}/brief/refresh`, { method: "POST" });
+export const getAiSettings = () => api<AiSettings>("/api/settings/ai");
+export const saveAiSettings = (s: { coaching: boolean; briefs: boolean }) => api<AiSettings>("/api/settings/ai", { method: "PUT", body: s });
 
 /**
  * Template rendering, identical on the server and Android: {name} = first word of the contact name (else "there"),

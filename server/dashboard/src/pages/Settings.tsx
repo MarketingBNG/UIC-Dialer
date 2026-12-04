@@ -18,6 +18,7 @@ import { api, type DeviceConfig, type Settings } from "../api";
 import { MaintenanceJobs } from "../components/MaintenanceJobs";
 import { ClientListPanel } from "../components/Privacy";
 import { ErrorBox, FormError, Hint, PageHeader, Spinner } from "../ui";
+import { AiHintsTab } from "./settings/AiHints";
 import { DncTab } from "./settings/Dnc";
 import { LeadSourcesTab } from "./settings/LeadSources";
 import { OutcomesTab } from "./settings/Outcomes";
@@ -30,6 +31,7 @@ const TABS = [
   { to: "/settings/calling", label: "Calling" },
   { to: "/settings/leads", label: "Leads & numbers" },
   { to: "/settings/privacy", label: "Privacy" },
+  { to: "/settings/ai", label: "AI hints" },
   { to: "/settings/advanced", label: "Advanced" },
 ];
 
@@ -62,6 +64,7 @@ export function SettingsPage() {
         <Route path="calling" element={<CallingTab />} />
         <Route path="leads" element={<LeadsTab />} />
         <Route path="privacy" element={<RetentionTab />} />
+        <Route path="ai" element={<AiHintsTab />} />
         <Route path="advanced" element={<AdvancedTab />} />
         {OLD_TABS.map(([from, to]) => (
           <Route key={from} path={from} element={<Navigate to={to} replace />} />

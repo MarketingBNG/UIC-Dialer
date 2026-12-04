@@ -592,7 +592,7 @@ function ScoreCard({ score, pending }: { score: ScoreDto | null; pending: boolea
     // Nothing when scoring is off (or unknown); a short note when it's on but this call has no score yet.
     return features.data?.scoring ? (
       <Card className="p-4 text-sm text-muted-foreground">
-        <span className="font-semibold text-foreground">AI score</span> · Not scored yet. Calls are scored after their summary is made.
+        <span className="font-semibold text-foreground">Coaching</span> · Not scored yet. Calls are scored after their summary is made.
       </Card>
     ) : null;
   }
@@ -601,7 +601,7 @@ function ScoreCard({ score, pending }: { score: ScoreDto | null; pending: boolea
     <Card role="region" aria-labelledby="score-h" className="p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h2 id="score-h" className="font-semibold">
-          AI score
+          Coaching: what went well / do better next time
         </h2>
         <Badge variant={SENTIMENT_VARIANT[score.sentiment] ?? "gray"} className="capitalize">Customer: {score.sentiment}</Badge>
       </div>
@@ -645,21 +645,21 @@ function ScoreCard({ score, pending }: { score: ScoreDto | null; pending: boolea
         </div>
       )}
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        {score.strengths.length > 0 && (
+        {score.improvements.length > 0 && (
           <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Strengths</h3>
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Do better next time</h3>
             <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
-              {score.strengths.map((s, i) => (
+              {score.improvements.map((s, i) => (
                 <li key={i}>{s}</li>
               ))}
             </ul>
           </div>
         )}
-        {score.improvements.length > 0 && (
+        {score.strengths.length > 0 && (
           <div>
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">To improve</h3>
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">What went well</h3>
             <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
-              {score.improvements.map((s, i) => (
+              {score.strengths.map((s, i) => (
                 <li key={i}>{s}</li>
               ))}
             </ul>

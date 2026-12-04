@@ -71,12 +71,12 @@ describe("score queueing", () => {
       const res = await off.app.inject({ method: "POST", url: `/internal/jobs/${j2.id}/summary`, headers: off.workerHeaders, payload: { workerId: "w-off", ...SUMMARY } });
       expect(res.statusCode).toBe(204);
       expect(await off.db.job.count({ where: { callId: c2.id, kind: "score" } })).toBe(0);
-      expect((await off.app.inject({ method: "GET", url: "/api/features", headers: await off.sessionFor(adminEmail) })).json()).toEqual({ scoring: false, summaries: true });
+      expect((await off.app.inject({ method: "GET", url: "/api/features", headers: await off.sessionFor(adminEmail) })).json()).toEqual({ scoring: false, summaries: true, briefs: false });
     } finally {
       await off.app.close();
       await off.db.$disconnect();
     }
-    expect((await t.app.inject({ method: "GET", url: "/api/features", headers: await t.sessionFor(adminEmail) })).json()).toEqual({ scoring: true, summaries: true });
+    expect((await t.app.inject({ method: "GET", url: "/api/features", headers: await t.sessionFor(adminEmail) })).json()).toEqual({ scoring: true, summaries: true, briefs: false });
   });
 
   it("a re-summary does not queue a second score job while one is running or waiting for budget", async () => {

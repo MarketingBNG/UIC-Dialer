@@ -5,6 +5,7 @@ import { ApiError, api, type ContactPage, type OutcomeDto } from "./api";
 import { LeadFields, sameTags } from "./components/LeadFields";
 import { dialOnPhone } from "./remoteDial";
 import { RING_EVENT } from "./components/IncomingCall";
+import { NextCallBrief } from "./components/NextCallBrief";
 import { fromLocalInput } from "./format";
 import { OutcomeButtons, datePrompt, quickPicks, useOutcomes } from "./components/Outcomes";
 import { AlertTriangle, CalendarClock, Check, ClipboardCheck, Phone, PhoneCall, ShieldAlert } from "lucide-react";
@@ -239,6 +240,7 @@ export function DialerProvider({ children }: { children: ReactNode }) {
       {children}
       {pending && !asking && (
         <div role="status" className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg backdrop-blur md:left-(--sidebar-width)">
+          <CallBarBrief phone={pending.phone} />
           <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 text-sm">
             <span className="mr-auto flex items-center gap-2">
               <PhoneCall aria-hidden className="size-4 text-success" />
@@ -327,6 +329,32 @@ export function DialerProvider({ children }: { children: ReactNode }) {
         </AlertDialogContent>
       </AlertDialog>
     </DialerContext.Provider>
+  );
+}
+
+/** Compact next call plan above the call bar (goal, opener, top 3 points) when the number is a known contact. */
+function CallBarBrief({ phone }: { phone: string }) {
+  const [open, setOpen] = useState(true);
+  const digits = phone.replace(/\D/g, "").slice(-10);
+  const contact = useQuery({
+    queryKey: ["contacts", "by-phone", phone],
+    queryFn: () => api<ContactPage>(`/api/contacts?limit=5&q=${encodeURIComponent(phone)}`),
+    select: (d) => d.items.find((x) => x.phoneE164.replace(/\D/g, "").endsWith(digits)) ?? null,
+    enabled: digits.length >= 6,
+    staleTime: 60_000,
+  });
+  if (!contact.data) return null;
+  return (
+    <div className="mx-auto mb-2 max-w-6xl">
+      <button type="button" className="text-xs text-muted-foreground underline" onClick={() => setOpen((o) => !o)}>
+        {open ? "Hide plan" : "Show next call plan"}
+      </button>
+      {open && (
+        <div className="mt-1 max-h-[40vh] overflow-y-auto">
+          <NextCallBrief contactId={contact.data.id} compact />
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -1,5 +1,6 @@
 package com.usaindiacfo.uicdialer.callercard
 
+import com.usaindiacfo.uicdialer.data.api.ContactBrief
 import com.usaindiacfo.uicdialer.data.api.ContactByPhone
 import com.usaindiacfo.uicdialer.data.api.ContactDto
 import com.usaindiacfo.uicdialer.data.api.ContactStatus
@@ -14,6 +15,8 @@ data class CallerInfo(
     val company: String? = null,
     val status: ContactStatus? = null,
     val note: String? = null,
+    /** Compact next call plan (goal, opener, top 3 points) from the by-phone answer; null when there is none. */
+    val plan: String? = null,
 ) {
     val title get() = if (known) name?.takeIf { it.isNotBlank() } ?: number else number
     val subtitle get() = if (known) listOfNotNull(company?.takeIf { it.isNotBlank() }, status?.let(::statusText)).joinToString(" · ").ifEmpty { null }
@@ -41,7 +44,18 @@ object CallerLookup {
         val note = server.lastSummary?.takeIf { it.isNotBlank() }
             ?: server.activities.sortedByDescending { it.occurredAt }.firstNotNullOfOrNull { it.note?.takeIf(String::isNotBlank) }
             ?: local?.note
-        return CallerInfo(number, known = true, name = c.name, company = c.company, status = c.status, note = note)
+        return CallerInfo(number, known = true, name = c.name, company = c.company, status = c.status, note = note, plan = planText(server.brief))
+    }
+
+    /** "Goal: …", "Say: …" and up to 3 numbered points; null when there is no plan. */
+    fun planText(b: ContactBrief?): String? {
+        if (b == null) return null
+        val lines = buildList {
+            b.goal.takeIf { it.isNotBlank() }?.let { add("Goal: $it") }
+            b.opener.takeIf { it.isNotBlank() }?.let { add("Say: $it") }
+            b.talkingPoints.take(3).forEachIndexed { i, p -> add("${i + 1}. $p") }
+        }
+        return lines.joinToString("\n").ifEmpty { null }
     }
 }
 

@@ -137,6 +137,14 @@ class Api:
             return
         res.raise_for_status()
 
+    @_network_retry
+    def post_brief(self, job_id: str, payload: dict) -> None:
+        res = self.http.post(f"/internal/jobs/{job_id}/brief", json={"workerId": self.worker_id, **payload})
+        if res.status_code == 409:
+            log.warning("lost job lock; brief discarded", job_id=job_id)
+            return
+        res.raise_for_status()
+
     # ---- Compression ----
 
     @_network_retry
@@ -293,6 +301,11 @@ def run(settings: Settings) -> None:
         from .scorer import Scorer
 
         scorer = Scorer.start(api, settings, lambda: stopping)
+    briefer = None
+    if settings.anthropic_api_key and settings.brief_enabled:
+        from .briefer import Briefer
+
+        briefer = Briefer.start(api, settings, lambda: stopping)
 
     compressor = None
     if settings.compress_enabled:
@@ -340,6 +353,8 @@ def run(settings: Settings) -> None:
         summarizer.join()
     if scorer:
         scorer.join()
+    if briefer:
+        briefer.join()
     if compressor:
         compressor.join()
 

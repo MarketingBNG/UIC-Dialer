@@ -51,6 +51,9 @@ class Settings:
     # AI call scores (score jobs). Off unless SCORE_ENABLED; the model defaults to the summary model.
     score_enabled: bool = False
     score_model: str = "claude-sonnet-5-5"
+    # Next call plans (brief jobs). Off unless BRIEF_ENABLED; the model defaults to the summary model.
+    brief_enabled: bool = False
+    brief_model: str = "claude-sonnet-5-5"
     # Re-encode large transcribed recordings to small AAC (needs ffmpeg on PATH)
     compress_enabled: bool = True
 
@@ -90,5 +93,8 @@ class Settings:
             # Scores are only queued when the server has SCORE_ENABLED (or an admin backfill); off by default.
             score_enabled=(e.get("SCORE_ENABLED") or "false").lower() in ("true", "1", "yes"),
             score_model=e.get("SCORE_MODEL") or e.get("SUMMARY_MODEL") or "claude-sonnet-5-5",
+            # Plans are only queued when the server has BRIEFS_ENABLED or the admin switch; off by default.
+            brief_enabled=(e.get("BRIEF_ENABLED") or e.get("BRIEFS_ENABLED") or "false").lower() in ("true", "1", "yes"),
+            brief_model=e.get("BRIEF_MODEL") or e.get("SUMMARY_MODEL") or "claude-sonnet-5-5",
             compress_enabled=(e.get("COMPRESS_ENABLED") or "true").lower() not in ("false", "0", "no"),
         )

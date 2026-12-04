@@ -80,6 +80,14 @@ const schema = z.object({
     .default("false")
     .transform((v) => v === "true" || v === "1"),
 
+  // Queue a "next call plan" (brief) job for the contact after each scored / summarized call. Off by default; an
+  // admin can switch it (and coaching) in Settings > AI hints, which wins over these env defaults. Counts toward the
+  // Claude cap. The worker also needs BRIEF_ENABLED and ANTHROPIC_API_KEY.
+  BRIEFS_ENABLED: z
+    .enum(["true", "false", "1", "0", ""])
+    .default("false")
+    .transform((v) => v === "true" || v === "1"),
+
   // Queue a compress job after transcription when the stored audio is above 40 kbps (worker needs ffmpeg).
   // Off by default: try the admin "Compress old recordings" button on a few calls first.
   COMPRESS_AFTER_TRANSCRIBE: z

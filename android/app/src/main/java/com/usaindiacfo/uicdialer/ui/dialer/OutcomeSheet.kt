@@ -152,6 +152,9 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
     var showLead by remember { mutableStateOf(false) }
     var leadCfg by remember { mutableStateOf<com.usaindiacfo.uicdialer.data.api.DeviceConfig?>(null) }
     LaunchedEffect(Unit) { leadCfg = runCatching { c.deviceConfigRepository.current() }.getOrNull() }
+    /** Only to show the post-call coaching hint when coaching or plans are on (one request, no polling). */
+    var aiOn by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { aiOn = runCatching { c.apiClient.features() }.getOrNull()?.let { it.scoring || it.briefs } == true }
     /** "Pick a day" + "Pick a time" builder under the quick picks. */
     var day by remember { mutableStateOf<java.time.LocalDate?>(null) }
     var time by remember { mutableStateOf(java.time.LocalTime.of(TimeSlot.MORNING.hour, 0)) }
@@ -260,6 +263,14 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // Post-call: coaching and the next call plan are built by the server a few minutes later (no polling here).
+            if (aiOn && a.contact != null && (a.durationS ?: 0) > 0) {
+                Text(
+                    "Coaching will appear on this contact in a few minutes.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             if (!a.contactKnown) {
                 // Lookup failed: picked tags would replace tags we can't see. Set them on the contact screen instead.
             } else if (showLead) {

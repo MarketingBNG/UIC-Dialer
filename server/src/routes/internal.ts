@@ -3,16 +3,20 @@ import { z } from "zod";
 import { touchWorker } from "../alerts/checks.js";
 import { translateCapped } from "../translation/cost.js";
 import { getPrivacySettings } from "../privacy/settings.js";
+import { getAiSettings, noteWorkerKinds } from "../ai/settings.js";
+import { briefContext } from "../ai/brief.js";
 import { requireWorker } from "../auth/guards.js";
 import { HttpError, type Deps } from "../context.js";
 import { CompressQuery, storeCompressedAudio } from "../calls/compress.js";
 import { ALLOWED_AUDIO_MIME } from "../storage/local.js";
 import {
+  BRIEF_ITEM_KINDS,
   CLAUDE_KINDS,
   JOB_KINDS,
   SENTIMENTS,
   SPEAKER_ROLES,
   claimJobs,
+  completeBrief,
   completeJob,
   completeScore,
   completeSummary,
@@ -68,6 +72,21 @@ const Score = z.object({
   usage: Usage.optional(),
 });
 
+const Brief = z.object({
+  workerId: z.string().min(1).max(100),
+  model: z.string().min(1).max(100),
+  recap: z.string().max(5000),
+  openItems: z.array(z.object({ text: z.string().max(500), kind: z.enum(BRIEF_ITEM_KINDS) })).max(6),
+  opener: z.string().max(1000),
+  talkingPoints: z.array(z.string().max(500)).max(5),
+  avoid: z.array(z.string().max(500)).max(3),
+  goal: z.string().max(1000),
+  // Echoed from the claimed context.
+  basedOnCallId: z.uuid().nullable().optional(),
+  callsUsed: z.number().int().min(0).max(100).optional(),
+  usage: Usage.optional(),
+});
+
 const Result = z.discriminatedUnion("ok", [
   z.object({
     ok: z.literal(true),
@@ -97,6 +116,8 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
     const { workerId, limit, kinds: asked } = Claim.parse(req.body);
     let kinds = asked;
     await touchWorker(deps.db, workerId);
+    // A worker only asks for the kinds it runs: the AI hints settings show whether coaching / plans have a worker.
+    noteWorkerKinds(asked);
     // Claude monthly cap: translate and summarize jobs stay QUEUED until next month or a higher cap.
     const claude: readonly string[] = CLAUDE_KINDS;
     if (kinds.some((k) => claude.includes(k)) && (await translateCapped(deps.db))) kinds = kinds.filter((k) => !claude.includes(k));
@@ -142,6 +163,20 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
     }
     // Admin setting: the worker masks Aadhaar / card numbers before posting a transcript or translation.
     const { maskPii } = await getPrivacySettings(deps.db);
+    // Brief jobs: the contact, its recent summarized calls and notes (no transcript fetch needed).
+    const contexts = new Map<string, Awaited<ReturnType<typeof briefContext>>>();
+    for (const j of jobs) if (j.kind === "brief") contexts.set(j.id, await briefContext(deps.db, j.callId));
+    // Nothing to plan (no contact any more, no summarized call, or the number went on the do-not-call list since it
+    // was queued): finish the job here instead of handing the worker a job that can only fail and retry.
+    const empty = jobs.filter((j) => j.kind === "brief" && !contexts.get(j.id)?.calls.length).map((j) => j.id);
+    if (empty.length > 0) {
+      await deps.db.job.updateMany({
+        where: { id: { in: empty }, status: "RUNNING", lockedBy: workerId },
+        data: { status: "DONE", lockedBy: null, lockedAt: null, lastError: "nothing to plan", finishedAt: new Date() },
+      });
+      jobs = jobs.filter((j) => !empty.includes(j.id));
+      if (jobs.length === 0) return { jobs: [] };
+    }
     return {
       jobs: jobs.map((j) => ({
         jobId: j.id,
@@ -164,6 +199,12 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
           ? (() => {
               const s = scripts.get(j.callId);
               return { scriptId: s?.id ?? null, script: s ? { name: s.name, sections: s.sections } : null };
+            })()
+          : {}),
+        ...(j.kind === "brief"
+          ? (() => {
+              const ctx = contexts.get(j.id) ?? null;
+              return { agentName: ctx?.agentName ?? null, context: ctx };
             })()
           : {}),
       })),
@@ -235,7 +276,7 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
           compress: deps.config.COMPRESS_AFTER_TRANSCRIBE,
           summarize: deps.config.SUMMARIZE_ENABLED,
         })
-      : await failJob(deps.db, jobId, body.workerId, body.error, body.retryable);
+      : await failJob(deps.db, jobId, body.workerId, body.error, body.retryable, { brief: (await getAiSettings(deps.db, deps.config)).briefs });
     if (!ok) throw new HttpError(409, "Job is not locked by this worker");
     return reply.code(204).send();
   });
@@ -252,7 +293,8 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
   app.post<{ Params: { jobId: string } }>("/internal/jobs/:jobId/summary", resultOpts, async (req, reply) => {
     const jobId = z.uuid().parse(req.params.jobId);
     const body = Summary.parse(req.body);
-    if (!(await completeSummary(deps.db, jobId, body.workerId, body, { score: deps.config.SCORE_ENABLED }))) {
+    const ai = await getAiSettings(deps.db, deps.config);
+    if (!(await completeSummary(deps.db, jobId, body.workerId, body, { score: ai.coaching, brief: ai.briefs }))) {
       throw new HttpError(409, "Job is not a summarize job locked by this worker");
     }
     return reply.code(204).send();
@@ -261,8 +303,19 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
   app.post<{ Params: { jobId: string } }>("/internal/jobs/:jobId/score", resultOpts, async (req, reply) => {
     const jobId = z.uuid().parse(req.params.jobId);
     const body = Score.parse(req.body);
-    if (!(await completeScore(deps.db, jobId, body.workerId, body))) {
+    const { briefs } = await getAiSettings(deps.db, deps.config);
+    if (!(await completeScore(deps.db, jobId, body.workerId, body, { brief: briefs }))) {
       throw new HttpError(409, "Job is not a score job locked by this worker");
+    }
+    return reply.code(204).send();
+  });
+
+  /** Next call plan for the contact of the job's call (upsert). */
+  app.post<{ Params: { jobId: string } }>("/internal/jobs/:jobId/brief", resultOpts, async (req, reply) => {
+    const jobId = z.uuid().parse(req.params.jobId);
+    const body = Brief.parse(req.body);
+    if (!(await completeBrief(deps.db, jobId, body.workerId, body))) {
+      throw new HttpError(409, "Job is not a brief job locked by this worker");
     }
     return reply.code(204).send();
   });

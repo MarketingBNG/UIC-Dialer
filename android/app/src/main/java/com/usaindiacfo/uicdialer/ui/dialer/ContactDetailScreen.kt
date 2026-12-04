@@ -82,7 +82,13 @@ data class ContactDetailState(
     val localDnc: Boolean = false,
     /** AI summary of the newest transcribed call; shown first. */
     val lastSummary: String? = null,
+    /** Next call plan card (hidden while plans are off). */
+    val brief: BriefUiState = BriefUiState(),
 )
+
+/** After a refresh: re-read the plan up to this many times, this far apart, until it is no longer pending. */
+private const val BRIEF_POLLS = 6
+private const val BRIEF_POLL_MS = 5_000L
 
 class ContactDetailViewModel(private val c: AppContainer, val phone: String) : ViewModel() {
     private val _state = MutableStateFlow(ContactDetailState())
@@ -91,15 +97,49 @@ class ContactDetailViewModel(private val c: AppContainer, val phone: String) : V
     fun load() = viewModelScope.launch {
         // Show the last saved copy at once; the network refresh then replaces it quietly.
         if (_state.value.contact == null) c.contactCache.contact(phone)?.let { saved ->
-            _state.update { it.copy(contact = saved.contact, activities = saved.activities, lastSummary = saved.lastSummary) }
+            _state.update { it.copy(contact = saved.contact, activities = saved.activities, lastSummary = saved.lastSummary, brief = BriefStates.fromByPhone(it.brief, saved.brief, saved.lastCoaching)) }
         }
         _state.update { it.copy(loading = true, localDnc = c.dncCheck.isDnc(phone)) }
         try {
             val r = c.apiClient.contactByPhone(phone)
-            _state.update { it.copy(loading = false, contact = r.contact, activities = r.activities, lastSummary = r.lastSummary, error = null) }
+            _state.update {
+                it.copy(loading = false, contact = r.contact, activities = r.activities, lastSummary = r.lastSummary, error = null,
+                    brief = BriefStates.fromNetwork(it.brief, r.brief, r.lastCoaching))
+            }
             c.contactCache.putContact(listOfNotNull(phone, r.contact?.phoneE164), r)
+            r.contact?.id?.let { loadBrief(it) }
         } catch (e: IOException) {
             _state.update { it.copy(loading = false, error = friendlyError(e)) }
+        }
+    }
+
+    /** Plan state (enabled / pending) comes only from the brief endpoint; a failure keeps what by-phone gave. */
+    private suspend fun loadBrief(id: String) {
+        _state.update { it.copy(brief = BriefStates.loading(it.brief)) }
+        try {
+            val r = c.apiClient.getContactBrief(id)
+            _state.update { it.copy(brief = BriefStates.loaded(it.brief, r)) }
+        } catch (e: IOException) {
+            _state.update { it.copy(brief = BriefStates.loadFailed(it.brief)) }
+        }
+    }
+
+    /** Refresh icon on the plan card. While the new plan is being built, re-reads it a few times so "Updating…" clears. */
+    fun refreshBrief() {
+        val id = _state.value.contact?.id ?: return
+        viewModelScope.launch {
+            _state.update { it.copy(brief = BriefStates.loading(it.brief)) }
+            try {
+                val r = c.apiClient.refreshContactBrief(id)
+                _state.update { it.copy(brief = BriefStates.refreshed(it.brief, r)) }
+                repeat(BRIEF_POLLS) {
+                    if (!_state.value.brief.pending) return@launch
+                    delay(BRIEF_POLL_MS)
+                    loadBrief(id)
+                }
+            } catch (e: IOException) {
+                _state.update { it.copy(brief = BriefStates.refreshFailed(it.brief, e)) }
+            }
         }
     }
 
@@ -299,7 +339,10 @@ fun ContactDetailScreen(phone: String, onBack: () -> Unit) {
             state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             state.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
 
-            // Last call summary first: what the rep needs before calling back.
+            // Next call plan at the top: what to say on the call about to be made.
+            NextCallBriefCard(state.brief, onRefresh = vm::refreshBrief, modifier = Modifier.fillMaxWidth())
+
+            // Last call summary next: what the rep needs before calling back.
             state.lastSummary?.takeIf { it.isNotBlank() }?.let { summary ->
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

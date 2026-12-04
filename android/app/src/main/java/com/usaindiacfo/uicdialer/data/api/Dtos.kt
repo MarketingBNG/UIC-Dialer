@@ -583,7 +583,49 @@ data class CreateActivityRequest(
     val activities: List<ActivityDto> = emptyList(),
     /** AI summary of the newest transcribed call on this number (caller card). */
     val lastSummary: String? = null,
+    /** Next call plan (null while plans are off, or on older servers). */
+    val brief: ContactBrief? = null,
+    /** Coaching from the newest scored call on this number. */
+    val lastCoaching: LastCoaching? = null,
 )
+
+// ---- AI hints: next call plan and last call coaching ------------------------
+
+/** One unresolved thing from earlier calls; kind is objection / promise / question. */
+@Serializable data class OpenItem(val text: String = "", val kind: String = "question")
+
+/** Per-contact "next call plan" built after each summarized call. */
+@Serializable data class ContactBrief(
+    val recap: String = "",
+    val openItems: List<OpenItem> = emptyList(),
+    val opener: String = "",
+    val talkingPoints: List<String> = emptyList(),
+    val avoid: List<String> = emptyList(),
+    val goal: String = "",
+    val callsUsed: Int = 0,
+    val basedOnCallId: String? = null,
+    val updatedAt: String? = null,
+    /** A newer summarized call exists than the one the plan was built from. */
+    val stale: Boolean = false,
+)
+
+@Serializable data class LastCoaching(
+    val callId: String,
+    val startedAt: String? = null,
+    val overall: Int = 0,
+    val strengths: List<String> = emptyList(),
+    val improvements: List<String> = emptyList(),
+    val nextStep: String? = null,
+)
+
+@Serializable data class BriefResponse(
+    val enabled: Boolean = false,
+    val pending: Boolean = false,
+    val brief: ContactBrief? = null,
+    val lastCoaching: LastCoaching? = null,
+)
+
+@Serializable data class BriefRefreshResponse(val pending: Boolean = false)
 
 // ---- Stage 1: via labels and follow-ups (/v1/followups) ---------------------
 
@@ -754,7 +796,7 @@ data class CallScore(
     val createdAt: String? = null,
 )
 
-@Serializable data class Features(val scoring: Boolean = false, val summaries: Boolean = false)
+@Serializable data class Features(val scoring: Boolean = false, val summaries: Boolean = false, val briefs: Boolean = false)
 
 @Serializable data class DncRequest(val phone: String, val reason: String? = null)
 

@@ -27,6 +27,12 @@ import { assignLead } from "../leads/assign.js";
 import { addItems, listScope } from "../lists/service.js";
 import { audit } from "../audit.js";
 import { LeadFields, getLeadSettings, leadUpdate } from "../leads/tags.js";
+import { getAiSettings } from "../ai/settings.js";
+import { briefView } from "../ai/brief.js";
+import { briefJobOpen, queueBrief } from "../jobs/queue.js";
+
+/** A plan refreshed less than this long ago is not rebuilt on demand. */
+const BRIEF_REFRESH_MS = 5 * 60_000;
 
 const TIMELINE_MAX = 200;
 
@@ -104,6 +110,53 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     if (!c) throw new HttpError(404, "Contact not found");
     return c;
   };
+
+  // ---- Next call plan (AI hints) ----
+
+  /** The plan, whether one is on its way, and the latest coaching on the number. */
+  const briefFor = async (user: User, contact: { id: string; phoneE164: string }) => {
+    const { briefs } = await getAiSettings(deps.db, deps.config);
+    const pending = briefs && (await briefJobOpen(deps.db, contact.phoneE164));
+    return briefView(deps.db, user, contact, { enabled: briefs, pending });
+  };
+
+  /** On-demand rebuild (live priority). At most once per contact per 5 minutes; an open job counts as pending. */
+  const refreshBrief = async (contact: { id: string; phoneE164: string }) => {
+    const { briefs } = await getAiSettings(deps.db, deps.config);
+    if (!briefs) throw new HttpError(404, "Next call plans are off");
+    const last = await deps.db.call.findFirst({
+      where: { phoneE164: contact.phoneE164, transcript: { summary: { not: null } } },
+      orderBy: { startedAt: "desc" },
+      select: { id: true },
+    });
+    if (!last) throw new HttpError(409, "No summarized calls yet");
+    if (await briefJobOpen(deps.db, contact.phoneE164)) return { pending: true };
+    const row = await deps.db.contactBrief.findUnique({ where: { contactId: contact.id }, select: { updatedAt: true } });
+    if (row && Date.now() - row.updatedAt.getTime() < BRIEF_REFRESH_MS) return { pending: false };
+    return { pending: await queueBrief(deps.db, last.id, 10) };
+  };
+
+  app.get("/api/contacts/:id/brief", anyone, async (req) => {
+    const user = currentUser(req);
+    const c = await findContact({ AND: [{ id: idParam(req) }, contactScope(user)] });
+    return briefFor(user, c);
+  });
+
+  app.get("/v1/contacts/:id/brief", device, async (req) => {
+    const user = currentUser(req);
+    const c = await findContact({ AND: [{ id: idParam(req) }, repContactScope(user.id)] });
+    return briefFor(user, c);
+  });
+
+  app.post("/api/contacts/:id/brief/refresh", anyone, async (req) => {
+    const c = await findContact({ AND: [{ id: idParam(req) }, contactScope(currentUser(req))] });
+    return refreshBrief(c);
+  });
+
+  app.post("/v1/contacts/:id/brief/refresh", device, async (req) => {
+    const c = await findContact({ AND: [{ id: idParam(req) }, repContactScope(currentUser(req).id)] });
+    return refreshBrief(c);
+  });
 
   // ---- Phone app ----
 
@@ -226,7 +279,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       where: { AND: [{ phoneE164 }, repContactScope(currentUser(req).id)] },
       include: contactInclude,
     });
-    if (!contact) return { contact: null, activities: [], lastSummary: null };
+    if (!contact) return { contact: null, activities: [], lastSummary: null, brief: null, lastCoaching: null };
     const activities = await deps.db.activity.findMany({
       where: { contactId: contact.id },
       orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
@@ -239,10 +292,15 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       orderBy: { startedAt: "desc" },
       select: { transcript: { select: { summary: true } } },
     });
+    // The caller card shows the next call plan and the last coaching too, in this one request.
+    const view = await briefFor(currentUser(req), contact);
     return {
       contact: await contactDtoOf(deps.db, contact),
       activities: activities.map(activityDto),
       lastSummary: last?.transcript?.summary ?? null,
+      // No plan while plans are switched off (the phone has no "enabled" flag here).
+      brief: view.enabled ? view.brief : null,
+      lastCoaching: view.lastCoaching,
     };
   });
 

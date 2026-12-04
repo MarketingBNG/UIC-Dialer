@@ -113,7 +113,10 @@ object CallerCard {
         card.addView(header)
         card.addView(text(context, info.title, 20f, "#0F2A4D", bold = true))
         info.subtitle?.let { card.addView(text(context, it, 14f, if (info.known) "#334155" else "#B45309")) }
-        info.note?.let { card.addView(text(context, it, 14f, "#475569").apply { maxLines = 3; setPadding(0, dp(context, 6), 0, 0) }) }
+        // Large font sizes: fewer lines, so the card never grows over the dialer's answer / decline buttons.
+        val big = context.resources.configuration.fontScale > 1.3f
+        info.note?.let { card.addView(text(context, it, 14f, "#475569").apply { maxLines = if (big) 2 else 3; setPadding(0, dp(context, 6), 0, 0) }) }
+        info.plan?.let { card.addView(text(context, it, 13f, "#1F4E8C").apply { maxLines = if (big) 3 else 5; setPadding(0, dp(context, 6), 0, 0) }) }
         return LinearLayout(context).apply {
             setPadding(dp(context, 12), 0, dp(context, 12), 0)
             addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -129,7 +132,7 @@ object CallerCard {
     }
 
     private fun showNotification(context: Context, info: CallerInfo) {
-        val body = listOfNotNull(info.subtitle, info.note).joinToString("\n")
+        val body = listOfNotNull(info.subtitle, info.note, info.plan).joinToString("\n")
         val n = NotificationCompat.Builder(context, Notifications.CH_CALLER)
             .setSmallIcon(R.drawable.ic_stat_call)
             .setContentTitle(info.title)

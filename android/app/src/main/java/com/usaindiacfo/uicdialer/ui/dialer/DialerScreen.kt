@@ -29,7 +29,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -68,12 +77,9 @@ import com.usaindiacfo.uicdialer.dialer.DialLogic
 import com.usaindiacfo.uicdialer.dialer.Dialer
 import com.usaindiacfo.uicdialer.ui.theme.UicColors
 
-private val KEYS = listOf(
-    "1" to "", "2" to "ABC", "3" to "DEF",
-    "4" to "GHI", "5" to "JKL", "6" to "MNO",
-    "7" to "PQRS", "8" to "TUV", "9" to "WXYZ",
-    "*" to "", "0" to "+", "#" to "",
-)
+/** Text size in dp, so the phone's font-size setting can't push digits out of the fixed-size keys. */
+@Composable
+private fun fixedSp(dp: Float): TextUnit = with(LocalDensity.current) { dp.dp.toSp() }
 
 @Composable
 fun DialerScreen(onOpenContact: (phone: String) -> Unit) {
@@ -120,20 +126,23 @@ fun DialerScreen(onOpenContact: (phone: String) -> Unit) {
                         Text("Paste number", fontSize = 16.sp)
                     }
                 } else {
-                    BasicTextField(
-                        value = state.number,
-                        onValueChange = {},
-                        // The on-screen keypad is the only input (T9 finds names). Tapping here used to pop
-                        // the system keyboard, which pushed the keypad up and out of place mid-typing.
-                        readOnly = true,
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            fontSize = if (state.number.length > 13) 26.sp else 34.sp, fontWeight = FontWeight.Medium,
-                            textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onBackground,
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    // Plain text, not a text field: no cursor nudging the centre and no system keyboard. Shrinks
+                    // to fit long numbers; if still too long it keeps the last digits (the ones just typed).
+                    // Even-width digits, always left-to-right (RTL locales too), so the number doesn't wobble.
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        BasicText(
+                            text = state.number,
+                            maxLines = 1,
+                            overflow = TextOverflow.StartEllipsis,
+                            autoSize = TextAutoSize.StepBased(minFontSize = fixedSp(20f), maxFontSize = fixedSp(34f), stepSize = 1.sp),
+                            style = TextStyle(
+                                fontWeight = FontWeight.Medium, textAlign = TextAlign.Center,
+                                textDirection = TextDirection.Ltr, fontFeatureSettings = "tnum",
+                                color = MaterialTheme.colorScheme.onBackground,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
             Box(
@@ -148,18 +157,27 @@ fun DialerScreen(onOpenContact: (phone: String) -> Unit) {
             }
         }
 
-        KEYS.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                row.forEach { (digit, letters) ->
-                    Key(digit, letters, onClick = { type(digit) }, onLongClick = if (digit == "0") ({ type("+") }) else null)
+        // Three equal columns shared by the keys and the bottom row, so every key and the Call button line up.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val keySize = DialPad.keySize(maxWidth.value / 3).dp
+            Column {
+                DialPad.ROWS.forEach { row ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+                        row.forEach { (digit, letters) ->
+                            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                Key(digit, letters, keySize, onClick = { type(digit) }, onLongClick = if (digit == "0") ({ type("+") }) else null)
+                            }
+                        }
+                    }
                 }
             }
         }
 
         Row(
             Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+          Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             Column(
                 Modifier.size(76.dp).clip(CircleShape).combinedClickableCompat(
                     enabled = canDial, onClick = { if (Dialer.whatsApp(context, number)) vm.logWhatsApp(number) }, onLongClick = null,
@@ -168,11 +186,13 @@ fun DialerScreen(onOpenContact: (phone: String) -> Unit) {
             ) {
                 val tint = if (canDial) Color(0xFF128C7E) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
                 Icon(ChatIcon, contentDescription = null, tint = tint)
-                Text("WhatsApp", fontSize = 11.sp, color = tint)
+                Text("WhatsApp", fontSize = fixedSp(11f), color = tint, maxLines = 1)
             }
+          }
             // Always green. With nothing typed it fills in the last number dialled (like a phone's own keypad).
             val lastDialed = vm.lastDialed()
             val callEnabled = canDial || (state.number.isEmpty() && lastDialed != null)
+          Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             FilledIconButton(
                 onClick = {
                     tap()
@@ -185,7 +205,8 @@ fun DialerScreen(onOpenContact: (phone: String) -> Unit) {
                     disabledContainerColor = UicColors.callGreen.copy(alpha = 0.45f), disabledContentColor = Color.White,
                 ),
             ) { Icon(Icons.Filled.Call, contentDescription = "Call", modifier = Modifier.size(32.dp)) }
-            Spacer(Modifier.size(76.dp))
+          }
+            Spacer(Modifier.weight(1f))
         }
     }
 }
@@ -234,19 +255,20 @@ private fun SuggestionRow(s: com.usaindiacfo.uicdialer.phonebook.PhoneBookLogic.
 }
 
 @Composable
-private fun Key(digit: String, letters: String, onClick: () -> Unit, onLongClick: (() -> Unit)?) {
+private fun Key(digit: String, letters: String, size: Dp, onClick: () -> Unit, onLongClick: (() -> Unit)?) {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.92f else 1f, if (pressed) com.usaindiacfo.uicdialer.ui.theme.Motion.fast() else com.usaindiacfo.uicdialer.ui.theme.Motion.spec(), label = "key")
     Column(
-        Modifier.size(72.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
+        Modifier.size(size).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .combinedClickableWith(source, onClick, onLongClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(digit, fontSize = 28.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
-        if (letters.isNotEmpty()) Text(letters, fontSize = 10.sp, letterSpacing = 1.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(digit, fontSize = fixedSp(28f), lineHeight = fixedSp(32f), fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+        // Always draw the letters line (blank on 1, * and #) so every digit in a row sits at the same height.
+        Text(letters.ifEmpty { " " }, fontSize = fixedSp(10f), lineHeight = fixedSp(12f), letterSpacing = 1.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }
 

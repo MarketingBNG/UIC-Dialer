@@ -7,6 +7,7 @@ import { CONTACT_STATUS_LABEL, OUTCOME_LABEL, formatDuration, formatWhen, fromLo
 import { CallButton } from "../dialer";
 import { MessageCard } from "../components/MessageCard";
 import { OutcomeChip } from "../components/Outcomes";
+import { NextCallBrief } from "../components/NextCallBrief";
 import { CrmSyncLine, LeadFields, sameTags } from "../components/LeadFields";
 import { ArrowLeft, Ban, CalendarClock, MessageCircle, Pencil, Save, StickyNote, Undo2 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -86,6 +87,7 @@ export function ContactDetailPage() {
           <Timeline items={timeline} contactId={contact.id} />
         </div>
         <div id="message-card" className="space-y-2">
+          <NextCallBrief contactId={contact.id} />
           <LeadCard key={JSON.stringify([contact.leadStatus, contact.tags])} contact={contact} />
           <MessageCard contact={contact} />
           {contact.source && (

@@ -58,7 +58,7 @@ internal fun ScoreCard(score: CallScore?, pending: Boolean) {
                 score.strengths.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
             }
             if (score.improvements.isNotEmpty()) {
-                Text("Improvements", style = MaterialTheme.typography.labelLarge)
+                Text("Do better next time", style = MaterialTheme.typography.labelLarge)
                 score.improvements.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
             }
             Text("Scored by AI from the transcript; use it for coaching, not as a verdict.", style = MaterialTheme.typography.bodySmall,

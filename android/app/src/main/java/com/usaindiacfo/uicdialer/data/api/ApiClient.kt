@@ -251,6 +251,13 @@ class ApiClient(
 
     suspend fun contactByPhone(phone: String): ContactByPhone = get("/v1/contacts/by-phone", mapOf("phone" to phone))
 
+    /** Next call plan + last coaching for a contact. */
+    suspend fun getContactBrief(id: String): BriefResponse = get("/v1/contacts/$id/brief")
+
+    /** Asks for a new plan: 404 = plans off, 409 = no summarized calls yet. */
+    suspend fun refreshContactBrief(id: String): BriefRefreshResponse =
+        post("/v1/contacts/$id/brief/refresh", JsonObject(emptyMap()))
+
     /** Sends both fields; null clears a field (blank text is sent as null). */
     suspend fun patchContact(id: String, name: String?, company: String?): ContactDto {
         val body = JsonObject(

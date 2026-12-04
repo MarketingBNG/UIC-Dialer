@@ -1,17 +1,20 @@
 import type { Db } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { claudeCostUsd } from "../translation/cost.js";
+import { dncExistsSql } from "../activity/dnc.js";
 
 export const MAX_ATTEMPTS = 5;
 export const STALE_LOCK_MINUTES = 10;
 /** lastError of a translate job replaced by a newer transcript (not a real failure). */
 export const SUPERSEDED = "superseded by re-transcription";
 
-export const JOB_KINDS = ["transcribe", "translate", "compress", "summarize", "score"] as const;
+export const JOB_KINDS = ["transcribe", "translate", "compress", "summarize", "score", "brief"] as const;
 /** Kinds that run on an already TRANSCRIBED call and never change its status. */
-export const SIDE_KINDS = ["translate", "compress", "summarize", "score"] as const;
+export const SIDE_KINDS = ["translate", "compress", "summarize", "score", "brief"] as const;
 /** Kinds that call Claude: their cost counts toward the monthly cap (src/translation/cost.ts). */
-export const CLAUDE_KINDS = ["translate", "summarize", "score"] as const;
+export const CLAUDE_KINDS = ["translate", "summarize", "score", "brief"] as const;
+/** Claude jobs that read one call's transcript. Brief jobs are per number (their call is just the trigger), so re-transcription leaves them alone. */
+const TRANSCRIPT_KINDS = ["translate", "summarize", "score"] as const;
 /** Stored audio above this bitrate is worth re-encoding (phones upload ~24 kbps AAC). */
 export const COMPRESS_MIN_BPS = 40_000;
 /** Calls with no recorded duration are compressed when bigger than this (~28 min at the phones' 24 kbps). */
@@ -130,19 +133,19 @@ export async function completeJob(
     // A running translate job already read the old transcript: take it out of play so
     // its later result is rejected (lock lost) instead of overwriting the new segments.
     await tx.job.updateMany({
-      where: { callId: job.callId, kind: { in: [...CLAUDE_KINDS] }, status: "RUNNING" },
+      where: { callId: job.callId, kind: { in: [...TRANSCRIPT_KINDS] }, status: "RUNNING" },
       data: { status: "FAILED", lockedBy: null, lockedAt: null, lastError: SUPERSEDED, finishedAt: new Date() },
     });
     // A queued job handed back mid-batch (worker restart) would resume that batch, which was built from the old
     // transcript: forget the batch so it is sent again from the new text.
     await tx.job.updateMany({
-      where: { callId: job.callId, kind: { in: [...CLAUDE_KINDS] }, status: "QUEUED", externalRef: { not: null } },
+      where: { callId: job.callId, kind: { in: [...TRANSCRIPT_KINDS] }, status: "QUEUED", externalRef: { not: null } },
       data: { externalRef: null },
     });
     if (result.tag) {
       // No real talk (voicemail, rings): nothing to translate or summarize; drop any queued ones.
       await tx.job.updateMany({
-        where: { callId: job.callId, kind: { in: [...CLAUDE_KINDS] }, status: "QUEUED" },
+        where: { callId: job.callId, kind: { in: [...TRANSCRIPT_KINDS] }, status: "QUEUED" },
         data: { status: "FAILED", lastError: SUPERSEDED, finishedAt: new Date() },
       });
     } else if (opts.translate) {
@@ -264,7 +267,7 @@ export async function releaseJob(db: Db, jobId: string, workerId: string): Promi
 }
 
 /** Records a failure; retries with exponential backoff until MAX_ATTEMPTS. */
-export async function failJob(db: Db, jobId: string, workerId: string, error: string, retryable: boolean) {
+export async function failJob(db: Db, jobId: string, workerId: string, error: string, retryable: boolean, opts: { brief?: boolean } = {}) {
   return db.$transaction(async (tx) => {
     const job = await tx.job.findFirst({ where: { id: jobId, status: "RUNNING", lockedBy: workerId } });
     if (!job) return false;
@@ -291,6 +294,8 @@ export async function failJob(db: Db, jobId: string, workerId: string, error: st
       },
     });
     // Translate / compress jobs never change the call: it stays TRANSCRIBED (a failed compression keeps the original).
+    // A score job that gives up would never queue the next call plan: queue it from the summary alone.
+    if (giveUp && job.kind === "score" && opts.brief) await queueBrief(tx, job.callId, job.priority);
     if (job.kind === "transcribe" && !audioGone) {
       await tx.call.update({ where: { id: job.callId }, data: { status: giveUp ? "FAILED" : "UPLOADED" } });
     }
@@ -393,7 +398,13 @@ export interface SummaryResult {
  * Stores the summary for a summarize job this worker holds. Returns false if the lock was lost.
  * The Claude cost is recorded on the job either way (it counts toward the monthly cap).
  */
-export async function completeSummary(db: Db, jobId: string, workerId: string, result: SummaryResult, opts: { score?: boolean } = {}) {
+export async function completeSummary(
+  db: Db,
+  jobId: string,
+  workerId: string,
+  result: SummaryResult,
+  opts: { score?: boolean; brief?: boolean } = {},
+) {
   const cost = await recordTranslationCost(db, jobId, result.model, result.usage);
   return db.$transaction(async (tx) => {
     const job = await tx.job.findFirst({ where: { id: jobId, status: "RUNNING", lockedBy: workerId, kind: "summarize" } });
@@ -423,6 +434,9 @@ export async function completeSummary(db: Db, jobId: string, workerId: string, r
         select: { id: true },
       });
       if (!open) await tx.job.create({ data: { callId: job.callId, kind: "score", priority: job.priority } });
+    } else if (opts.brief) {
+      // Coaching off: the next call plan is built from the summary alone (with coaching on, the score queues it).
+      await queueBrief(tx, job.callId, job.priority);
     }
     return true;
   });
@@ -466,7 +480,7 @@ export interface ScoreResult {
  * Stores the score for a score job this worker holds (upsert: a re-score replaces it). Returns false if the lock was
  * lost. The Claude cost is recorded on the job either way (it counts toward the monthly cap).
  */
-export async function completeScore(db: Db, jobId: string, workerId: string, result: ScoreResult) {
+export async function completeScore(db: Db, jobId: string, workerId: string, result: ScoreResult, opts: { brief?: boolean } = {}) {
   const cost = await recordTranslationCost(db, jobId, result.model, result.usage);
   return db.$transaction(async (tx) => {
     const job = await tx.job.findFirst({ where: { id: jobId, status: "RUNNING", lockedBy: workerId, kind: "score" } });
@@ -487,6 +501,8 @@ export async function completeScore(db: Db, jobId: string, workerId: string, res
     };
     await tx.callScore.upsert({ where: { callId: job.callId }, create: { callId: job.callId, ...data }, update: data });
     await tx.job.update({ where: { id: job.id }, data: { status: "DONE", lockedAt: null, lastError: null, finishedAt: new Date() } });
+    // The next call plan uses this score's objections and improvements.
+    if (opts.brief) await queueBrief(tx, job.callId, job.priority);
     return true;
   });
 }
@@ -503,4 +519,91 @@ export async function queueScoreBackfill(db: Db): Promise<number> {
         SELECT 1 FROM "jobs" j
         WHERE j."call_id" = t."call_id" AND j."kind" = 'score' AND j."status" IN ('QUEUED', 'RUNNING', 'WAITING_BUDGET')
       )`;
+}
+
+// ---- Next call plans (AI hints) -----------------------------------------------
+
+/** Jobs that still count as "a brief is on its way" for a number. */
+const OPEN_STATUSES = Prisma.raw(`('QUEUED', 'RUNNING', 'WAITING_BUDGET')`);
+
+/**
+ * Queues a brief job for the contact with this call's number. Nothing when the call has no number, no contact has
+ * that number, the number is on the do-not-call list, or a brief job is already open for the number (a burst of
+ * calls shares one job; it reads all of them when claimed). The job's call is the call that triggered it.
+ * Returns true when a job was queued.
+ */
+export async function queueBrief(tx: Tx | Db, callId: string, priority: number): Promise<boolean> {
+  const n = await tx.$executeRaw`
+    INSERT INTO "jobs" ("id", "call_id", "kind", "priority", "status", "attempts", "run_after", "created_at", "updated_at")
+    SELECT gen_random_uuid(), c."id", 'brief', ${priority}, 'QUEUED', 0, now(), now(), now()
+    FROM "calls" c
+    JOIN "contacts" ct ON ct."phone_e164" = c."phone_e164"
+    WHERE c."id" = ${callId}::uuid
+      AND NOT ${dncExistsSql("ct")}
+      AND NOT EXISTS (
+        SELECT 1 FROM "jobs" j JOIN "calls" jc ON jc."id" = j."call_id"
+        WHERE j."kind" = 'brief' AND j."status" IN ${OPEN_STATUSES} AND jc."phone_e164" = c."phone_e164"
+      )`;
+  return n > 0;
+}
+
+/** True when a brief job is open for this number. */
+export async function briefJobOpen(db: Tx | Db, phoneE164: string): Promise<boolean> {
+  const rows = await db.$queryRaw<{ one: number }[]>`
+    SELECT 1 AS "one" FROM "jobs" j JOIN "calls" c ON c."id" = j."call_id"
+    WHERE j."kind" = 'brief' AND j."status" IN ${OPEN_STATUSES} AND c."phone_e164" = ${phoneE164}
+    LIMIT 1`;
+  return rows.length > 0;
+}
+
+export const BRIEF_ITEM_KINDS = ["objection", "promise", "question"] as const;
+
+export interface BriefResult {
+  model: string;
+  recap: string;
+  openItems: { text: string; kind: (typeof BRIEF_ITEM_KINDS)[number] }[];
+  opener: string;
+  talkingPoints: string[];
+  avoid: string[];
+  goal: string;
+  /** From the claimed context: the newest summarized call the plan read, and how many calls it read. */
+  basedOnCallId?: string | null | undefined;
+  callsUsed?: number | undefined;
+  usage?: TranslationUsage | undefined;
+}
+
+/**
+ * Stores the next call plan for the contact of a brief job this worker holds (upsert). Returns false if the lock
+ * was lost. The Claude cost is recorded on the job either way (it counts toward the monthly cap).
+ */
+export async function completeBrief(db: Db, jobId: string, workerId: string, result: BriefResult) {
+  const cost = await recordTranslationCost(db, jobId, result.model, result.usage);
+  return db.$transaction(async (tx) => {
+    const job = await tx.job.findFirst({ where: { id: jobId, status: "RUNNING", lockedBy: workerId, kind: "brief" } });
+    if (!job) return false;
+    const call = await tx.call.findUnique({ where: { id: job.callId }, select: { phoneE164: true } });
+    const contact = call?.phoneE164
+      ? await tx.contact.findUnique({ where: { phoneE164: call.phoneE164 }, select: { id: true } })
+      : null;
+    if (contact) {
+      const data = {
+        basedOnCallId: result.basedOnCallId ?? job.callId,
+        callsUsed: result.callsUsed ?? 0,
+        recap: result.recap,
+        openItems: result.openItems,
+        opener: result.opener,
+        talkingPoints: result.talkingPoints,
+        avoid: result.avoid,
+        goal: result.goal,
+        model: result.model,
+        inputTokens: result.usage?.inputTokens ?? null,
+        outputTokens: result.usage?.outputTokens ?? null,
+        costUsd: cost,
+      };
+      await tx.contactBrief.upsert({ where: { contactId: contact.id }, create: { contactId: contact.id, ...data }, update: data });
+    }
+    // No contact any more (deleted meanwhile): nothing to store; the job is still done.
+    await tx.job.update({ where: { id: job.id }, data: { status: "DONE", lockedAt: null, lastError: null, finishedAt: new Date() } });
+    return true;
+  });
 }
