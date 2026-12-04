@@ -72,8 +72,8 @@ function AiForm({ initial }: { initial: AiSettings }) {
       {workerOff.length > 0 && (
         <Alert>
           <AlertDescription>
-            The AI worker hasn't picked up any {workerOff.join(" or ")} jobs in the last 10 minutes. It may be switched off there
-            (SCORE_ENABLED / BRIEF_ENABLED on the worker), or there was simply nothing to do yet.
+            No {workerOff.join(" or ")} made in the last 10 minutes. That's normal when no calls have finished yet; new ones
+            appear a minute or two after each call.
           </AlertDescription>
         </Alert>
       )}
