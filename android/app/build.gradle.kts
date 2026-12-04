@@ -6,6 +6,8 @@ plugins {
 }
 
 val apiUrl = providers.gradleProperty("uic.apiUrl")
+// -Puic.dev=true builds "UIC Dialer DEV" (own package, installs next to the real app) for the dev server.
+val devApp = providers.gradleProperty("uic.dev").map { it == "true" }.getOrElse(false)
 val releaseApiUrl = apiUrl.orElse(providers.gradleProperty("uic.releaseApiUrl"))
 
 android {
@@ -19,6 +21,8 @@ android {
         // CI sets these for published releases (each must be higher than the last); local builds use the defaults.
         versionCode = providers.gradleProperty("uic.versionCode").map(String::toInt).getOrElse(4)
         versionName = providers.gradleProperty("uic.versionName").getOrElse("0.2.2")
+        if (devApp) applicationIdSuffix = ".dev"
+        manifestPlaceholders["appLabel"] = if (devApp) "UIC Dialer DEV" else "@string/app_name"
         // Set in ~/.gradle/gradle.properties or with -P; the web OAuth client ID is the token audience.
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${providers.gradleProperty("uic.googleWebClientId").getOrElse("")}\"")
     }
