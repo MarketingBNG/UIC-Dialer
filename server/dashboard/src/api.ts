@@ -239,6 +239,11 @@ export interface DeviceConfig {
   /** Force update: phones below this versionCode must update (null = off). */
   minVersionCode: number | null;
   requireLatest: boolean;
+  /** Filled from Settings > Calling / Phones; read-only here (device-config PUT never stores them). */
+  callbackDefaultHour?: number;
+  callbackSlotHours?: { morning: number; afternoon: number; evening: number };
+  morningReminderHour?: number;
+  recordingCheck?: Record<string, number>;
 }
 /** Admin privacy settings: retentionMonths null = keep audio forever (default). */
 export interface PrivacySettings {
@@ -364,9 +369,12 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     let code: string | undefined;
     let body: Record<string, unknown> | undefined;
     try {
-      const j = (await res.json()) as { error?: string; code?: string };
+      const j = (await res.json()) as { error?: string; code?: string; issues?: { message?: string }[] };
       body = j as Record<string, unknown>;
       if (j.error) msg = j.error;
+      // A rule's own message ("Include 100%") says more than the generic "Invalid request".
+      const first = Array.isArray(j.issues) ? j.issues[0]?.message : undefined;
+      if (typeof first === "string" && first) msg = first;
       if (typeof j.code === "string") code = j.code;
     } catch {
       /* not JSON */

@@ -47,15 +47,12 @@ class Settings:
     translate_batch_wait_s: float = 900
     # AI call summaries (summarize jobs; same batch size / wait as translation)
     summary_model: str = "claude-sonnet-5-5"
-    summarize_enabled: bool = True
-    # AI call scores (score jobs). Off unless SCORE_ENABLED; the model defaults to the summary model.
-    score_enabled: bool = True
+    # AI call scores (score jobs); the model defaults to the summary model.
     score_model: str = "claude-sonnet-5-5"
-    # Next call plans (brief jobs). Off unless BRIEF_ENABLED; the model defaults to the summary model.
-    brief_enabled: bool = True
+    # Next call plans (brief jobs); the model defaults to the summary model.
     brief_model: str = "claude-sonnet-5-5"
-    # Re-encode large transcribed recordings to small AAC (needs ffmpeg on PATH)
-    compress_enabled: bool = True
+    # No on/off switches here: the worker is always ready and the server (admin Settings) decides what is queued.
+    # The *_model and language values are fallbacks only: a model / language sent with the claimed job wins.
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Settings":
@@ -88,13 +85,6 @@ class Settings:
             translate_batch_max=max(1, int(e.get("TRANSLATE_BATCH_MAX", "100"))),
             translate_batch_wait_s=float(e.get("TRANSLATE_BATCH_WAIT_S", "900")),
             summary_model=e.get("SUMMARY_MODEL") or "claude-sonnet-5-5",
-            # Summaries are only queued when the server has SUMMARIZE_ENABLED (or an admin backfill).
-            summarize_enabled=(e.get("SUMMARIZE_ENABLED") or "true").lower() not in ("false", "0", "no"),
-            # Always ready: the admin's Settings switch decides whether score jobs are queued at all.
-            score_enabled=(e.get("SCORE_ENABLED") or "true").lower() not in ("false", "0", "no"),
             score_model=e.get("SCORE_MODEL") or e.get("SUMMARY_MODEL") or "claude-sonnet-5-5",
-            # Always ready: the admin's Settings switch decides whether plan jobs are queued at all.
-            brief_enabled=(e.get("BRIEF_ENABLED") or e.get("BRIEFS_ENABLED") or "true").lower() not in ("false", "0", "no"),
             brief_model=e.get("BRIEF_MODEL") or e.get("SUMMARY_MODEL") or "claude-sonnet-5-5",
-            compress_enabled=(e.get("COMPRESS_ENABLED") or "true").lower() not in ("false", "0", "no"),
         )

@@ -339,3 +339,16 @@ def test_transient_poll_error_does_not_drop_the_batch(monkeypatch):
     t.tick()
     t.batch_thread.join()
     assert len(batches.created) == 1 and api.translations["j1"]["textEn"] == "Hello" and "j1" not in api.results
+
+
+def test_backlog_batch_uses_the_job_model():
+    jobs = [{"jobId": "j1", "callId": "c1", "priority": 0, "model": "claude-sonnet-5-5"},
+            {"jobId": "j2", "callId": "c2", "priority": 0, "model": "claude-sonnet-5-5"}]
+    transcripts = {"c1": {"text": "नमस्ते", "segments": []}, "c2": {"text": "", "segments": [{"text": "kya hai"}]}}
+    api = FakeApi(jobs, transcripts)
+    batches = FakeBatches({"j1": ["A"], "j2": ["B"]})
+    t = Translator(api, FakeClient(batches=batches), Settings.from_env(KEYED), poll_s=0)
+    t.tick()
+    t.batch_thread.join(5)
+    assert all(r["params"]["model"] == "claude-sonnet-5-5" for r in batches.created[0])
+    assert api.translations["j1"]["model"] == "claude-sonnet-5-5"

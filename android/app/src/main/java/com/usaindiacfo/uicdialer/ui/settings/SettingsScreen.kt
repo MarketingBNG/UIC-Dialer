@@ -194,9 +194,10 @@ private fun RemindersSettings(onOpenSetup: () -> Unit) {
     var enabled by remember { mutableStateOf(store.summaryEnabled) }
     var hour by remember { mutableStateOf(store.summaryHour) }
     var picking by remember { mutableStateOf(false) }
-    fun save() {
+    // Only a picked time is stored as the rep's own; until then the admin's default applies.
+    fun save(pickedHour: Boolean = false) {
         store.summaryEnabled = enabled
-        store.summaryHour = hour
+        if (pickedHour) store.summaryHour = hour
         com.usaindiacfo.uicdialer.reminders.Reminders.scheduleMorning(context, androidx.work.ExistingWorkPolicy.REPLACE)
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -224,7 +225,7 @@ private fun RemindersSettings(onOpenSetup: () -> Unit) {
                     Text("Comes on the hour.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
-            confirmButton = { TextButton(onClick = { hour = state.hour; picking = false; save() }) { Text("OK") } },
+            confirmButton = { TextButton(onClick = { hour = state.hour; picking = false; save(pickedHour = true) }) { Text("OK") } },
             dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
         )
     }

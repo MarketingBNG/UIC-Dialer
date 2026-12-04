@@ -2,8 +2,10 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { HttpError, type Deps } from "../context.js";
 import type { Prisma, Role, User } from "../generated/prisma/client.js";
 import { safeEqual } from "./tokens.js";
+import { getSecuritySettings } from "../adminSettings/security.js";
 
 export const SESSION_COOKIE = "uic_session";
+// Defaults; admins set both in Settings > Security (settings.security, read through the settings cache).
 /** Sliding: a session ends after 30 days without use (it's renewed at most hourly while used)... */
 export const SESSION_TTL_S = 30 * 24 * 3600;
 /** ...and 90 days after sign-in at the latest, so everyone signs in with Google again now and then. */
@@ -12,8 +14,14 @@ const SESSION_RENEW_AFTER_S = 3600;
 /** "Last seen" on the Health page is updated at most this often per computer. */
 const SEEN_EVERY_MS = 5 * 60_000;
 
-export function sessionCookieOptions(deps: Deps) {
-  return { httpOnly: true, secure: deps.config.NODE_ENV === "production", sameSite: "lax" as const, path: "/", maxAge: SESSION_TTL_S };
+export function sessionCookieOptions(deps: Deps, maxAgeS = SESSION_TTL_S) {
+  return { httpOnly: true, secure: deps.config.NODE_ENV === "production", sameSite: "lax" as const, path: "/", maxAge: maxAgeS };
+}
+
+/** Idle and absolute session limits in seconds (Settings > Security). */
+export async function sessionLimits(deps: Deps): Promise<{ idleS: number; maxS: number }> {
+  const s = await getSecuritySettings(deps.db);
+  return { idleS: s.sessionIdleDays * 86400, maxS: s.sessionMaxDays * 86400 };
 }
 
 /** "desktop" + app version for UIC Dialer for Windows (its user agent ends with UICDialer/x.y.z), else the browser. */
@@ -48,8 +56,11 @@ export async function issueSession(
     const { kind, label } = describeClient(req.headers["user-agent"]);
     sid = (await deps.db.webSession.create({ data: { userId: uid, kind, label }, select: { id: true } })).id;
   }
-  const session = await deps.tokens.seal({ typ: "session", uid, since, sid }, SESSION_TTL_S);
-  reply.setCookie(SESSION_COOKIE, session, sessionCookieOptions(deps));
+  const { idleS, maxS } = await sessionLimits(deps);
+  // Never outlive the absolute limit: a cookie past it would only get 401s.
+  const ttlS = Math.max(1, Math.min(idleS, maxS - (Math.floor(Date.now() / 1000) - since)));
+  const session = await deps.tokens.seal({ typ: "session", uid, since, sid }, ttlS);
+  reply.setCookie(SESSION_COOKIE, session, sessionCookieOptions(deps, ttlS));
   return sid;
 }
 
@@ -121,7 +132,9 @@ export function requireSession(deps: Deps, roles?: Role[]) {
       if (origin !== new URL(deps.config.PUBLIC_URL).origin) throw new HttpError(403, "Bad origin");
     }
     const now = Math.floor(Date.now() / 1000);
-    if (now - since > SESSION_MAX_S) throw new HttpError(401, "Session expired");
+    // Checked here too (not only by the cookie's own expiry), so a shorter limit applies to existing sessions at once.
+    const { idleS, maxS } = await sessionLimits(deps);
+    if (now - since > maxS || (iat > 0 && now - iat > idleS)) throw new HttpError(401, "Session expired");
     // Keep active users signed in: renew the cookie (at most hourly) while it's being used. A cookie from before
     // sessions were recorded gets a record now, so the computer shows on the Health page.
     if (reply && (!sid || now - iat > SESSION_RENEW_AFTER_S)) await issueSession(deps, req, reply, user.id, { since, ...(sid ? { sid } : {}) });

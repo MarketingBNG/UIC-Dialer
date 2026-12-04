@@ -9,16 +9,18 @@ import { numberKey } from "../privacy/clientNumbers.js";
 import { type AlertSender, resolveAlert, sendAlert } from "../alerts/cliq.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { getLeadSettings } from "../leads/tags.js";
+import { getAiSettings } from "../adminSettings/ai.js";
+import { getCrmSettings } from "../adminSettings/crm.js";
 import { type ZohoClient, ZohoError, type ZohoModule, type ZohoRecord, isGlobalError } from "./zoho.js";
 
 const MIN = 60_000;
 export const CRM_TICK_MS = MIN;
 /** Calls whose transcript changed this recently are picked up automatically; older ones need a backfill. */
 export const CRM_RECENT_MS = 48 * 60 * MIN;
-/** With summaries on, wait this long after the transcript for the summary before syncing without it. */
+/** Default: with summaries on, wait this long after the transcript for the summary (Settings > Zoho CRM). */
 export const CRM_SUMMARY_WAIT_MS = 30 * MIN;
 export const CRM_MAX_ATTEMPTS = 8;
-/** A dialer call still waiting for its recording is logged without it after this long. */
+/** Default: a dialer call still waiting for its recording is logged without it after this long (Settings > Zoho CRM). */
 export const CRM_DIALER_SETTLE_MS = 2 * 60 * MIN;
 export const CRM_BATCH = 20;
 export const CRM_BACKFILL_DAYS = 30;
@@ -34,10 +36,20 @@ export const LEAD_SOURCE = "UIC Dialer";
 
 export type CrmStatus = "SYNCED" | "NO_MATCH" | "ERROR";
 
-export interface CrmSyncOptions {
-  publicUrl: string;
+/** The admin-editable part of the sync options; read again (cached settings) at the start of every pass. */
+export interface CrmLiveOptions {
   summarizeEnabled: boolean;
   createUnknownLeads: boolean;
+  /** Minutes a dialer call waits before syncing (default CRM_DIALER_SETTLE_MS). */
+  dialerSettleMin?: number;
+  /** Minutes a transcribed call waits for its summary (default CRM_SUMMARY_WAIT_MS). */
+  summaryWaitMin?: number;
+}
+
+export interface CrmSyncOptions extends CrmLiveOptions {
+  publicUrl: string;
+  /** Current settings (Settings > Zoho CRM / AI); when set, they replace the fields above on every pass. */
+  live?: () => Promise<CrmLiveOptions>;
   /** Zoho CRM web UI base, for record links. */
   crmWebUrl?: string;
   now?: () => Date;
@@ -127,6 +139,7 @@ export class CrmGlobalError extends Error {}
 export class CrmSync {
   private users: { at: number; byEmail: Map<string, string> } | undefined;
   private readonly now: () => Date;
+  private cur: CrmLiveOptions;
 
   constructor(
     private readonly db: Db,
@@ -134,6 +147,12 @@ export class CrmSync {
     private readonly o: CrmSyncOptions,
   ) {
     this.now = o.now ?? (() => new Date());
+    this.cur = { ...o };
+  }
+
+  /** Picks up admin changes (cached settings, so cheap). */
+  private async refresh(): Promise<void> {
+    if (this.o.live) this.cur = { ...this.cur, ...(await this.o.live()) };
   }
 
   /** Zoho user id for a rep's email; undefined = let Zoho use the default owner. Cached for an hour. */
@@ -154,8 +173,8 @@ export class CrmSync {
    */
   private readySql(now: Date): Prisma.Sql {
     const recent = new Date(now.getTime() - CRM_RECENT_MS);
-    const summaryCutoff = new Date(now.getTime() - CRM_SUMMARY_WAIT_MS);
-    const settled = new Date(now.getTime() - CRM_DIALER_SETTLE_MS);
+    const summaryCutoff = new Date(now.getTime() - (this.cur.summaryWaitMin != null ? this.cur.summaryWaitMin * MIN : CRM_SUMMARY_WAIT_MS));
+    const settled = new Date(now.getTime() - (this.cur.dialerSettleMin != null ? this.cur.dialerSettleMin * MIN : CRM_DIALER_SETTLE_MS));
     // Dialer calls never logged yet are picked up automatically for the whole backfill window (no button needed).
     const dialerWindow = new Date(now.getTime() - CRM_BACKFILL_DAYS * 24 * 60 * MIN);
     return Prisma.sql`
@@ -168,7 +187,7 @@ export class CrmSync {
           AND j."status" IN ('QUEUED', 'RUNNING', 'WAITING_BUDGET'))
       AND ((
         c."status" = 'TRANSCRIBED' AND t."call_id" IS NOT NULL
-        AND (${!this.o.summarizeEnabled} OR t."summary" IS NOT NULL OR t."updated_at" <= ${summaryCutoff} OR c."crm_queued_at" IS NOT NULL)
+        AND (${!this.cur.summarizeEnabled} OR t."summary" IS NOT NULL OR t."updated_at" <= ${summaryCutoff} OR c."crm_queued_at" IS NOT NULL)
         AND (
           c."crm_queued_at" IS NOT NULL
           OR (c."crm_status" IS NULL AND t."updated_at" >= ${recent})
@@ -186,6 +205,7 @@ export class CrmSync {
 
   /** Calls ready to sync (read only; the loop uses claim()). */
   async candidates(limit = CRM_BATCH): Promise<string[]> {
+    await this.refresh();
     const rows = await this.db.$queryRaw<{ id: string }[]>`
       SELECT c."id" FROM "calls" c LEFT JOIN "transcripts" t ON t."call_id" = c."id"
       WHERE ${this.readySql(this.now())}
@@ -198,6 +218,7 @@ export class CrmSync {
    * second container (rolling deploy) gets different calls, or none, never the same one.
    */
   async claim(limit = CRM_BATCH): Promise<string[]> {
+    await this.refresh();
     const now = this.now();
     const rows = await this.db.$queryRaw<{ id: string }[]>`
       UPDATE "calls" SET "crm_locked_until" = ${new Date(now.getTime() + CRM_LEASE_MS)}
@@ -255,6 +276,7 @@ export class CrmSync {
 
   /** Syncs one call now (admin resync, tests). A global error comes back as ERROR with its message; the call is untouched. */
   async syncCall(callId: string): Promise<{ status: CrmStatus | "BUSY" | "SKIPPED"; error?: string }> {
+    await this.refresh();
     if (!(await this.claimOne(callId))) return { status: "BUSY" };
     try {
       return { status: await this.syncClaimed(callId) };
@@ -296,7 +318,7 @@ export class CrmSync {
       if (m) {
         module = m.module;
         record = { id: m.record.id, name: recordName(m.record) };
-      } else if (phone && this.o.createUnknownLeads) { // off for now: unknown numbers are "not in Zoho"
+      } else if (phone && this.cur.createUnknownLeads) { // Settings > Zoho CRM; off: unknown numbers are "not in Zoho"
         module = "Leads";
         const name = call.contactName?.trim() || phone;
         const id = await this.client.create("Leads", { Last_Name: name, Phone: call.phoneE164 ?? phone, Lead_Source: LEAD_SOURCE });
@@ -410,6 +432,7 @@ export class CrmSync {
   }
 
   async contactTick(): Promise<number> {
+    await this.refresh();
     const ids = await this.claimContacts();
     for (let i = 0; i < ids.length; i++) {
       try {
@@ -424,6 +447,7 @@ export class CrmSync {
 
   /** Syncs one contact now (tests, admin). A global error comes back as ERROR; the contact is untouched. */
   async syncContact(contactId: string): Promise<{ status: CrmStatus | "BUSY" | "SKIPPED"; error?: string }> {
+    await this.refresh();
     const now = this.now();
     const n = await this.db.$executeRaw`
       UPDATE "contacts" SET "crm_locked_until" = ${new Date(now.getTime() + CRM_LEASE_MS)}
@@ -483,7 +507,7 @@ export class CrmSync {
       if (m) {
         module = m.module;
         id = m.record.id;
-      } else if (this.o.createUnknownLeads) {
+      } else if (this.cur.createUnknownLeads) {
         module = "Leads";
         const owner = c.owner ? await this.ownerId(c.owner.email) : undefined;
         id = await this.client.create("Leads", {
@@ -669,5 +693,17 @@ export function crmFromConfig(db: Db, config: Config, client: ZohoClient) {
     publicUrl: config.PUBLIC_URL,
     summarizeEnabled: config.SUMMARIZE_ENABLED,
     createUnknownLeads: config.ZOHO_CREATE_UNKNOWN_LEADS,
+    live: () => crmLiveFromSettings(db, config),
   });
+}
+
+/** Settings > Zoho CRM + Settings > AI (summaries) as sync options. */
+export async function crmLiveFromSettings(db: Db, config: Config): Promise<CrmLiveOptions> {
+  const [crm, ai] = await Promise.all([getCrmSettings(db, config), getAiSettings(db, config)]);
+  return {
+    summarizeEnabled: ai.summarize,
+    createUnknownLeads: crm.createUnknownLeads,
+    dialerSettleMin: crm.dialerSettleMin,
+    summaryWaitMin: crm.summaryWaitMin,
+  };
 }

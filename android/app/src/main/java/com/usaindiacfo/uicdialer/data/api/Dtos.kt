@@ -99,6 +99,34 @@ data class DeviceConfig(
     /** Tags reps may pick and the Lead Status list; empty from older servers (the app then uses defaults). */
     val allowedTags: List<String> = emptyList(),
     val leadStatuses: List<String> = emptyList(),
+    /** Set by admins in Settings (settings.calling); older servers leave them out, so these defaults apply. */
+    val callbackDefaultHour: Int = DEFAULT_CALLBACK_HOUR,
+    val callbackSlotHours: CallbackSlotHours = CallbackSlotHours(),
+    val morningReminderHour: Int = 9,
+    val recordingCheck: RecordingCheckConfig = RecordingCheckConfig(),
+) {
+    companion object {
+        /** "Tomorrow / Next week / Next month" follow-up hour until the server sends one. */
+        const val DEFAULT_CALLBACK_HOUR = 11
+    }
+}
+
+/** Morning / afternoon / evening follow-up slot hours (phone's own time zone). */
+@Serializable
+data class CallbackSlotHours(val morning: Int = 10, val afternoon: Int = 15, val evening: Int = 18)
+
+/** Recording checks; same meaning as server/src/devices/health.ts. */
+@Serializable
+data class RecordingCheckConfig(
+    val flagNoRecCalls: Int = 5,
+    val flagLowRecMinCalls: Int = 10,
+    val flagLowRecPct: Int = 50,
+    /** Remind the rep after this many unrecorded calls ... */
+    val nagCalls: Int = 3,
+    /** ... within this many days. */
+    val nagDays: Int = 2,
+    /** Calls shorter than this are ignored. */
+    val minCallSec: Int = 30,
 )
 
 @Serializable

@@ -52,6 +52,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.map
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -207,6 +208,9 @@ fun ContactDetailScreen(phone: String, onBack: () -> Unit) {
     val container = appContainer()
     val vm: ContactDetailViewModel = viewModel(key = "contact-$phone", factory = viewModelFactory { initializer { ContactDetailViewModel(container, phone) } })
     val state by vm.state.collectAsStateWithLifecycle()
+    /** Admin's default follow-up hour (Settings > Callback times); the cached config, default 11 until loaded. */
+    val callbackHour by remember { container.deviceConfigRepository.config.map { it.callbackDefaultHour } }
+        .collectAsStateWithLifecycle(com.usaindiacfo.uicdialer.data.api.DeviceConfig.DEFAULT_CALLBACK_HOUR)
     val context = LocalContext.current
     val call = rememberCaller()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load() }
@@ -328,9 +332,9 @@ fun ContactDetailScreen(phone: String, onBack: () -> Unit) {
                     Text("Follow up", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("Tomorrow" to 1L, "2 days" to 2L, "Next week" to 7L).forEach { (label, days) ->
-                            AssistChip(onClick = { vm.setFollowUp(followUpInDays(days)) }, label = { Text(label) })
+                            AssistChip(onClick = { vm.setFollowUp(followUpInDays(days, callbackHour)) }, label = { Text(label) })
                         }
-                        AssistChip(onClick = { pickFollowUp(context, null) { vm.setFollowUp(it) } }, label = { Text("Pick") })
+                        AssistChip(onClick = { pickFollowUp(context, null, callbackHour) { vm.setFollowUp(it) } }, label = { Text("Pick") })
                     }
                 }
             }
@@ -432,7 +436,7 @@ private fun LeadSheet(
 }
 
 /** [days] from today at 11:00 local, the same default time the date picker uses. */
-private fun followUpInDays(days: Long): Long {
+private fun followUpInDays(days: Long, hour: Int): Long {
     val zone = java.time.ZoneId.systemDefault()
-    return java.time.LocalDate.now(zone).plusDays(days).atTime(11, 0).atZone(zone).toInstant().toEpochMilli()
+    return java.time.LocalDate.now(zone).plusDays(days).atTime(hour.coerceIn(0, 23), 0).atZone(zone).toInstant().toEpochMilli()
 }

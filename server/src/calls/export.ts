@@ -1,6 +1,9 @@
 /** CSV export of the call list (GET /api/calls/export). */
 
-/** Hard cap per export; narrow the filters (dates, person) for more. */
+/**
+ * Default cap per export (admins change it: Settings > Privacy & data, settings.data.exportMaxRows); narrow the
+ * filters (dates, person) for more. The call timeline's limit of 200 stays fixed: that is UI paging, not a policy.
+ */
 export const EXPORT_MAX_ROWS = 10_000;
 
 export const EXPORT_COLUMNS = [

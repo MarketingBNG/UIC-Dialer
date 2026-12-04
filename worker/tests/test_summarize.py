@@ -166,8 +166,9 @@ def test_summarizer_failure_reports_usage():
 
 def test_settings_summary_defaults():
     s = Settings.from_env({"WORKER_TOKEN": "w" * 40})
-    assert s.summary_model == "claude-sonnet-5-5" and s.summarize_enabled
-    assert not Settings.from_env({"WORKER_TOKEN": "w" * 40, "SUMMARIZE_ENABLED": "false"}).summarize_enabled
+    assert s.summary_model == "claude-sonnet-5-5"
+    # No worker switch any more: the old env var is ignored (admin Settings decide what is queued).
+    assert not hasattr(Settings.from_env({"WORKER_TOKEN": "w" * 40, "SUMMARIZE_ENABLED": "false"}), "summarize_enabled")
 
 
 @respx.mock
@@ -192,3 +193,20 @@ def test_summarize_batch_live_fallback_counts_the_failed_batch_reply():
                           poll_s=0)
     assert isinstance(res["j1"], SummaryError)
     assert res["j1"].usage["input_tokens"] == 300 and res["j1"].usage["output_tokens"] == 60
+
+
+def test_job_model_overrides_env_model():
+    settings = Settings.from_env({**ENV, "SUMMARY_MODEL": "claude-sonnet-5-5"})
+    api = FakeApi([{"jobId": "j1", "callId": "c1", "priority": 10, "model": "claude-haiku-5-5"}])
+    s = Summarizer(api, client(reply(GOOD)), settings)
+    s.tick()
+    assert s.client.messages.calls[0]["model"] == "claude-haiku-5-5"
+    assert api.summaries["j1"]["model"] == "claude-haiku-5-5"
+
+
+def test_missing_job_model_falls_back_to_env():
+    settings = Settings.from_env({**ENV, "SUMMARY_MODEL": "claude-opus-5-5"})
+    api = FakeApi([{"jobId": "j1", "callId": "c1", "priority": 10}])
+    s = Summarizer(api, client(reply(GOOD)), settings)
+    s.tick()
+    assert s.client.messages.calls[0]["model"] == "claude-opus-5-5"

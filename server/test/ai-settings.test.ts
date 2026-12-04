@@ -65,3 +65,45 @@ describe("AI hints settings", () => {
     expect((await get("/api/settings/ai", adminEmail)).json()).toMatchObject({ workerBriefs: true });
   });
 });
+
+describe("claim payload carries the admin's AI choices", () => {
+  const claim = async (kinds: string[]) =>
+    (
+      await t.app.inject({ method: "POST", url: "/internal/jobs/claim", headers: t.workerHeaders, payload: { workerId: "w-aim", limit: 5, kinds, provider: "elevenlabs" } })
+    ).json() as { jobs: { kind: string; callId: string; model?: string; language?: string }[] };
+  const job = async (kind: string) => {
+    const u = await t.db.user.findUniqueOrThrow({ where: { email: repEmail } });
+    const c = await t.db.call.create({
+      data: { userId: u.id, startedAt: new Date(), originalSha256: `aim-${kind}-${Math.random()}`, status: "TRANSCRIBED", durationS: 60 },
+    });
+    await t.db.job.create({ data: { callId: c.id, kind, priority: 10 } });
+    return c.id;
+  };
+
+  it("sends no model / language until an admin saves them, then sends them per kind", async () => {
+    await job("summarize");
+    await job("transcribe");
+    const before = await claim(["summarize", "transcribe"]);
+    expect(before.jobs).toHaveLength(2);
+    for (const j of before.jobs) expect(j.model ?? j.language).toBeUndefined();
+    expect((await get("/api/settings/ai", adminEmail)).json()).toMatchObject({ provider: "elevenlabs" });
+
+    const h = await t.sessionFor(adminEmail);
+    const put = await t.app.inject({
+      method: "PUT",
+      url: "/api/settings/ai",
+      headers: h,
+      payload: { models: { translate: "claude-opus-5-5", summary: "claude-haiku-5-5", score: "claude-sonnet-5-5", brief: "claude-sonnet-5-5" }, transcribeLanguage: "hi" },
+    });
+    expect(put.statusCode).toBe(200);
+    await job("summarize");
+    await job("transcribe");
+    await job("translate");
+    const after = await claim(["summarize", "transcribe", "translate"]);
+    const by = Object.fromEntries(after.jobs.map((j) => [j.kind, j]));
+    expect(by["summarize"]).toMatchObject({ model: "claude-haiku-5-5" });
+    expect(by["translate"]).toMatchObject({ model: "claude-opus-5-5" });
+    expect(by["transcribe"]).toMatchObject({ language: "hi" });
+    expect(by["transcribe"]?.model).toBeUndefined();
+  });
+});

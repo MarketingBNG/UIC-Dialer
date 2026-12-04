@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Db } from "./db.js";
+import { getCallingSettings } from "./adminSettings/calling.js";
 
 /** Config pushed to every phone; admins change it without shipping a new APK. */
 export const DeviceConfig = z.object({
@@ -14,6 +15,27 @@ export const DeviceConfig = z.object({
   minVersionCode: z.number().int().positive().max(2_000_000_000).nullable().default(null),
   /** Force update: every newly published version is required. */
   requireLatest: z.boolean().default(false),
+  // Set in Settings > Calling / Phones (settings.calling) and merged in by getSettings. Optional with today's values,
+  // so old rows and old apps (they ignore unknown keys) keep working.
+  /** Hour (phone's own time zone) for the Tomorrow / Next week / Next month follow-up quick picks. */
+  callbackDefaultHour: z.number().int().min(0).max(23).default(11),
+  /** Morning / afternoon / evening follow-up slots (hours). */
+  callbackSlotHours: z
+    .object({ morning: z.number().int().min(0).max(23), afternoon: z.number().int().min(0).max(23), evening: z.number().int().min(0).max(23) })
+    .default({ morning: 10, afternoon: 15, evening: 18 }),
+  /** Default morning summary reminder hour; a rep's own choice on the phone wins. */
+  morningReminderHour: z.number().int().min(0).max(23).default(9),
+  /** Recording checks on the phone (RecordingCheck / DeviceHealth). */
+  recordingCheck: z
+    .object({
+      flagNoRecCalls: z.number().int(),
+      flagLowRecMinCalls: z.number().int(),
+      flagLowRecPct: z.number().int(),
+      nagCalls: z.number().int(),
+      nagDays: z.number().int(),
+      minCallSec: z.number().int(),
+    })
+    .default({ flagNoRecCalls: 5, flagLowRecMinCalls: 10, flagLowRecPct: 50, nagCalls: 3, nagDays: 2, minCallSec: 30 }),
 });
 export type DeviceConfig = z.infer<typeof DeviceConfig>;
 
@@ -38,7 +60,19 @@ export const DEFAULT_DEVICE_CONFIG: DeviceConfig = {
   businessOnly: true,
   minVersionCode: null,
   requireLatest: false,
+  callbackDefaultHour: 11,
+  callbackSlotHours: { morning: 10, afternoon: 15, evening: 18 },
+  morningReminderHour: 9,
+  recordingCheck: { flagNoRecCalls: 5, flagLowRecMinCalls: 10, flagLowRecPct: 50, nagCalls: 3, nagDays: 2, minCallSec: 30 },
 };
+
+/** Phone config keys owned by settings.calling: never stored in device_config (getSettings fills them in). */
+export const CALLING_KEYS = ["callbackDefaultHour", "callbackSlotHours", "morningReminderHour", "recordingCheck"] as const;
+export function withoutCallingKeys<T extends object>(c: T): Omit<T, (typeof CALLING_KEYS)[number]> {
+  const out: Record<string, unknown> = { ...(c as Record<string, unknown>) };
+  for (const k of CALLING_KEYS) delete out[k];
+  return out as Omit<T, (typeof CALLING_KEYS)[number]>;
+}
 
 export const AppUpdatePolicy = DeviceConfig.pick({ minVersionCode: true, requireLatest: true });
 export type AppUpdatePolicy = z.infer<typeof AppUpdatePolicy>;
@@ -65,8 +99,15 @@ export async function getSettings(db: Db) {
   const row = await db.setting.findUnique({ where: { id: 1 } });
   const deviceConfig = DeviceConfig.safeParse(row?.deviceConfig);
   const latestApp = LatestApp.safeParse(row?.latestApp);
+  const calling = await getCallingSettings(db);
   return {
-    deviceConfig: deviceConfig.success ? deviceConfig.data : DEFAULT_DEVICE_CONFIG,
+    deviceConfig: {
+      ...(deviceConfig.success ? deviceConfig.data : DEFAULT_DEVICE_CONFIG),
+      callbackDefaultHour: calling.callbackDefaultHour,
+      callbackSlotHours: calling.slotHours,
+      morningReminderHour: calling.morningReminderHour,
+      recordingCheck: calling.recording,
+    },
     latestApp: latestApp.success ? latestApp.data : null,
   };
 }

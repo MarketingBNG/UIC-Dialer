@@ -152,12 +152,15 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
     var showLead by remember { mutableStateOf(false) }
     var leadCfg by remember { mutableStateOf<com.usaindiacfo.uicdialer.data.api.DeviceConfig?>(null) }
     LaunchedEffect(Unit) { leadCfg = runCatching { c.deviceConfigRepository.current() }.getOrNull() }
+    /** Admin's callback times (default follow-up hour, time slots); defaults until the cached config loads. */
+    val cb = leadCfg ?: com.usaindiacfo.uicdialer.data.api.DeviceConfig()
     /** Only to show the post-call coaching hint when coaching or plans are on (one request, no polling). */
     var aiOn by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { aiOn = runCatching { c.apiClient.features() }.getOrNull()?.let { it.scoring || it.briefs } == true }
     /** "Pick a day" + "Pick a time" builder under the quick picks. */
     var day by remember { mutableStateOf<java.time.LocalDate?>(null) }
-    var time by remember { mutableStateOf(java.time.LocalTime.of(TimeSlot.MORNING.hour, 0)) }
+    var time by remember { mutableStateOf(java.time.LocalTime.of(TimeSlot.MORNING.hour(), 0)) }
+    LaunchedEffect(leadCfg) { leadCfg?.let { if (day == null) time = java.time.LocalTime.of(TimeSlot.MORNING.hour(it.callbackSlotHours), 0) } }
     val askName = a.contact?.name.isNullOrBlank()
     val askCompany = a.contact?.company.isNullOrBlank()
 
@@ -216,8 +219,8 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
 
     fun pickCustom(def: OutcomeDto) {
         val onPicked: (Long) -> Unit = { save(def, it) }
-        if (OutcomeLogic.prompt(def.ruleEnum) == OutcomePrompt.DATE) pickFollowUpDate(context, followUpAt, onPicked)
-        else pickFollowUp(context, followUpAt, onPicked)
+        if (OutcomeLogic.prompt(def.ruleEnum) == OutcomePrompt.DATE) pickFollowUpDate(context, followUpAt, cb.callbackDefaultHour, onPicked)
+        else pickFollowUp(context, followUpAt, cb.callbackDefaultHour, onPicked)
     }
 
     // After saving with "Message after saving": the outcome is queued; offer the template picker for this number.
@@ -317,10 +320,10 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
                 }
                 OutcomeLogic.quickPicks(d).forEach { p ->
                     Button(
-                        onClick = { save(d, OutcomeLogic.quickPickMs(p, System.currentTimeMillis(), java.time.ZoneId.systemDefault())) },
+                        onClick = { save(d, OutcomeLogic.quickPickMs(p, System.currentTimeMillis(), java.time.ZoneId.systemDefault(), cb.callbackDefaultHour)) },
                         enabled = !saving,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                    ) { Text(p.label, style = MaterialTheme.typography.titleMedium) }
+                    ) { Text(OutcomeLogic.quickPickLabel(p, cb.callbackDefaultHour), style = MaterialTheme.typography.titleMedium) }
                 }
                 val zone = java.time.ZoneId.systemDefault()
                 Text("Or pick a day", style = MaterialTheme.typography.labelLarge)
@@ -346,10 +349,10 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
                     Text("Time", style = MaterialTheme.typography.labelLarge)
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TimeSlot.entries.forEach { s ->
-                            val t = java.time.LocalTime.of(s.hour, 0)
+                            val t = java.time.LocalTime.of(s.hour(cb.callbackSlotHours), 0)
                             FilterChip(selected = time == t, onClick = { time = t }, label = { Text(s.label) }, modifier = Modifier.heightIn(min = 48.dp))
                         }
-                        val exact = TimeSlot.entries.none { java.time.LocalTime.of(it.hour, 0) == time }
+                        val exact = TimeSlot.entries.none { java.time.LocalTime.of(it.hour(cb.callbackSlotHours), 0) == time }
                         FilterChip(
                             selected = exact,
                             onClick = {

@@ -202,6 +202,14 @@ describe("checks", () => {
     await t.db.job.updateMany({ where: { callId: call.id }, data: { status: "DONE" } });
   });
 
+  it("a budget level removed in Settings while active is resolved, not left active", async () => {
+    const c = fakeCliq();
+    await t.db.alertState.create({ data: { key: "claude-spend-80", active: true, firstAt: new Date(), lastSentAt: new Date() } });
+    await runChecks(t.db, disk(10), c.send, new Date(), { claudeBudgetPcts: [90, 100] });
+    expect(c.sent).toEqual([expect.stringMatching(/^Resolved: Claude translation spend warning at 80% removed/)]);
+    expect((await t.db.alertState.findUniqueOrThrow({ where: { key: "claude-spend-80" } })).active).toBe(false);
+  });
+
   it("no worker ever seen does not alert", async () => {
     const c = fakeCliq();
     await runChecks(t.db, disk(10), c.send);

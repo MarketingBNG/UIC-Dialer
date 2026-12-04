@@ -142,8 +142,8 @@ def test_brief_batch_maps_results():
 
 def test_settings_brief_defaults():
     s = Settings.from_env({"WORKER_TOKEN": "w" * 40})
-    assert s.brief_enabled and s.brief_model == "claude-sonnet-5-5"  # on by default; the admin switch decides
-    assert not Settings.from_env({"WORKER_TOKEN": "w" * 40, "BRIEF_ENABLED": "false"}).brief_enabled
-    s = Settings.from_env({"WORKER_TOKEN": "w" * 40, "BRIEF_ENABLED": "true", "SUMMARY_MODEL": "claude-opus-5-5"})
-    assert s.brief_enabled and s.brief_model == "claude-opus-5-5"
+    assert s.brief_model == "claude-sonnet-5-5"  # no worker switch: the admin's Settings decide
+    assert not hasattr(Settings.from_env({"WORKER_TOKEN": "w" * 40, "BRIEF_ENABLED": "false"}), "brief_enabled")
+    s = Settings.from_env({"WORKER_TOKEN": "w" * 40, "SUMMARY_MODEL": "claude-opus-5-5"})
+    assert s.brief_model == "claude-opus-5-5"
     assert Settings.from_env({"WORKER_TOKEN": "w" * 40, "BRIEF_MODEL": "x"}).brief_model == "x"

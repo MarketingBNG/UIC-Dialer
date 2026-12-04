@@ -34,8 +34,9 @@ class Summarizer(Translator):
         self._hold(job_id)
         try:
             transcript = self.api.get_transcript(job["callId"])
-            out, usage = summarize_call(self.client, transcript, job.get("agentName"), self.model)
-            self.api.post_summary(job_id, summary_payload(out, usage, self.model, False, bool(job.get("maskPii"))))
+            model = self.model_for(job)
+            out, usage = summarize_call(self.client, transcript, job.get("agentName"), model)
+            self.api.post_summary(job_id, summary_payload(out, usage, model, False, bool(job.get("maskPii"))))
             log.info("summarized", job_id=job_id, call_id=job["callId"], batch=False)
         except Exception as e:  # noqa: BLE001 - reported and retried by the API
             log.exception("summarize failed", job_id=job_id)
@@ -46,6 +47,7 @@ class Summarizer(Translator):
     def translate_backlog(self, jobs: list[dict], batch_id: str | None = None) -> None:
         calls: dict[str, tuple[dict, str | None]] = {}
         mask = {job["jobId"]: bool(job.get("maskPii")) for job in jobs}
+        model = self.batch_model(jobs)
         for job in jobs:
             try:
                 calls[job["jobId"]] = (self.api.get_transcript(job["callId"]), job.get("agentName"))
@@ -55,7 +57,7 @@ class Summarizer(Translator):
         if not calls:
             return
         try:
-            results = summarize_batch(self.client, calls, model=self.model, poll_s=self.poll_s,
+            results = summarize_batch(self.client, calls, model=model, poll_s=self.poll_s,
                                       **self._batch_opts(list(calls), batch_id))
         except Exception as e:  # noqa: BLE001 - whole batch failed; every job is retried
             log.exception("summarize batch failed", jobs=len(calls))
@@ -68,7 +70,7 @@ class Summarizer(Translator):
                 continue
             out, usage = r
             try:
-                self.api.post_summary(job_id, summary_payload(out, usage, self.model, True, mask[job_id]))
+                self.api.post_summary(job_id, summary_payload(out, usage, model, True, mask[job_id]))
             except Exception:
                 log.exception("could not post summary", job_id=job_id)
         log.info("summarize batch done", jobs=len(calls))

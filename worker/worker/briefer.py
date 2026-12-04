@@ -46,8 +46,9 @@ class Briefer(Translator):
         self._hold(job_id)
         try:
             ctx = job.get("context")
-            out, usage = brief_one(self.client, ctx, self.model, job.get("agentName"))
-            self.api.post_brief(job_id, brief_payload(out, usage, self.model, False, bool(job.get("maskPii")), ctx))
+            model = self.model_for(job)
+            out, usage = brief_one(self.client, ctx, model, job.get("agentName"))
+            self.api.post_brief(job_id, brief_payload(out, usage, model, False, bool(job.get("maskPii")), ctx))
             log.info("brief built", job_id=job_id, call_id=job["callId"], batch=False)
         except Exception as e:  # noqa: BLE001 - reported and retried by the API
             log.exception("brief failed", job_id=job_id)
@@ -57,11 +58,12 @@ class Briefer(Translator):
 
     def translate_backlog(self, jobs: list[dict], batch_id: str | None = None) -> None:
         by_id = {job["jobId"]: job for job in jobs}
+        model = self.batch_model(jobs)
         contexts = {job["jobId"]: job.get("context") for job in jobs}
         if not contexts:
             return
         try:
-            results = brief_batch(self.client, contexts, model=self.model, poll_s=self.poll_s,
+            results = brief_batch(self.client, contexts, model=model, poll_s=self.poll_s,
                                   **self._batch_opts(list(contexts), batch_id))
         except Exception as e:  # noqa: BLE001 - whole batch failed; every job is retried
             log.exception("brief batch failed", jobs=len(contexts))
@@ -75,7 +77,7 @@ class Briefer(Translator):
             out, usage = r
             job = by_id[job_id]
             try:
-                self.api.post_brief(job_id, brief_payload(out, usage, self.model, True, bool(job.get("maskPii")),
+                self.api.post_brief(job_id, brief_payload(out, usage, model, True, bool(job.get("maskPii")),
                                                           job.get("context")))
             except Exception:
                 log.exception("could not post brief", job_id=job_id)

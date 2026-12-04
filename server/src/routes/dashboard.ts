@@ -4,12 +4,15 @@ import { callScope, requireSession } from "../auth/guards.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { Prisma, type AuditAction, type User } from "../generated/prisma/client.js";
 import { LEAD_STATUSES, LeadSettings, getLeadSettings, saveLeadSettings } from "../leads/tags.js";
-import { AppUpdatePolicy, DeviceConfig, getSettings } from "../settings.js";
+import { AppUpdatePolicy, DeviceConfig, getSettings, withoutCallingKeys } from "../settings.js";
 import { bucketName, callsWithoutRecordings, fewRecordings, isThrottled } from "../devices/health.js";
 import { fromNumbers, isNewSim, setSimNumber } from "../devices/sims.js";
 import { firefliesUsage } from "../fireflies/budget.js";
 import { compressionStats, queueCompressionBackfill, queueSummaryBackfill, queueTranslationBackfill } from "../jobs/queue.js";
-import { BOM, CSV_HEADER, EXPORT_MAX_ROWS, csvLines } from "../calls/export.js";
+import { BOM, CSV_HEADER, csvLines } from "../calls/export.js";
+import { activeCliqUrl, getAlertSettings } from "../adminSettings/alerts.js";
+import { getCallingSettings } from "../adminSettings/calling.js";
+import { getDataSettings } from "../adminSettings/data.js";
 import { cliqSender } from "../alerts/cliq.js";
 import { throughput } from "../alerts/metrics.js";
 import { CostSettings, getCostSettings, saveCostSettings, translationUsage } from "../translation/cost.js";
@@ -243,11 +246,12 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
 
   /**
    * CSV of the filtered call list with summaries and transcripts (same filters as /api/calls, newest first,
-   * at most EXPORT_MAX_ROWS). Managers and admins only; every export is audit-logged.
+   * at most the admin's export limit, Settings > Privacy & data). Managers and admins only; every export is audit-logged.
    */
   app.get("/api/calls/export", managers, async (req, reply) => {
     const q = ListQuery.omit({ cursor: true, limit: true }).parse(req.query);
-    const { where } = await listWhere(req, { ...q, limit: EXPORT_MAX_ROWS });
+    const maxRows = (await getDataSettings(deps.db, deps.config)).exportMaxRows;
+    const { where } = await listWhere(req, { ...q, limit: maxRows });
     // Pages of 500 so only the CSV text is held, not thousands of Prisma rows with their transcripts.
     const select = {
       id: true,
@@ -267,8 +271,8 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     // Keyset paging on (startedAt, id) values, not a Prisma cursor row: if the last row of a page is deleted
     // (retention purge, manager delete) mid-export, a row cursor returns an empty page and truncates the CSV.
     let last: { startedAt: Date; id: string } | undefined;
-    while (lines.length - 1 < EXPORT_MAX_ROWS) {
-      const take = Math.min(500, EXPORT_MAX_ROWS - (lines.length - 1));
+    while (lines.length - 1 < maxRows) {
+      const take = Math.min(500, maxRows - (lines.length - 1));
       const page = await deps.db.call.findMany({
         where: last
           ? {
@@ -526,6 +530,8 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.get("/api/devices", managers, async () => {
+    const now = new Date();
+    const { recording } = await getCallingSettings(deps.db);
     const devices = await deps.db.device.findMany({
       orderBy: { lastSeenAt: { sort: "desc", nulls: "last" } },
       include: { user: { select: { id: true, name: true, email: true } }, sims: { orderBy: { slot: "asc" } } },
@@ -540,8 +546,8 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
       // Derived flags (additive) so the dashboard and the app show the same warnings.
       standbyBucketName: bucketName(d.standbyBucket),
       throttled: isThrottled(d),
-      callsWithoutRecordings: callsWithoutRecordings(d),
-      fewRecordings: fewRecordings(d),
+      callsWithoutRecordings: callsWithoutRecordings(d, now, recording),
+      fewRecordings: fewRecordings(d, now, recording),
     }));
   });
 
@@ -632,11 +638,11 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
 
   /** Posts a test message to the Zoho Cliq channel (bypasses dedupe). */
   app.post("/api/admin/test-alert", admins, async (req) => {
-    const url = deps.config.CLIQ_WEBHOOK_URL;
-    if (!url) throw new HttpError(409, "Alerts are off: CLIQ_WEBHOOK_URL is not set on the server");
+    const url = (await getAlertSettings(deps.db, deps.config, { fresh: true })).cliqWebhookUrl;
+    if (!url) throw new HttpError(409, "Alerts are off: add a Cliq channel link in Settings > Alerts");
     const by = currentUser(req);
     const ok = await cliqSender(url, (m) => req.log.warn(m))(`Test alert from UIC Dialer, sent by ${by.name ?? by.email}.`);
-    if (!ok) throw new HttpError(502, "Zoho Cliq did not accept the message; check the webhook URL");
+    if (!ok) throw new HttpError(502, "Zoho Cliq did not accept the message; check the channel link in Settings > Alerts");
     return { sent: true };
   });
 
@@ -756,23 +762,27 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
   app.put("/api/settings/device-config", admins, async (req) => {
     // Keep the force-update fields when the caller doesn't send them (they have their own endpoint below).
     const { deviceConfig: cur } = await getSettings(deps.db);
-    const deviceConfig = DeviceConfig.parse({ minVersionCode: cur.minVersionCode, requireLatest: cur.requireLatest, ...(req.body as object) });
+    // Callback / reminder / recording fields belong to Settings > Calling and Phones: not stored here.
+    const deviceConfig = withoutCallingKeys(
+      DeviceConfig.parse({ minVersionCode: cur.minVersionCode, requireLatest: cur.requireLatest, ...withoutCallingKeys(req.body as object) }),
+    );
     await deps.db.setting.upsert({ where: { id: 1 }, create: { id: 1, deviceConfig }, update: { deviceConfig } });
     await audit(req, "SETTINGS_CHANGE", undefined, { deviceConfig });
-    return deviceConfig;
+    return (await getSettings(deps.db)).deviceConfig;
   });
 
   /** Force update: the lowest app version phones may keep using. */
   app.put("/api/settings/app-update", admins, async (req) => {
     const policy = AppUpdatePolicy.parse(req.body);
     const { deviceConfig: cur } = await getSettings(deps.db);
-    const deviceConfig = { ...cur, ...policy };
+    const deviceConfig = withoutCallingKeys({ ...cur, ...policy });
     await deps.db.setting.upsert({ where: { id: 1 }, create: { id: 1, deviceConfig }, update: { deviceConfig } });
     await audit(req, "SETTINGS_CHANGE", undefined, { appUpdate: policy });
-    return deviceConfig;
+    return { ...cur, ...policy };
   });
 
   app.get("/api/stats", managers, async () => {
+    const alertSettings = await getAlertSettings(deps.db, deps.config);
     const [byStatus, queue, disk, staleDevices, fireflies, rates, translation, compression] = await Promise.all([
       deps.db.call.groupBy({ by: ["status"], _count: true }),
       deps.db.job.groupBy({ by: ["status"], _count: true }),
@@ -790,7 +800,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
       staleDevices,
       // Throughput + backlog ETA (additive).
       throughput: rates,
-      alertsEnabled: !!deps.config.CLIQ_WEBHOOK_URL,
+      alertsEnabled: !!activeCliqUrl(alertSettings),
       // Claude translation spend vs. its monthly cap (additive).
       translation: {
         month: translation.month,

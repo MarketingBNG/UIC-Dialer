@@ -1,6 +1,10 @@
 import { existsSync } from "node:fs";
-import { cliqSender } from "./alerts/cliq.js";
-import { startAlertLoop, startRepairLoop } from "./alerts/checks.js";
+import { type AlertSender, cliqSender } from "./alerts/cliq.js";
+import { startAlertLoop } from "./alerts/checks.js";
+import { activeCliqUrl, getAlertSettings } from "./adminSettings/alerts.js";
+import { getCallingSettings } from "./adminSettings/calling.js";
+import { getDataSettings } from "./adminSettings/data.js";
+import { seedAiSettings } from "./ai/settings.js";
 import { buildApp } from "./app.js";
 import { createGoogleVerifier } from "./auth/google.js";
 import { DashboardOidc } from "./auth/oidc.js";
@@ -35,13 +39,23 @@ const zoho = config.ZOHO_REFRESH_TOKEN
 const crm = zoho ? crmFromConfig(db, config, zoho) : undefined;
 // Errors are logged through app.log once the app exists.
 let logCrmError: (err: unknown) => void = () => {};
-const crmLoop = crm
-  ? new CrmLoop(crm, {
-      db,
-      onError: (err) => logCrmError(err),
-      alert: config.CLIQ_WEBHOOK_URL ? cliqSender(config.CLIQ_WEBHOOK_URL, (m) => logCrmError(m)) : undefined,
-    })
-  : undefined;
+let logWarn: (msg: string) => void = () => {};
+
+// The Cliq channel comes from Settings > Alerts (env CLIQ_WEBHOOK_URL only until an admin saves one), read on every
+// alert pass, so changing or removing it needs no restart. null = alerts and daily reports are off.
+let cachedSender: { url: string; send: AlertSender } | null = null;
+const currentSender = async (): Promise<AlertSender | null> => {
+  const url = activeCliqUrl(await getAlertSettings(db, config));
+  if (!url) return null;
+  if (cachedSender?.url !== url) cachedSender = { url, send: cliqSender(url, (m) => logWarn(m)) };
+  return cachedSender.send;
+};
+/** For the CRM loop: sends through the current channel; false (not sent, retried later) while alerts are off. */
+const settingsSender: AlertSender = async (text) => {
+  const send = await currentSender();
+  return send ? send(text) : false;
+};
+const crmLoop = crm ? new CrmLoop(crm, { db, onError: (err) => logCrmError(err), alert: settingsSender }) : undefined;
 
 const app = await buildApp(
   {
@@ -63,17 +77,30 @@ const app = await buildApp(
 );
 
 if (!oidc) app.log.warn("GOOGLE_WEB_CLIENT_SECRET not set: dashboard sign-in disabled");
+logWarn = (m) => app.log.warn(m);
 
-// Zoho Cliq alerts every 5 minutes; off when CLIQ_WEBHOOK_URL is empty.
-const stopAlerts = config.CLIQ_WEBHOOK_URL
-  ? startAlertLoop(db, storage, cliqSender(config.CLIQ_WEBHOOK_URL, (m) => app.log.warn(m)), (err) =>
-      app.log.error({ err }, "alert checks failed"),
-      (m) => app.log.info(m),
-      { enabled: config.REPAIR_MISATTACHED, region: config.DEFAULT_PHONE_REGION, zoho },
-    )
-  : (app.log.warn("CLIQ_WEBHOOK_URL not set: alerts disabled"),
-    startRepairLoop(db, (err) => app.log.error({ err }, "nightly repair failed"), (m) => app.log.info(m),
-      { enabled: config.REPAIR_MISATTACHED, region: config.DEFAULT_PHONE_REGION, zoho }));
+// One-time: the AI on/off switches still only in env become stored settings (stored values are never changed).
+await seedAiSettings(db, config).then(
+  (keys) => keys.length > 0 && app.log.info({ keys }, "AI settings seeded from env"),
+  (err: unknown) => app.log.error({ err }, "AI settings seed failed"),
+);
+
+// Every 5 minutes: Zoho Cliq alerts + daily reports (when Settings > Alerts has them on and a channel set), then
+// the nightly repairs, which always run. The nightly wrong-recording repair follows Settings > Privacy & data.
+const stopAlerts = startAlertLoop(db, storage, {
+  sender: currentSender,
+  settings: async () => {
+    const [a, c] = await Promise.all([getAlertSettings(db, config), getCallingSettings(db)]);
+    return { ...a, recording: c.recording };
+  },
+  repair: async () => ({
+    enabled: (await getDataSettings(db, config)).nightlyRepair,
+    region: config.DEFAULT_PHONE_REGION,
+    zoho,
+  }),
+  onError: (err) => app.log.error({ err }, "alert checks / nightly repair failed"),
+  log: (m) => app.log.info(m),
+});
 
 // Zoho CRM sync every minute (single instance); off when ZOHO_REFRESH_TOKEN is empty.
 // Global Zoho failures back the loop off (5 to 60 min) and raise one Cliq alert. Only messages are logged.

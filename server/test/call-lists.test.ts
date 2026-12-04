@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_OUTCOME_IDS } from "../src/activity/outcomes.js";
 import { numberKey } from "../src/privacy/clientNumbers.js";
+import { DEFAULT_CALLING, saveCallingSettings } from "../src/adminSettings/calling.js";
+import { Prisma } from "../src/generated/prisma/client.js";
 import { setupTestApp, uniqueEmail } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof setupTestApp>>;
@@ -121,6 +123,23 @@ describe("rep session", () => {
     // repContactScope: the assignee can read the (unowned) list contact by phone.
     const byPhone = await inject("GET", `/v1/contacts/by-phone?phone=${encodeURIComponent(cs[0]!.phoneE164)}`, rep.headers);
     expect(byPhone.json().contact.id).toBe(cs[0]!.id);
+  });
+
+  it("holds a list contact for the admin's list hold time (Settings > Calling)", async () => {
+    const rep = await teamRep();
+    const cs = await contacts(1, null);
+    const list = (await createList(mgr, { assigneeIds: [rep.user.id], contactIds: cs.map((c) => c.id) })).json();
+    try {
+      await saveCallingSettings(t.db, { ...DEFAULT_CALLING, listHoldMin: 60 });
+      const before = Date.now();
+      const a = (await next(rep.headers, list.id)).json();
+      const row = await t.db.callListItem.findUniqueOrThrow({ where: { id: a.item.id } });
+      const heldMin = (row.leaseUntil!.getTime() - before) / 60_000;
+      expect(heldMin).toBeGreaterThan(59);
+      expect(heldMin).toBeLessThan(61);
+    } finally {
+      await t.db.setting.updateMany({ data: { calling: Prisma.DbNull } });
+    }
   });
 
   it("two reps never get the same item", async () => {

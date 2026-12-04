@@ -4,6 +4,8 @@ import { touchWorker } from "../alerts/checks.js";
 import { translateCapped } from "../translation/cost.js";
 import { getPrivacySettings } from "../privacy/settings.js";
 import { getAiSettings, noteWorkerKinds } from "../ai/settings.js";
+import { claimAiOptions } from "../adminSettings/ai.js";
+import { getDataSettings } from "../adminSettings/data.js";
 import { briefContext } from "../ai/brief.js";
 import { requireWorker } from "../auth/guards.js";
 import { HttpError, type Deps } from "../context.js";
@@ -33,7 +35,7 @@ const Claim = z.object({
   limit: z.number().int().min(1).max(20).default(1),
   // Old workers send no kinds and only get transcription jobs.
   kinds: z.array(z.enum(JOB_KINDS)).min(1).max(JOB_KINDS.length).default(["transcribe"]),
-  // The worker's transcription provider. Accepted for older workers; ignored.
+  // The worker's transcription service: shown read-only in Settings > AI (it is set per worker, not per job).
   provider: z.string().max(50).optional(),
 });
 
@@ -113,11 +115,11 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
   const auth = { preHandler: requireWorker(deps), config: { rateLimit: false as const } };
 
   app.post("/internal/jobs/claim", auth, async (req) => {
-    const { workerId, limit, kinds: asked } = Claim.parse(req.body);
+    const { workerId, limit, kinds: asked, provider } = Claim.parse(req.body);
     let kinds = asked;
     await touchWorker(deps.db, workerId);
     // A worker only asks for the kinds it runs: the AI hints settings show whether coaching / plans have a worker.
-    noteWorkerKinds(asked);
+    noteWorkerKinds(asked, Date.now(), provider);
     // Claude monthly cap: translate and summarize jobs stay QUEUED until next month or a higher cap.
     const claude: readonly string[] = CLAUDE_KINDS;
     if (kinds.some((k) => claude.includes(k)) && (await translateCapped(deps.db))) kinds = kinds.filter((k) => !claude.includes(k));
@@ -163,6 +165,8 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
     }
     // Admin setting: the worker masks Aadhaar / card numbers before posting a transcript or translation.
     const { maskPii } = await getPrivacySettings(deps.db);
+    // Admin AI settings: the model per AI job and the call language for transcription (read once per claim).
+    const aiOpts = await claimAiOptions(deps.db, deps.config);
     // Brief jobs: the contact, its recent summarized calls and notes (no transcript fetch needed).
     const contexts = new Map<string, Awaited<ReturnType<typeof briefContext>>>();
     for (const j of jobs) if (j.kind === "brief") contexts.set(j.id, await briefContext(deps.db, j.callId));
@@ -191,6 +195,7 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
         audioPath: `/internal/audio/${j.callId}`,
         ...(j.kind === "transcribe" ? { firefliesUploaded: inFireflies.has(j.callId) } : {}),
         maskPii,
+        ...aiOpts(j.kind),
         // Summaries: the staff member on the call, so Claude can tell Agent from Customer.
         ...(j.kind === "summarize" || j.kind === "score"
           ? { agentName: byId.get(j.callId)?.user.name ?? byId.get(j.callId)?.user.email ?? null }
@@ -270,13 +275,15 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
     const jobId = z.uuid().parse(req.params.jobId);
     const body = Result.parse(req.body);
     if (!body.ok && body.usage && body.model) await recordTranslationCost(deps.db, jobId, body.model, body.usage);
+    // What to queue next comes from Settings (AI, Privacy & data); env only until an admin saves.
+    const [ai, data] = await Promise.all([getAiSettings(deps.db, deps.config), getDataSettings(deps.db, deps.config)]);
     const ok = body.ok
       ? await completeJob(deps.db, jobId, body.workerId, body, {
-          translate: deps.config.TRANSLATE_ENABLED,
-          compress: deps.config.COMPRESS_AFTER_TRANSCRIBE,
-          summarize: deps.config.SUMMARIZE_ENABLED,
+          translate: ai.translate,
+          compress: data.autoCompress,
+          summarize: ai.summarize,
         })
-      : await failJob(deps.db, jobId, body.workerId, body.error, body.retryable, { brief: (await getAiSettings(deps.db, deps.config)).briefs });
+      : await failJob(deps.db, jobId, body.workerId, body.error, body.retryable, { brief: ai.briefs });
     if (!ok) throw new HttpError(409, "Job is not locked by this worker");
     return reply.code(204).send();
   });
@@ -284,7 +291,8 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
   app.post<{ Params: { jobId: string } }>("/internal/jobs/:jobId/translation", resultOpts, async (req, reply) => {
     const jobId = z.uuid().parse(req.params.jobId);
     const body = Translation.parse(req.body);
-    if (!(await completeTranslation(deps.db, jobId, body.workerId, body, { summarize: deps.config.SUMMARIZE_ENABLED }))) {
+    const { summarize } = await getAiSettings(deps.db, deps.config);
+    if (!(await completeTranslation(deps.db, jobId, body.workerId, body, { summarize }))) {
       throw new HttpError(409, "Job is not a translate job locked by this worker");
     }
     return reply.code(204).send();

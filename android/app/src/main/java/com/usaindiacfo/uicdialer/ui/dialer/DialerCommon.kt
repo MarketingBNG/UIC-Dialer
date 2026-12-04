@@ -52,10 +52,10 @@ fun formatWhen(context: Context, ms: Long): String =
 fun formatDuration(s: Int?): String? = s?.let { if (it < 60) "${it}s" else "${it / 60}m ${it % 60}s" }
 
 /** Platform date then time pickers (phone's zone); calls [onPicked] with epoch millis. Defaults to tomorrow 11:00. */
-fun pickFollowUp(context: Context, initialMs: Long?, onPicked: (Long) -> Unit) {
+fun pickFollowUp(context: Context, initialMs: Long?, hour: Int, onPicked: (Long) -> Unit) {
     val zone = ZoneId.systemDefault()
     val start = initialMs?.let { ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(it), zone) }
-        ?: LocalDate.now(zone).plusDays(1).atTime(11, 0).atZone(zone)
+        ?: LocalDate.now(zone).plusDays(1).atTime(hour.coerceIn(0, 23), 0).atZone(zone)
     DatePickerDialog(context, { _, y, m, d ->
         TimePickerDialog(context, { _, h, min ->
             onPicked(LocalDate.of(y, m + 1, d).atTime(LocalTime.of(h, min)).atZone(zone).toInstant().toEpochMilli())
@@ -65,13 +65,14 @@ fun pickFollowUp(context: Context, initialMs: Long?, onPicked: (Long) -> Unit) {
     }.show()
 }
 
-/** Platform date picker only (follow-up date); the time is 11:00 that day in the phone's zone. */
-fun pickFollowUpDate(context: Context, initialMs: Long?, onPicked: (Long) -> Unit) {
+/** Platform date picker only (follow-up date); the time is [hour]:00 (admin's default follow-up time) that day in the phone's zone. */
+fun pickFollowUpDate(context: Context, initialMs: Long?, hour: Int, onPicked: (Long) -> Unit) {
     val zone = ZoneId.systemDefault()
+    val h = hour.coerceIn(0, 23)
     val start = initialMs?.let { ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(it), zone) }
-        ?: LocalDate.now(zone).plusDays(1).atTime(11, 0).atZone(zone)
+        ?: LocalDate.now(zone).plusDays(1).atTime(h, 0).atZone(zone)
     DatePickerDialog(context, { _, y, m, d ->
-        onPicked(LocalDate.of(y, m + 1, d).atTime(LocalTime.of(11, 0)).atZone(zone).toInstant().toEpochMilli())
+        onPicked(LocalDate.of(y, m + 1, d).atTime(LocalTime.of(h, 0)).atZone(zone).toInstant().toEpochMilli())
     }, start.year, start.monthValue - 1, start.dayOfMonth).apply {
         datePicker.minDate = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
     }.show()

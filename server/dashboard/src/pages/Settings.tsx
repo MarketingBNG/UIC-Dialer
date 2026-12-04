@@ -18,20 +18,30 @@ import { api, type DeviceConfig, type Settings } from "../api";
 import { MaintenanceJobs } from "../components/MaintenanceJobs";
 import { ClientListPanel } from "../components/Privacy";
 import { ErrorBox, FormError, Hint, PageHeader, Spinner } from "../ui";
-import { AiHintsTab } from "./settings/AiHints";
+import { AiTab } from "./settings/AiHints";
+import { AlertsTab } from "./settings/Alerts";
+import { CallbackTimesSection, ListHoldSection } from "./settings/CallbackTimes";
+import { DataStorageSections } from "./settings/DataStorage";
 import { DncTab } from "./settings/Dnc";
 import { LeadSourcesTab } from "./settings/LeadSources";
 import { OutcomesTab } from "./settings/Outcomes";
+import { PhonesTab } from "./settings/Phones";
 import { RetentionTab } from "./settings/Retention";
 import { ScriptsTab } from "./settings/Scripts";
+import { SecurityTab } from "./settings/Security";
 import { TargetsTab } from "./settings/Targets";
 import { TemplatesTab } from "./settings/Templates";
+import { ZohoCrmTab } from "./settings/ZohoCrm";
 
 const TABS = [
   { to: "/settings/calling", label: "Calling" },
   { to: "/settings/leads", label: "Leads & numbers" },
-  { to: "/settings/privacy", label: "Privacy" },
-  { to: "/settings/ai", label: "AI hints" },
+  { to: "/settings/privacy", label: "Privacy & data" },
+  { to: "/settings/ai", label: "AI" },
+  { to: "/settings/alerts", label: "Alerts" },
+  { to: "/settings/zoho", label: "Zoho CRM" },
+  { to: "/settings/phones", label: "Phones" },
+  { to: "/settings/security", label: "Security" },
   { to: "/settings/advanced", label: "Advanced" },
 ];
 
@@ -46,11 +56,11 @@ const OLD_TABS: [string, string][] = [
   ["retention", "/settings/privacy"],
 ];
 
-/** Admin settings in 4 tabs (each its own URL). Managers reach Do not call through their own route. */
+/** Admin settings in tabs (each its own URL). Managers reach Do not call through their own route. */
 export function SettingsPage() {
   return (
     <>
-      <PageHeader title="Settings" subtitle="What reps see on calls, where leads go, and privacy." />
+      <PageHeader title="Settings" subtitle="What reps see on calls, where leads go, privacy, AI, alerts and Zoho." />
       <nav aria-label="Settings" className={cn(tabsListClass, "mb-5")}>
         {TABS.map((t) => (
           <NavLink key={t.to} to={t.to} className={tabLinkClass}>
@@ -63,8 +73,12 @@ export function SettingsPage() {
         <Route index element={<Navigate to="/settings/calling" replace />} />
         <Route path="calling" element={<CallingTab />} />
         <Route path="leads" element={<LeadsTab />} />
-        <Route path="privacy" element={<RetentionTab />} />
-        <Route path="ai" element={<AiHintsTab />} />
+        <Route path="privacy" element={<PrivacyDataTab />} />
+        <Route path="ai" element={<AiTab />} />
+        <Route path="alerts" element={<AlertsTab />} />
+        <Route path="zoho" element={<ZohoCrmTab />} />
+        <Route path="phones" element={<PhonesTab />} />
+        <Route path="security" element={<SecurityTab />} />
         <Route path="advanced" element={<AdvancedTab />} />
         {OLD_TABS.map(([from, to]) => (
           <Route key={from} path={from} element={<Navigate to={to} replace />} />
@@ -109,6 +123,21 @@ function CallingTab() {
       <Section id="targets">
         <TargetsTab />
       </Section>
+      <Section id="callback-times">
+        <CallbackTimesSection />
+      </Section>
+      <Section id="list-hold">
+        <ListHoldSection />
+      </Section>
+    </>
+  );
+}
+
+function PrivacyDataTab() {
+  return (
+    <>
+      <RetentionTab />
+      <DataStorageSections />
     </>
   );
 }
@@ -361,7 +390,8 @@ function DeviceConfigForm({ initial }: { initial: DeviceConfig }) {
     minVersionCode: initial.minVersionCode,
     requireLatest: initial.requireLatest,
   };
-  const dirty = JSON.stringify(config) !== JSON.stringify(initial);
+  // Compare only the fields this form sends (the server also returns phone settings saved elsewhere).
+  const dirty = (Object.keys(config) as (keyof DeviceConfig)[]).some((k) => JSON.stringify(config[k]) !== JSON.stringify(initial[k]));
 
   const save = useMutation({
     mutationFn: () => api<DeviceConfig>("/api/settings/device-config", { method: "PUT", body: config }),

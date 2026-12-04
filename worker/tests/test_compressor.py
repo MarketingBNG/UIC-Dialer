@@ -122,9 +122,9 @@ def test_tick_claims_one_compress_job_at_a_time(monkeypatch):
     assert done == ["j1"]
 
 
-def test_compress_can_be_turned_off():
-    assert Settings.from_env(ENV).compress_enabled is True
-    assert Settings.from_env({**ENV, "COMPRESS_ENABLED": "false"}).compress_enabled is False
+def test_compress_has_no_worker_switch():
+    # COMPRESS_ENABLED is ignored: the compressor runs whenever ffmpeg is there; admin Settings decide what is queued.
+    assert not hasattr(Settings.from_env({**ENV, "COMPRESS_ENABLED": "false"}), "compress_enabled")
 
 
 @pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg not installed")

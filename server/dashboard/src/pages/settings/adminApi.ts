@@ -1,0 +1,91 @@
+import { api } from "../../api";
+
+/** Admin Settings groups (server/src/routes/adminSettings.ts). GET returns effective values; PUT takes a partial. */
+export type ModelId = "claude-opus-5-5" | "claude-sonnet-5-5" | "claude-haiku-5-5";
+export interface AiModels {
+  translate: ModelId;
+  summary: ModelId;
+  score: ModelId;
+  brief: ModelId;
+}
+export interface AiGroup {
+  summarize: boolean;
+  coaching: boolean;
+  briefs: boolean;
+  translate: boolean;
+  models: AiModels;
+  transcribeLanguage: string | null;
+}
+export interface AiGroupView extends AiGroup {
+  /** Features whose model an admin saved; the others follow the server's own default. */
+  savedModels?: (keyof AiModels)[];
+  modelChoices: { id: ModelId; label: string }[];
+  languages: string[];
+  provider: string | null;
+  workerScoring?: boolean;
+  workerBriefs?: boolean;
+}
+export interface ReportTime {
+  enabled: boolean;
+  hour: number;
+}
+export interface AlertsGroup {
+  enabled: boolean;
+  phoneSilentHours: number;
+  repeatHours: number;
+  claudeBudgetPcts: number[];
+  firefliesBudgetPcts: number[];
+  callingReport: ReportTime;
+  systemReport: ReportTime;
+}
+export interface AlertsView extends AlertsGroup {
+  cliqWebhook: { set: boolean; host: string | null };
+}
+/** cliqWebhookUrl: a string replaces the link, null removes it, absent keeps it. */
+export type AlertsPatch = Partial<AlertsGroup> & { cliqWebhookUrl?: string | null };
+export interface CrmGroup {
+  createUnknownLeads: boolean;
+  dialerSettleMin: number;
+  summaryWaitMin: number;
+}
+export interface RecordingRules {
+  flagNoRecCalls: number;
+  flagLowRecMinCalls: number;
+  flagLowRecPct: number;
+  nagCalls: number;
+  nagDays: number;
+  minCallSec: number;
+}
+export interface CallingGroup {
+  callbackDefaultHour: number;
+  slotHours: { morning: number; afternoon: number; evening: number };
+  listHoldMin: number;
+  morningReminderHour: number;
+  recording: RecordingRules;
+}
+export interface SecurityGroup {
+  sessionIdleDays: number;
+  sessionMaxDays: number;
+}
+export interface SecurityView extends SecurityGroup {
+  info: { autoAddDomain: string | null; defaultCountry: string };
+}
+export interface DataGroup {
+  autoCompress: boolean;
+  nightlyRepair: boolean;
+  exportMaxRows: number;
+}
+
+export interface GroupTypes {
+  ai: { view: AiGroupView; patch: Partial<Omit<AiGroup, "models">> & { models?: Partial<AiModels> } };
+  alerts: { view: AlertsView; patch: AlertsPatch };
+  crm: { view: CrmGroup; patch: Partial<CrmGroup> };
+  calling: { view: CallingGroup; patch: Partial<CallingGroup> };
+  security: { view: SecurityView; patch: Partial<SecurityGroup> };
+  data: { view: DataGroup; patch: Partial<DataGroup> };
+}
+export type Group = keyof GroupTypes;
+
+export const getGroup = <G extends Group>(g: G) => api<GroupTypes[G]["view"]>(`/api/settings/${g}`);
+export const saveGroup = <G extends Group>(g: G, patch: GroupTypes[G]["patch"]) =>
+  api<GroupTypes[G]["view"]>(`/api/settings/${g}`, { method: "PUT", body: patch });

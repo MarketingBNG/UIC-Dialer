@@ -159,10 +159,10 @@ def test_scorer_failure_reports_usage():
 
 def test_settings_score_defaults():
     s = Settings.from_env({"WORKER_TOKEN": "w" * 40})
-    assert s.score_enabled and s.score_model == "claude-sonnet-5-5"  # on by default; the admin switch decides
-    assert not Settings.from_env({"WORKER_TOKEN": "w" * 40, "SCORE_ENABLED": "false"}).score_enabled
-    s = Settings.from_env({"WORKER_TOKEN": "w" * 40, "SCORE_ENABLED": "true", "SUMMARY_MODEL": "claude-opus-5-5"})
-    assert s.score_enabled and s.score_model == "claude-opus-5-5"
+    assert s.score_model == "claude-sonnet-5-5"  # no worker switch: the admin's Settings decide
+    assert not hasattr(Settings.from_env({"WORKER_TOKEN": "w" * 40, "SCORE_ENABLED": "false"}), "score_enabled")
+    s = Settings.from_env({"WORKER_TOKEN": "w" * 40, "SUMMARY_MODEL": "claude-opus-5-5"})
+    assert s.score_model == "claude-opus-5-5"
     assert Settings.from_env({"WORKER_TOKEN": "w" * 40, "SCORE_MODEL": "x"}).score_model == "x"
 
 

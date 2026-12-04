@@ -10,6 +10,7 @@ import com.usaindiacfo.uicdialer.detect.CallLogMatcher
 /** Throttling / recording-health facts sent with the heartbeat and shown in setup. */
 object DeviceHealth {
     const val GOOGLE_DIALER = "com.google.android.dialer"
+    /** Defaults; the live values come from deviceConfig.recordingCheck (admin Settings > Phones). */
     const val MIN_CALL_S = 30
     const val WINDOW_MS = 7 * 24 * 3600_000L
     /** Same thresholds as the server (server/src/devices/health.ts). */
@@ -26,13 +27,13 @@ object DeviceHealth {
     fun isGoogleDialer(pkg: String?) = pkg == GOOGLE_DIALER
 
     /** Calls of [MIN_CALL_S]+ seconds in the last 7 days; null without call-log permission. */
-    fun longCalls(context: Context, now: Long = System.currentTimeMillis()): Int? {
+    fun longCalls(context: Context, now: Long = System.currentTimeMillis(), minCallS: Int = MIN_CALL_S): Int? {
         if (!CallLogMatcher.hasPermission(context)) return null
-        return countLongCalls(CallLogMatcher.query(context, now - WINDOW_MS, now), now - WINDOW_MS)
+        return countLongCalls(CallLogMatcher.query(context, now - WINDOW_MS, now), now - WINDOW_MS, minCallS)
     }
 
-    fun countLongCalls(entries: List<CallLogEntry>, sinceMs: Long): Int =
-        entries.count { it.dateMs >= sinceMs && it.durationS >= MIN_CALL_S }
+    fun countLongCalls(entries: List<CallLogEntry>, sinceMs: Long, minCallS: Int = MIN_CALL_S): Int =
+        entries.count { it.dateMs >= sinceMs && it.durationS >= minCallS }
 
     fun bucketName(bucket: Int?): String? = when {
         bucket == null -> null
@@ -49,7 +50,8 @@ object DeviceHealth {
 
     fun throttled(bucket: Int?) = bucket != null && bucket >= BUCKET_RARE
 
-    fun callsWithoutRecordings(calls: Int?, recordings: Int?) = calls != null && calls > CALLS_NO_REC_MIN && recordings == 0
+    fun callsWithoutRecordings(calls: Int?, recordings: Int?, noRecCalls: Int = CALLS_NO_REC_MIN) =
+        calls != null && calls > noRecCalls && recordings == 0
 
     /** WorkInfo.STOP_REASON_* names; same table as the dashboard. */
     fun stopReasonLabel(r: Int): String = when (r) {

@@ -15,7 +15,7 @@ import { moveOnto } from "./dedupe.js";
  *   else (different number only) gets its number/time from the file name ("meta").
  * Zoho Calls/Notes w logged on the wrong lead are deleted first, then w is re-queued for sync.
  * When both files fit the shared call (back-to-back calls to one number), the recordings' lengths decide: see
- * decideByLength. Anything unclear is left alone. Off unless REPAIR_MISATTACHED=true.
+ * decideByLength. Anything unclear is left alone. On by default; admins pause it in Settings > Privacy & data (settings.data.nightlyRepair).
  */
 const IST_MS = 5.5 * 3600_000;
 const SLACK_MS = 30_000;

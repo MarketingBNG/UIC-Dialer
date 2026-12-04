@@ -3,8 +3,8 @@ import { getSettings } from "../settings.js";
 import type { AlertSender } from "./cliq.js";
 import { sendAlert } from "./cliq.js";
 
-/** Report goes out once a day after this hour (IST). */
-const REPORT_HOUR_IST = 10;
+/** Report goes out once a day after this hour (IST). Default; admins set it in Settings > Alerts. */
+export const REPORT_HOUR_IST = 10;
 const IST_MS = 5.5 * 3600_000;
 const DAY = 24 * 3600_000;
 
@@ -46,9 +46,15 @@ export function reportText(rows: PhoneRow[], latest: string | null, now: Date): 
 }
 
 /** Sends the daily report once per IST day, after REPORT_HOUR_IST. Safe to call every few minutes. */
-export async function dailyPhoneReport(db: Db, send: AlertSender, now = new Date()): Promise<boolean> {
+export async function dailyPhoneReport(
+  db: Db,
+  send: AlertSender,
+  now = new Date(),
+  opts: { enabled?: boolean; hour?: number } = {},
+): Promise<boolean> {
+  if (opts.enabled === false) return false;
   const ist = new Date(now.getTime() + IST_MS);
-  if (ist.getUTCHours() < REPORT_HOUR_IST) return false;
+  if (ist.getUTCHours() < (opts.hour ?? REPORT_HOUR_IST)) return false;
   const day = ist.toISOString().slice(0, 10);
   const key = `daily-phone-report:${day}`;
   if (await db.alertState.findUnique({ where: { key } })) return false;

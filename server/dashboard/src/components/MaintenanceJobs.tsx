@@ -153,7 +153,7 @@ function TestAlert({ enabled }: { enabled: boolean | undefined }) {
       title="Test alert"
       text={
         enabled === false
-          ? "Off: set CLIQ_WEBHOOK_URL on the server to get Zoho Cliq alerts."
+          ? "Alerts are off: add a Cliq channel link in Settings > Alerts."
           : "Zoho Cliq gets a message when something stops working, the disk is nearly full or a phone stops syncing."
       }
       action={

@@ -219,7 +219,7 @@ export async function blockFireflies(db: Db, error: string, job?: { jobId: strin
   return until;
 }
 
-export async function firefliesUsage(db: Db, now = new Date()) {
+export async function firefliesUsage(db: Db, now = new Date(), alertThresholds: readonly number[] = ALERT_THRESHOLDS) {
   const state = await getFirefliesState(db);
   const month = monthKey(now);
   const [{ used, reserved }, sent, waiting] = await Promise.all([
@@ -236,7 +236,7 @@ export async function firefliesUsage(db: Db, now = new Date()) {
     usedMinutes: used,
     reservedMinutes: reserved,
     pct,
-    thresholds: ALERT_THRESHOLDS.filter((t) => pct >= t),
+    thresholds: alertThresholds.filter((t) => pct >= t),
     approvedBacklogCount: state.approvedBacklogCount,
     backlogSent: sent,
     deleteAfterFetch: state.deleteAfterFetch,

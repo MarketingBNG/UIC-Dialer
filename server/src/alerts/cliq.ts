@@ -3,7 +3,7 @@ import type { Db } from "../db.js";
 /** Sends one message to the alert channel; resolves true when the channel accepted it. */
 export type AlertSender = (text: string) => Promise<boolean>;
 
-/** An active alert repeats at most this often. */
+/** An active alert repeats at most this often (default; admins set it in Settings > Alerts). */
 export const REPEAT_MS = 6 * 3600_000;
 const TIMEOUT_MS = 10_000;
 
@@ -45,12 +45,12 @@ export async function sendAlert(
   key: string,
   text: string,
   now = new Date(),
-  opts: { repeat?: boolean } = {},
+  opts: { repeat?: boolean; repeatMs?: number } = {},
 ): Promise<boolean> {
   await db.alertState.createMany({ data: [{ key }], skipDuplicates: true });
   const before = await db.alertState.findUniqueOrThrow({ where: { key } });
   // repeat: false sends once per activation (e.g. a budget threshold).
-  const cutoff = opts.repeat === false ? new Date(0) : new Date(now.getTime() - REPEAT_MS);
+  const cutoff = opts.repeat === false ? new Date(0) : new Date(now.getTime() - (opts.repeatMs ?? REPEAT_MS));
   const { count } = await db.alertState.updateMany({
     where: {
       key,

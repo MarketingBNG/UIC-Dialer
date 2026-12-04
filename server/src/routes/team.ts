@@ -6,7 +6,7 @@ import { repUserScope } from "../activity/service.js";
 import { daysBetween, meToday, rangeBounds, teamStats } from "../activity/stats.js";
 import { queueScoreBackfill } from "../jobs/queue.js";
 import { audit } from "../audit.js";
-import { AiSettings, getAiSettings, saveAiSettings, workerRunsKind } from "../ai/settings.js";
+import { getAiSettings } from "../ai/settings.js";
 
 const StatsQuery = z.object({
   range: z.enum(["today", "7d", "30d"]).default("today"),
@@ -75,25 +75,10 @@ export async function teamRoutes(app: FastifyInstance, deps: Deps) {
     return { updated: r.count };
   });
 
-  /** What the UIs may show: AI scoring and summaries are switched on server-side (the worker also needs its key). */
+  /** What the UIs may show: AI scoring, summaries and plans as switched in Settings > AI. */
   app.get("/api/features", anyone, async () => {
     const ai = await getAiSettings(deps.db, deps.config);
-    return { scoring: ai.coaching, summaries: deps.config.SUMMARIZE_ENABLED, briefs: ai.briefs };
-  });
-
-  /** AI hints switches (env defaults until an admin saves them) and whether a worker is running each kind. */
-  app.get("/api/settings/ai", admins, async () => ({
-    ...(await getAiSettings(deps.db, deps.config)),
-    workerScoring: workerRunsKind("score"),
-    workerBriefs: workerRunsKind("brief"),
-  }));
-
-  /** Coaching / next call plan switches: once saved, they win over SCORE_ENABLED / BRIEFS_ENABLED. */
-  app.put("/api/settings/ai", admins, async (req) => {
-    const next = AiSettings.parse(req.body);
-    await saveAiSettings(deps.db, next);
-    await audit(deps, req, "SETTINGS_CHANGE", { ai: next });
-    return { ...next, workerScoring: workerRunsKind("score"), workerBriefs: workerRunsKind("brief") };
+    return { scoring: ai.coaching, summaries: ai.summarize, briefs: ai.briefs };
   });
 
   /** Queues an AI score for every summarized call without one (counts toward the Claude cap). */

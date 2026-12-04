@@ -9,6 +9,8 @@ import com.usaindiacfo.uicdialer.data.api.ApiClient
 import com.usaindiacfo.uicdialer.data.api.DeviceConfig
 import com.usaindiacfo.uicdialer.data.db.ClientHashDao
 import com.usaindiacfo.uicdialer.data.db.DncHashDao
+import com.usaindiacfo.uicdialer.reminders.ReminderStore
+import com.usaindiacfo.uicdialer.reminders.Reminders
 import com.usaindiacfo.uicdialer.sync.SyncPrefs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -58,7 +60,18 @@ class DeviceConfigRepository(
             }
         }
         syncDnc()
+        applyMorningDefault(cfg)
         return cfg
+    }
+
+    /** Admin's default morning summary time: used only while the rep hasn't picked their own. */
+    private fun applyMorningDefault(cfg: DeviceConfig) {
+        runCatching {
+            val store = ReminderStore(context)
+            if (store.serverHour == cfg.morningReminderHour) return
+            store.serverHour = cfg.morningReminderHour
+            if (!store.hasOwnHour) Reminders.scheduleMorning(context, androidx.work.ExistingWorkPolicy.REPLACE)
+        }
     }
 
     /**

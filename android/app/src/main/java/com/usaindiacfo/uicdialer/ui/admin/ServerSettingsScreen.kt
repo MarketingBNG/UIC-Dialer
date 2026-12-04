@@ -81,9 +81,10 @@ fun ServerSettingsScreen() {
             f == null && err != null -> ErrorState(err) { error = null; reload++ }
             f == null -> Loading()
             else -> {
-                val cfg = f.toConfig()
+                val cfg = f.toConfig(saved)
                 ConfigEditor(
                     form = f,
+                    current = saved,
                     onChange = { form = it },
                     latestApp = latestApp,
                     canSave = cfg != null && cfg != saved && !busy,
@@ -124,9 +125,15 @@ private data class ConfigForm(
     val foldersOk get() = folderList.size <= 50 && folderList.all { it.length <= 200 }
     val cutoff get() = cutoffDays.trim().toIntOrNull()?.takeIf { it in 0..3650 }
 
-    fun toConfig(): DeviceConfig? {
+    /** [base]: the saved config; its admin-Settings fields (callback times etc.) are carried over so they never look edited. */
+    fun toConfig(base: DeviceConfig? = null): DeviceConfig? {
         if (!foldersOk) return null
+        val b = base ?: DeviceConfig()
         return DeviceConfig(
+            callbackDefaultHour = b.callbackDefaultHour,
+            callbackSlotHours = b.callbackSlotHours,
+            morningReminderHour = b.morningReminderHour,
+            recordingCheck = b.recordingCheck,
             recorderFolders = folderList,
             liveNetwork = liveNetwork,
             backlogEnabled = backlogEnabled,
@@ -153,6 +160,7 @@ private data class ConfigForm(
 @Composable
 private fun ConfigEditor(
     form: ConfigForm,
+    current: DeviceConfig?,
     onChange: (ConfigForm) -> Unit,
     latestApp: LatestAppInfo?,
     canSave: Boolean,
@@ -214,6 +222,8 @@ private fun ConfigEditor(
             TextButton(onClick = onReset, enabled = dirty) { Text("Discard changes") }
         }
 
+        current?.let { PhoneDefaultsSection(it) }
+
         HorizontalDivider()
         PrivacySection()
 
@@ -247,6 +257,21 @@ private fun ConfigEditor(
             Text("${it.versionName} (${it.versionCode}) · ${it.fileName}", style = MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+/** Read-only: callback times, morning reminder and recording checks are changed in the web dashboard's Settings. */
+@Composable
+private fun PhoneDefaultsSection(c: DeviceConfig) {
+    HorizontalDivider()
+    Text("Call times and recording checks", style = MaterialTheme.typography.labelLarge)
+    val s = c.callbackSlotHours
+    val r = c.recordingCheck
+    fun h(x: Int) = com.usaindiacfo.uicdialer.dialer.OutcomeLogic.hourText(x)
+    Text("Default follow-up time: ${h(c.callbackDefaultHour)}", style = MaterialTheme.typography.bodySmall)
+    Text("Time slots: morning ${h(s.morning)}, afternoon ${h(s.afternoon)}, evening ${h(s.evening)}", style = MaterialTheme.typography.bodySmall)
+    Text("Morning list default: ${h(c.morningReminderHour)} (reps can change theirs)", style = MaterialTheme.typography.bodySmall)
+    Text("Remind the rep after ${r.nagCalls} unrecorded calls in ${r.nagDays} days; calls under ${r.minCallSec} s are ignored.", style = MaterialTheme.typography.bodySmall)
+    Text("Change these in the web dashboard: Settings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** Queues English translations for transcripts made before translation existed. */

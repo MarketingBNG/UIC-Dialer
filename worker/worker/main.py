@@ -227,16 +227,18 @@ class _Heartbeat:
 
 def process_job(api: Api, provider: Provider, job: dict, language: str | None) -> None:
     job_id = job["jobId"]
+    # The call language chosen in admin Settings (sent with the job) wins over this worker's own setting.
+    lang = job.get("language") or language
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="uic-") as tmp, _Heartbeat(api, job_id):
         audio = Path(tmp) / f"audio{_EXT.get(job.get('mimeType') or '', '.bin')}"
         try:
             if getattr(provider, "remote", False):
                 # e.g. Fireflies: fetches the audio itself from a signed URL.
-                t = provider.transcribe_job(api, job, language)  # type: ignore[attr-defined]
+                t = provider.transcribe_job(api, job, lang)  # type: ignore[attr-defined]
             else:
                 api.download(job["audioPath"], audio)
-                t = provider.transcribe(audio, job.get("mimeType"), language)
+                t = provider.transcribe(audio, job.get("mimeType"), lang)
         except Deferred as e:
             # The API already re-queued the job (budget / batch gate / hard stop).
             log.info("job deferred", job_id=job_id, reason=str(e))
@@ -292,29 +294,29 @@ def run(settings: Settings) -> None:
 
         translator = Translator.start(api, settings, lambda: stopping)
     summarizer = None
-    if settings.anthropic_api_key and settings.summarize_enabled:
+    if settings.anthropic_api_key:
         from .summarizer import Summarizer
 
         summarizer = Summarizer.start(api, settings, lambda: stopping)
     scorer = None
-    if settings.anthropic_api_key and settings.score_enabled:
+    if settings.anthropic_api_key:
         from .scorer import Scorer
 
         scorer = Scorer.start(api, settings, lambda: stopping)
     briefer = None
-    if settings.anthropic_api_key and settings.brief_enabled:
+    if settings.anthropic_api_key:
         from .briefer import Briefer
 
         briefer = Briefer.start(api, settings, lambda: stopping)
 
     compressor = None
-    if settings.compress_enabled:
-        from .compressor import Compressor, ffmpeg_available
+    # Always ready when ffmpeg is there: the admin's Settings decide whether compress jobs are queued.
+    from .compressor import Compressor, ffmpeg_available
 
-        if ffmpeg_available():
-            compressor = Compressor.start(api, settings.idle_max_sleep, lambda: stopping)
-        else:
-            log.warning("ffmpeg not found; compress jobs are left for another worker")
+    if ffmpeg_available():
+        compressor = Compressor.start(api, settings.idle_max_sleep, lambda: stopping)
+    else:
+        log.warning("ffmpeg not found; compress jobs are left for another worker")
 
     if hasattr(provider, "sweep_leftovers"):
         threading.Thread(target=_sweep_loop, args=(api, provider, lambda: stopping), daemon=True,

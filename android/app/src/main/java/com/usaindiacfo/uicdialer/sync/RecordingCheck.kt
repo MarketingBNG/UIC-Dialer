@@ -7,17 +7,17 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.usaindiacfo.uicdialer.R
 import com.usaindiacfo.uicdialer.container
+import com.usaindiacfo.uicdialer.data.api.RecordingCheckConfig
 import com.usaindiacfo.uicdialer.detect.CallLogEntry
 import com.usaindiacfo.uicdialer.detect.CallLogMatcher
 import com.usaindiacfo.uicdialer.reminders.Notifications
 
 /**
- * Warns the rep when the phone's call recording looks switched off: the last [CALLS] connected calls
- * (30 s+, within 2 days) produced no recording file at all. Faster than the dashboard's 7-day check.
+ * Warns the rep when the phone's call recording looks switched off: the last nagCalls connected calls
+ * (minCallSec+, within nagDays) produced no recording file at all. Faster than the dashboard's 7-day check.
+ * Thresholds come from deviceConfig.recordingCheck (defaults 3 calls, 2 days, 30 s).
  */
 object RecordingCheck {
-    const val CALLS = 3
-    private const val WINDOW_MS = 2 * 24 * 3600_000L
     /** Give the recorder time to save the file after a call ends. */
     private const val GRACE_MS = 10 * 60_000L
     private const val NOTIFY_EVERY_MS = 24 * 3600_000L
@@ -25,19 +25,22 @@ object RecordingCheck {
     private const val NOTIF_ID = 9102
     private const val PREFS = "recording_check"
 
-    /** Start time of the oldest of the last [CALLS] qualifying calls, or null if there aren't enough yet. */
-    fun windowStart(entries: List<CallLogEntry>, now: Long): Long? {
+    private fun windowMs(rc: RecordingCheckConfig) = rc.nagDays.coerceIn(1, 14) * 24 * 3600_000L
+
+    /** Start time of the oldest of the last nagCalls qualifying calls, or null if there aren't enough yet. */
+    fun windowStart(entries: List<CallLogEntry>, now: Long, rc: RecordingCheckConfig = RecordingCheckConfig()): Long? {
+        val n = rc.nagCalls.coerceIn(1, 50)
         val calls = entries
-            .filter { it.durationS >= DeviceHealth.MIN_CALL_S && it.dateMs >= now - WINDOW_MS }
+            .filter { it.durationS >= rc.minCallSec && it.dateMs >= now - windowMs(rc) }
             .filter { it.dateMs + it.durationS * 1000L + GRACE_MS <= now }
             .sortedByDescending { it.dateMs }
-            .take(CALLS)
-        return if (calls.size < CALLS) null else calls.last().dateMs
+            .take(n)
+        return if (calls.size < n) null else calls.last().dateMs
     }
 
     /** True when recording looks off. [found] counts recording files newer than a time. */
-    fun looksOff(entries: List<CallLogEntry>, now: Long, found: (Long) -> Int): Boolean {
-        val since = windowStart(entries, now) ?: return false
+    fun looksOff(entries: List<CallLogEntry>, now: Long, rc: RecordingCheckConfig = RecordingCheckConfig(), found: (Long) -> Int): Boolean {
+        val since = windowStart(entries, now, rc) ?: return false
         return found(since) == 0
     }
 
@@ -48,9 +51,10 @@ object RecordingCheck {
     suspend fun run(context: Context): Boolean {
         if (!CallLogMatcher.hasPermission(context)) return false
         val now = System.currentTimeMillis()
-        val entries = runCatching { CallLogMatcher.query(context, now - WINDOW_MS, now) }.getOrElse { return isOff(context) }
+        val rc = runCatching { context.container.deviceConfigRepository.current().recordingCheck }.getOrDefault(RecordingCheckConfig())
+        val entries = runCatching { CallLogMatcher.query(context, now - windowMs(rc), now) }.getOrElse { return isOff(context) }
         val dao = context.container.db.recordings()
-        val since = windowStart(entries, now)
+        val since = windowStart(entries, now, rc)
         val off = since != null && dao.foundSince(since) == 0
         val p = prefs(context)
         p.edit().putBoolean("off", off).apply()

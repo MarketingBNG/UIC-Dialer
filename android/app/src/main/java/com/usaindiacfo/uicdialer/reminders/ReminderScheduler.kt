@@ -36,10 +36,18 @@ class ReminderStore(context: Context) {
         get() = prefs.getBoolean(KEY_ENABLED, true)
         set(v) = prefs.edit().putBoolean(KEY_ENABLED, v).apply()
 
-    /** Morning summary hour, IST. */
+    /** Morning summary hour, IST: the rep's own choice, else the admin's default from the server. */
     var summaryHour: Int
-        get() = prefs.getInt(KEY_HOUR, 9).coerceIn(0, 23)
+        get() = MorningHour.effective(if (prefs.contains(KEY_HOUR)) prefs.getInt(KEY_HOUR, 9) else null, serverHour)
         set(v) = prefs.edit().putInt(KEY_HOUR, v.coerceIn(0, 23)).apply()
+
+    /** True once the rep picked their own time in Settings (then the server default no longer applies). */
+    val hasOwnHour: Boolean get() = prefs.contains(KEY_HOUR)
+
+    /** Admin's default morning hour (deviceConfig.morningReminderHour); 9 until the config is fetched. */
+    var serverHour: Int
+        get() = prefs.getInt(KEY_SERVER_HOUR, MorningHour.DEFAULT).coerceIn(0, 23)
+        set(v) = prefs.edit().putInt(KEY_SERVER_HOUR, v.coerceIn(0, 23)).apply()
 
     var lastSummaryDate: String?
         get() = prefs.getString(KEY_LAST_SUMMARY, null)
@@ -65,10 +73,19 @@ class ReminderStore(context: Context) {
         const val KEY_FIRED = "fired"
         const val KEY_ENABLED = "enabled"
         const val KEY_HOUR = "hour"
+        const val KEY_SERVER_HOUR = "serverHour"
         const val KEY_LAST_SUMMARY = "lastSummaryDate"
         const val KEY_LEADS = "notified_leads"
         const val KEY_MISSED_CURSOR = "lastMissedScanMs"
     }
+}
+
+/** Which morning-summary hour applies. */
+object MorningHour {
+    const val DEFAULT = 9
+
+    /** The rep's own hour when they set one, else the server default. */
+    fun effective(own: Int?, server: Int?): Int = (own ?: server ?: DEFAULT).coerceIn(0, 23)
 }
 
 /** One AlarmManager alarm per follow-up; exact when allowed, else within a 10-minute window. */

@@ -30,7 +30,8 @@ object HeartbeatReporter {
         runCatching {
             val prefs = SyncPrefs(context)
             val last = prefs.lastSyncAt
-            val calls = DeviceHealth.longCalls(context, now)
+            val minCallS = runCatching { c.deviceConfigRepository.current().recordingCheck.minCallSec }.getOrDefault(DeviceHealth.MIN_CALL_S)
+            val calls = DeviceHealth.longCalls(context, now, minCallS)
             c.apiClient.heartbeat(
                 HeartbeatRequest(
                     appVersion = BuildConfig.VERSION_NAME,

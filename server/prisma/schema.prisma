@@ -390,8 +390,14 @@ model Setting {
   privacy      Json?
   // Allowed contact tags (see src/leads/tags.ts).
   lead         Json?
-  // AI hints: coaching after each call, next call plans (see src/ai/settings.ts). null = env defaults.
+  // AI settings: summaries, translation, coaching, next call plans, models (see src/adminSettings/ai.ts).
   ai           Json?
+  // Admin Settings groups (see src/adminSettings/). null / missing keys = today's env value or constant.
+  alerts       Json?
+  crm          Json?
+  calling      Json?
+  security     Json?
+  data         Json?
   updatedAt    DateTime @updatedAt @map("updated_at")
 
   @@map("settings")

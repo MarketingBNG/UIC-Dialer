@@ -7,8 +7,8 @@ import { sendAlert } from "./cliq.js";
  * phone's own dialer, and how many weren't answered (CNR) or were missed.
  */
 
-/** Sent once a day after this hour (IST), covering the previous IST day. */
-const REPORT_HOUR_IST = 9;
+/** Sent once a day after this hour (IST), covering the previous IST day. Default; admins set it in Settings > Alerts. */
+export const REPORT_HOUR_IST = 9;
 const IST_MS = 5.5 * 3600_000;
 const DAY = 24 * 3600_000;
 
@@ -46,9 +46,15 @@ export function callingReportText(day: string, reps: RepDay[]): string {
 }
 
 /** Sends yesterday's report once per IST day, after REPORT_HOUR_IST. Safe to call every few minutes. */
-export async function dailyCallingReport(db: Db, send: AlertSender, now = new Date()): Promise<boolean> {
+export async function dailyCallingReport(
+  db: Db,
+  send: AlertSender,
+  now = new Date(),
+  opts: { enabled?: boolean; hour?: number } = {},
+): Promise<boolean> {
+  if (opts.enabled === false) return false;
   const ist = new Date(now.getTime() + IST_MS);
-  if (ist.getUTCHours() < REPORT_HOUR_IST) return false;
+  if (ist.getUTCHours() < (opts.hour ?? REPORT_HOUR_IST)) return false;
   const today = ist.toISOString().slice(0, 10);
   const key = `daily-calling-report:${today}`;
   if (await db.alertState.findUnique({ where: { key } })) return false;

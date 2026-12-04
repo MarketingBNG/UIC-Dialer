@@ -21,7 +21,7 @@ class QuickPickTest {
 
     @Test fun tomorrowAndNextWeekAt11() {
         val now = ms(2026, 11, 30, 23, 50)
-        assertEquals(ms(2026, 12, 1, 11, 0), OutcomeLogic.quickPickMs(QuickPick.TOMORROW_11, now, zone))
+        assertEquals(ms(2026, 12, 1, 11, 0), OutcomeLogic.quickPickMs(QuickPick.TOMORROW, now, zone))
         assertEquals(ms(2026, 12, 7, 11, 0), OutcomeLogic.quickPickMs(QuickPick.NEXT_WEEK, now, zone))
         assertEquals(ms(2026, 12, 30, 11, 0), OutcomeLogic.quickPickMs(QuickPick.NEXT_MONTH, now, zone))
     }
@@ -39,7 +39,7 @@ class QuickPickTest {
     @Test fun picksPerRule() {
         assertEquals(emptyList<QuickPick>(), OutcomeLogic.quickPicks(def("NONE")))
         assertEquals(QuickPick.entries, OutcomeLogic.quickPicks(def("ASK_CALLBACK")))
-        assertEquals(listOf(QuickPick.TOMORROW_11, QuickPick.NEXT_WEEK, QuickPick.NEXT_MONTH), OutcomeLogic.quickPicks(def("ASK_FOLLOW_UP")))
+        assertEquals(listOf(QuickPick.TOMORROW, QuickPick.NEXT_WEEK, QuickPick.NEXT_MONTH), OutcomeLogic.quickPicks(def("ASK_FOLLOW_UP")))
     }
 
     @Test fun daysAheadAtTimeSlot() {
@@ -47,6 +47,24 @@ class QuickPickTest {
         assertEquals(ms(2026, 12, 2, 15, 0), OutcomeLogic.dayTimeMs(DayPick.IN_4.days, TimeSlot.AFTERNOON, now, zone))
         assertEquals(ms(2026, 12, 8, 10, 0), OutcomeLogic.dayTimeMs(DayPick.IN_10.days, TimeSlot.MORNING, now, zone))
         assertEquals(ms(2026, 11, 29, 18, 0), OutcomeLogic.dayTimeMs(DayPick.TOMORROW.days, TimeSlot.EVENING, now, zone))
+    }
+
+    @Test fun customCallbackHourMovesQuickPicks() {
+        val now = ms(2026, 11, 30, 23, 50)
+        assertEquals(ms(2026, 12, 1, 19, 0), OutcomeLogic.quickPickMs(QuickPick.TOMORROW, now, zone, 19))
+        assertEquals(ms(2026, 12, 7, 19, 0), OutcomeLogic.quickPickMs(QuickPick.NEXT_WEEK, now, zone, 19))
+        assertEquals(ms(2026, 12, 30, 19, 0), OutcomeLogic.quickPickMs(QuickPick.NEXT_MONTH, now, zone, 19))
+        assertEquals("Tomorrow 7 pm", OutcomeLogic.quickPickLabel(QuickPick.TOMORROW, 19))
+        assertEquals("Tomorrow 11 am", OutcomeLogic.quickPickLabel(QuickPick.TOMORROW))
+        assertEquals("Next week", OutcomeLogic.quickPickLabel(QuickPick.NEXT_WEEK, 19))
+    }
+
+    @Test fun customSlotHours() {
+        val now = ms(2026, 11, 28, 22, 10)
+        val slots = com.usaindiacfo.uicdialer.data.api.CallbackSlotHours(morning = 8, afternoon = 13, evening = 20)
+        assertEquals(ms(2026, 11, 29, 8, 0), OutcomeLogic.dayTimeMs(1, TimeSlot.MORNING, now, zone, slots))
+        assertEquals(ms(2026, 11, 29, 13, 0), OutcomeLogic.dayTimeMs(1, TimeSlot.AFTERNOON, now, zone, slots))
+        assertEquals(ms(2026, 11, 29, 20, 0), OutcomeLogic.dayTimeMs(1, TimeSlot.EVENING, now, zone, slots))
     }
 
     @Test fun exactTimeOnAPickedDate() {

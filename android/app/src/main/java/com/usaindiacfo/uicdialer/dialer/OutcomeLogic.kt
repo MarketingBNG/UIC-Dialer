@@ -1,11 +1,13 @@
 package com.usaindiacfo.uicdialer.dialer
 
 import com.usaindiacfo.uicdialer.data.api.CallOutcome
+import com.usaindiacfo.uicdialer.data.api.CallbackSlotHours
+import com.usaindiacfo.uicdialer.data.api.DeviceConfig
 import com.usaindiacfo.uicdialer.data.api.OutcomeDto
 import com.usaindiacfo.uicdialer.data.api.OutcomeRule
 
 /** One-tap follow-up times offered after a dated outcome ("Pick…" opens the platform picker instead). */
-enum class QuickPick(val label: String) { IN_1_HOUR("In 1 hour"), TOMORROW_11("Tomorrow 11 am"), NEXT_WEEK("Next week"), NEXT_MONTH("Next month") }
+enum class QuickPick(val label: String) { IN_1_HOUR("In 1 hour"), TOMORROW("Tomorrow"), NEXT_WEEK("Next week"), NEXT_MONTH("Next month") }
 
 /** "Pick a day" chips on the outcome sheet: days from today. */
 enum class DayPick(val label: String, val days: Long) {
@@ -13,7 +15,16 @@ enum class DayPick(val label: String, val days: Long) {
 }
 
 /** "Pick a time" chips on the outcome sheet. */
-enum class TimeSlot(val label: String, val hour: Int) { MORNING("Morning", 10), AFTERNOON("Afternoon", 15), EVENING("Evening", 18) }
+enum class TimeSlot(val label: String) {
+    MORNING("Morning"), AFTERNOON("Afternoon"), EVENING("Evening");
+
+    /** The slot's hour from the server's callback times. */
+    fun hour(slots: CallbackSlotHours = CallbackSlotHours()): Int = when (this) {
+        MORNING -> slots.morning
+        AFTERNOON -> slots.afternoon
+        EVENING -> slots.evening
+    }.coerceIn(0, 23)
+}
 
 /** What the outcome sheet asks for once an outcome is chosen. */
 enum class OutcomePrompt { NONE, DATE, DATE_TIME, RETRY, SAVE_NOW, CONFIRM_REMOVE }
@@ -50,26 +61,38 @@ object OutcomeLogic {
     /** Quick picks for [def]: none when it needs no date; date-only rules (follow-up) skip "In 1 hour". */
     fun quickPicks(def: OutcomeDto): List<QuickPick> = when {
         !needsDate(def) -> emptyList()
-        prompt(def.ruleEnum) == OutcomePrompt.DATE -> listOf(QuickPick.TOMORROW_11, QuickPick.NEXT_WEEK, QuickPick.NEXT_MONTH)
+        prompt(def.ruleEnum) == OutcomePrompt.DATE -> listOf(QuickPick.TOMORROW, QuickPick.NEXT_WEEK, QuickPick.NEXT_MONTH)
         else -> QuickPick.entries
+    }
+
+    /** Button text, e.g. "Tomorrow 11 am" for [hour] 11. */
+    fun quickPickLabel(pick: QuickPick, hour: Int = DeviceConfig.DEFAULT_CALLBACK_HOUR): String =
+        if (pick == QuickPick.TOMORROW) "Tomorrow ${hourText(hour)}" else pick.label
+
+    /** "11 am", "12 pm", "6 pm". */
+    fun hourText(hour: Int): String {
+        val h = hour.coerceIn(0, 23)
+        val h12 = if (h % 12 == 0) 12 else h % 12
+        return "$h12 ${if (h < 12) "am" else "pm"}"
     }
 
     /**
      * Epoch ms for [pick] from [nowMs] in [zone]: now + 1 h (rounded up to the next 5 minutes);
-     * tomorrow 11:00; next week = 7 days from today at 11:00; next month = same day next month at 11:00.
+     * tomorrow at [hour]:00; next week = 7 days from today; next month = same day next month (both at [hour]:00).
+     * [hour] is the admin's default follow-up time (deviceConfig.callbackDefaultHour).
      */
-    fun quickPickMs(pick: QuickPick, nowMs: Long, zone: java.time.ZoneId): Long {
+    fun quickPickMs(pick: QuickPick, nowMs: Long, zone: java.time.ZoneId, hour: Int = DeviceConfig.DEFAULT_CALLBACK_HOUR): Long {
         val today = java.time.Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-        val at11 = java.time.LocalTime.of(11, 0)
+        val atHour = java.time.LocalTime.of(hour.coerceIn(0, 23), 0)
         return when (pick) {
             QuickPick.IN_1_HOUR -> {
                 val step = 5 * 60_000L
                 val t = nowMs + 3600_000L
                 (t + step - 1) / step * step
             }
-            QuickPick.TOMORROW_11 -> today.plusDays(1).atTime(at11).atZone(zone).toInstant().toEpochMilli()
-            QuickPick.NEXT_WEEK -> today.plusDays(7).atTime(at11).atZone(zone).toInstant().toEpochMilli()
-            QuickPick.NEXT_MONTH -> today.plusMonths(1).atTime(at11).atZone(zone).toInstant().toEpochMilli()
+            QuickPick.TOMORROW -> today.plusDays(1).atTime(atHour).atZone(zone).toInstant().toEpochMilli()
+            QuickPick.NEXT_WEEK -> today.plusDays(7).atTime(atHour).atZone(zone).toInstant().toEpochMilli()
+            QuickPick.NEXT_MONTH -> today.plusMonths(1).atTime(atHour).atZone(zone).toInstant().toEpochMilli()
         }
     }
 
@@ -82,8 +105,8 @@ object OutcomeLogic {
         date.atTime(time).atZone(zone).toInstant().toEpochMilli()
 
     /** Epoch ms for [days] from today at [slot]'s hour, e.g. 4 days, Afternoon -> that day 15:00. */
-    fun dayTimeMs(days: Long, slot: TimeSlot, nowMs: Long, zone: java.time.ZoneId): Long =
-        atMs(dayAhead(days, nowMs, zone), java.time.LocalTime.of(slot.hour, 0), zone)
+    fun dayTimeMs(days: Long, slot: TimeSlot, nowMs: Long, zone: java.time.ZoneId, slots: CallbackSlotHours = CallbackSlotHours()): Long =
+        atMs(dayAhead(days, nowMs, zone), java.time.LocalTime.of(slot.hour(slots), 0), zone)
 
     /** RETRY: the phone sets now + N h (the server recomputes it from the call time). */
     fun retryFollowUpMs(nowMs: Long, retryHours: Int?): Long? = retryHours?.takeIf { it > 0 }?.let { nowMs + it * 3600_000L }

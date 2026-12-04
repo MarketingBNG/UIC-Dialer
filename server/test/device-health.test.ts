@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { evaluateChecks } from "../src/alerts/checks.js";
-import { bucketName, callsWithoutRecordings, isThrottled } from "../src/devices/health.js";
+import { bucketName, callsWithoutRecordings, fewRecordings, isThrottled } from "../src/devices/health.js";
 import type { LocalStorage } from "../src/storage/local.js";
 import { setupTestApp, uniqueEmail } from "./helpers.js";
 
@@ -104,5 +104,16 @@ describe("device health flags", () => {
     expect((await post({ pendingCount: 0, permissionsOk: false, standbyBucket: 10, defaultDialer: null })).statusCode).toBe(204);
     d = await t.db.device.findFirstOrThrow({ where: { user: { email } } });
     expect(d).toMatchObject({ standbyBucket: 10, calls7d: null, recordings7d: null, defaultDialer: null });
+  });
+});
+
+describe("recording rules from settings", () => {
+  it("flags follow the admin thresholds", () => {
+    const d = { standbyBucket: null, calls7d: 4, recordings7d: 0 };
+    expect(callsWithoutRecordings(d)).toBe(false);
+    expect(callsWithoutRecordings(d, new Date(), { flagNoRecCalls: 3, flagLowRecMinCalls: 10, flagLowRecPct: 50 })).toBe(true);
+    const some = { standbyBucket: null, calls7d: 8, recordings7d: 5 };
+    expect(fewRecordings(some)).toBe(false);
+    expect(fewRecordings(some, new Date(), { flagNoRecCalls: 5, flagLowRecMinCalls: 5, flagLowRecPct: 80 })).toBe(true);
   });
 });

@@ -16,7 +16,7 @@ export const SLOW_PREFIX = `${BASE}-SLOW: `;
 export const RECHECK_MS = 15 * 60_000;
 export const SLOW_AFTER_MS = 24 * 3600_000;
 export const SLOW_RECHECK_MS = 3600_000;
-/** Default for FIREFLIES_MAX_IN_FLIGHT. */
+/** Default only: the live limit is config FIREFLIES_MAX_IN_FLIGHT, passed in by routes/fireflies.ts (developer setting). */
 export const MAX_IN_FLIGHT = 40;
 
 export const inFlight = (db: Db | Prisma.TransactionClient) =>

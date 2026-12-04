@@ -1,4 +1,5 @@
 import { HttpError, type Deps } from "../context.js";
+import { getCallingSettings } from "../adminSettings/calling.js";
 import { Prisma, type User } from "../generated/prisma/client.js";
 import { dncExistsSql, dncFor } from "../activity/dnc.js";
 import { contactDto, contactInclude } from "../activity/service.js";
@@ -6,6 +7,7 @@ import { numberKey } from "../privacy/clientNumbers.js";
 import { managedUsers } from "../auth/guards.js";
 
 /** A claimed item is held this long; `next` from the same rep extends it. */
+/** Default hold; admins set it in Settings > Calling (settings.calling.listHoldMin). */
 export const LEASE_MS = 15 * 60 * 1000;
 const INSERT_CHUNK = 500;
 
@@ -165,7 +167,7 @@ export async function nextItem(deps: Deps, userId: string, listId: string) {
     FROM "contacts" c
     WHERE c."id" = i."contact_id" AND i."list_id" = ${listId}::uuid AND i."state" = 'PENDING' AND ${dncExistsSql("c")}`;
   const now = new Date();
-  const lease = new Date(now.getTime() + LEASE_MS);
+  const lease = new Date(now.getTime() + (await getCallingSettings(deps.db)).listHoldMin * 60_000);
   const itemId = await deps.db.$transaction(async (tx) => {
     const held = await tx.$queryRaw<{ id: string }[]>`
       UPDATE "call_list_items" SET "lease_until" = ${lease}, "updated_at" = ${now}

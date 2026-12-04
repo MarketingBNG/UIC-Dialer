@@ -34,7 +34,8 @@ const schema = z.object({
   // Optional: enables POST /internal/app/publish, used by CI to publish a signed APK for the in-app updater.
   APP_PUBLISH_TOKEN: z.string().min(32).optional().or(z.literal("").transform(() => undefined)),
 
-  // Optional Zoho Cliq channel incoming-webhook URL (includes its zapikey: a secret). Empty = alerts off.
+  // Initial default only: Zoho Cliq channel incoming-webhook URL (includes its zapikey: a secret). Admins set or
+  // remove it in Settings > Alerts, which always wins once saved.
   CLIQ_WEBHOOK_URL: z.url().optional().or(z.literal("").transform(() => undefined)),
 
   // Zoho CRM sync (docs/zoho-crm-setup.md). Off while ZOHO_REFRESH_TOKEN is empty. Secrets: never log.
@@ -45,51 +46,50 @@ const schema = z.object({
   ZOHO_API_URL: z.url().default("https://www.zohoapis.in"),
   // Zoho CRM web UI, for "open in Zoho" links on the dashboard.
   ZOHO_CRM_WEB_URL: z.url().default("https://crm.zoho.in"),
-  // Unknown numbers become a new Lead (Lead Source "UIC Dialer") instead of "no match".
+  // Initial default only (Settings > Zoho CRM wins once saved): unknown numbers become a new Lead instead of "no match".
   ZOHO_CREATE_UNKNOWN_LEADS: z
     .enum(["true", "false", "1", "0", ""])
     .default("false")
     .transform((v) => v === "true" || v === "1"),
 
   DEFAULT_PHONE_REGION: z.string().length(2).default("IN"),
-  // Nightly repair of recordings attached to the wrong call (src/calls/misattached.ts): rewrites calls and deletes the
-  // wrong Zoho Calls/Notes. Off until reviewed; also needs CLIQ_WEBHOOK_URL (the nightly loop) and Zoho for synced rows.
+  // Initial default only (Settings > Privacy & data wins once saved): nightly repair of recordings attached to the
+  // wrong call (src/calls/misattached.ts). Rewrites calls and deletes the wrong Zoho Calls/Notes (needs Zoho for those).
+  // Not a deploy-time switch; on by default.
   REPAIR_MISATTACHED: z
     .enum(["true", "false", "1", "0", ""])
     .default("true")
     .transform((v) => v === "true" || v === "1"),
 
-  // Queue an English translation job after every transcript (worker needs ANTHROPIC_API_KEY to run them).
+  // Initial default only (Settings > AI wins once saved): queue an English translation job after every transcript.
   TRANSLATE_ENABLED: z
     .enum(["true", "false", "1", "0", ""])
     .default("true")
     .transform((v) => v !== "false" && v !== "0"),
 
-  // Queue an AI summary job (Claude: summary, action items, sentiment, tags, speaker roles) after every
-  // English translation, or after the transcript when TRANSLATE_ENABLED is off. Counts toward the Claude cap.
-  // Off by default; the admin "Summarize calls" button queues summaries for existing transcripts either way.
+  // Initial default only, seeded into settings.ai at startup (Settings > AI wins): queue an AI summary job after every
+  // English translation, or after the transcript when translation is off. Counts toward the Claude cap.
   SUMMARIZE_ENABLED: z
     .enum(["true", "false", "1", "0", ""])
     .default("false")
     .transform((v) => v === "true" || v === "1"),
 
-  // Queue an AI call score job (Claude: script adherence, objections, next step, coaching) after every summary.
-  // Off by default; counts toward the Claude cap. The worker also needs SCORE_ENABLED and ANTHROPIC_API_KEY.
+  // Initial default only, seeded into settings.ai at startup (Settings > AI wins): coaching (a score job) after
+  // every summary. Counts toward the Claude cap.
   SCORE_ENABLED: z
     .enum(["true", "false", "1", "0", ""])
     .default("false")
     .transform((v) => v === "true" || v === "1"),
 
-  // Queue a "next call plan" (brief) job for the contact after each scored / summarized call. Off by default; an
-  // admin can switch it (and coaching) in Settings > AI hints, which wins over these env defaults. Counts toward the
-  // Claude cap. The worker also needs BRIEF_ENABLED and ANTHROPIC_API_KEY.
+  // Initial default only, seeded into settings.ai at startup (Settings > AI wins): a "next call plan" (brief) job for
+  // the contact after each scored / summarized call. Counts toward the Claude cap.
   BRIEFS_ENABLED: z
     .enum(["true", "false", "1", "0", ""])
     .default("false")
     .transform((v) => v === "true" || v === "1"),
 
-  // Queue a compress job after transcription when the stored audio is above 40 kbps (worker needs ffmpeg).
-  // Off by default: try the admin "Compress old recordings" button on a few calls first.
+  // Initial default only (Settings > Privacy & data wins once saved): queue a compress job after transcription when
+  // the stored audio is above 40 kbps (worker needs ffmpeg).
   COMPRESS_AFTER_TRANSCRIBE: z
     .enum(["true", "false", "1", "0", ""])
     .default("false")

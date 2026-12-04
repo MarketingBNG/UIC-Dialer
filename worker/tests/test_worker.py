@@ -169,3 +169,38 @@ def test_success_result_is_posted_while_heartbeat_still_runs(monkeypatch):
     monkeypatch.setattr(m, "_Heartbeat", Hb)
     process_job(FakeApi(), P(), {"jobId": "j1", "callId": "c1", "audioPath": "a"}, None)
     assert alive["at_post"] is True and alive["on"] is False
+
+
+def test_job_language_is_passed_to_the_provider():
+    seen = []
+
+    class P(StubProvider):
+        def transcribe(self, path, mime, language):
+            seen.append(language)
+            return super().transcribe(path, mime, language)
+
+    class FakeApi:
+        def download(self, path, dest):
+            dest.write_bytes(b"x" * 10)
+
+        def post_result(self, job_id, payload):
+            pass
+
+        def heartbeat(self, job_id):
+            return True
+
+    process_job(FakeApi(), P(), {"jobId": "j1", "callId": "c1", "audioPath": "a", "language": "hi"}, "en")
+    process_job(FakeApi(), P(), {"jobId": "j2", "callId": "c2", "audioPath": "a"}, "en")
+    assert seen == ["hi", "en"]
+
+
+def test_ai_components_have_no_env_switches():
+    import inspect
+
+    import worker.main as m
+    src = inspect.getsource(m.run)
+    for name in ("summarize_enabled", "score_enabled", "brief_enabled", "compress_enabled"):
+        assert name not in src
+    s = Settings.from_env({**ENV, "SUMMARIZE_ENABLED": "false", "SCORE_ENABLED": "false", "BRIEF_ENABLED": "false",
+                           "COMPRESS_ENABLED": "false"})
+    assert not any(hasattr(s, n) for n in ("summarize_enabled", "score_enabled", "brief_enabled", "compress_enabled"))

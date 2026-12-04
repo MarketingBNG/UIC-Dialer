@@ -55,7 +55,16 @@ class Translator:
 
     @property
     def model(self) -> str:
+        """This worker's own model: the fallback when the job carries none."""
         return self.settings.translate_model
+
+    def model_for(self, job: dict) -> str:
+        """The model chosen in admin Settings (sent with the job), else this worker's own."""
+        return job.get("model") or self.model
+
+    def batch_model(self, jobs: list[dict]) -> str:
+        """One batch uses one model: the first job's (the server sends the same model to every job of a kind)."""
+        return self.model_for(jobs[0]) if jobs else self.model
 
     def __init__(self, api, client, settings: Settings, stopping: Callable[[], bool] = lambda: False,
                  clock: Callable[[], float] = time.monotonic, poll_s: float = 30) -> None:
@@ -215,8 +224,9 @@ class Translator:
         self._hold(job_id)
         try:
             segs = segments_of(self.api.get_transcript(job["callId"]))
-            out, usage = translate_segments(self.client, segs, model=self.settings.translate_model)
-            self.api.post_translation(job_id, translation_payload(out, usage, self.settings.translate_model, False,
+            model = self.model_for(job)
+            out, usage = translate_segments(self.client, segs, model=model)
+            self.api.post_translation(job_id, translation_payload(out, usage, model, False,
                                                                        bool(job.get("maskPii"))))
             log.info("translated", job_id=job_id, call_id=job["callId"], batch=False)
         except Exception as e:  # noqa: BLE001 - reported and retried by the API
@@ -254,6 +264,7 @@ class Translator:
 
     def translate_backlog(self, jobs: list[dict], batch_id: str | None = None) -> None:
         calls: dict[str, list[dict]] = {}
+        model = self.batch_model(jobs)
         mask = {job["jobId"]: bool(job.get("maskPii")) for job in jobs}
         for job in jobs:
             try:
@@ -264,7 +275,7 @@ class Translator:
         if not calls:
             return
         try:
-            results = translate_batch(self.client, calls, model=self.settings.translate_model, poll_s=self.poll_s,
+            results = translate_batch(self.client, calls, model=model, poll_s=self.poll_s,
                                       **self._batch_opts(list(calls), batch_id))
         except Exception as e:  # noqa: BLE001 - whole batch failed; every job is retried
             log.exception("translate batch failed", jobs=len(calls))
@@ -277,7 +288,7 @@ class Translator:
                 continue
             out, usage = r
             try:
-                self.api.post_translation(job_id, translation_payload(out, usage, self.settings.translate_model, True,
+                self.api.post_translation(job_id, translation_payload(out, usage, model, True,
                                                                        mask[job_id]))
             except Exception:
                 log.exception("could not post translation", job_id=job_id)

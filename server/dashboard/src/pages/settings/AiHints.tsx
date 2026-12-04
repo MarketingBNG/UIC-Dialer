@@ -1,75 +1,113 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { Save } from "lucide-react";
+import { useId } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { getAiSettings, saveAiSettings, type AiSettings } from "../../api";
-import { ErrorBox, FormError, Spinner, SwitchRow } from "../../ui";
+import { Label } from "@/components/ui/label";
+import { SwitchRow } from "../../ui";
+import type { AiGroup, AiGroupView, AiModels, GroupTypes, ModelId } from "./adminApi";
+import { GroupCard, SaveBar, useDraft, useSaveGroup } from "./common";
 
-/** AI hints tab (admin): coaching after each call and next call plans. Saved values win over the server defaults. */
-export function AiHintsTab() {
-  const q = useQuery({ queryKey: ["ai-settings"], queryFn: getAiSettings });
+const LANGUAGE_NAMES: Record<string, string> = {
+  hi: "Hindi",
+  en: "English",
+  ta: "Tamil",
+  te: "Telugu",
+  mr: "Marathi",
+  gu: "Gujarati",
+  bn: "Bengali",
+  kn: "Kannada",
+  ml: "Malayalam",
+  pa: "Punjabi",
+};
+
+const MODEL_FEATURES: [keyof AiModels, string][] = [
+  ["translate", "Translation"],
+  ["summary", "Summary"],
+  ["score", "Coaching"],
+  ["brief", "Next call plan"],
+];
+
+/** AI tab (admin): summaries, translation, coaching, next call plans, model per feature and call language. */
+export function AiTab() {
   return (
-    <Card className="p-4 sm:p-6">
-      <h2 className="font-semibold">AI hints</h2>
-      <p className="mt-1 text-sm text-muted-foreground">Each one adds a Claude call per summarized call, counted in the monthly AI budget.</p>
-      {q.isPending ? (
-        <Spinner label="Loading AI settings" />
-      ) : q.isError ? (
-        <ErrorBox error={q.error} onRetry={() => void q.refetch()} />
-      ) : (
-        <AiForm key={JSON.stringify(q.data)} initial={q.data} />
-      )}
-    </Card>
+    <GroupCard group="ai" title="AI" intro="Each feature adds AI work per call, counted in the monthly AI budget.">
+      {(data) => <AiForm initial={data} />}
+    </GroupCard>
   );
 }
+/** Old name, kept for existing imports. */
+export const AiHintsTab = AiTab;
 
-function AiForm({ initial }: { initial: AiSettings }) {
-  const qc = useQueryClient();
-  const [coaching, setCoaching] = useState(initial.coaching);
-  const [briefs, setBriefs] = useState(initial.briefs);
-  const [saved, setSaved] = useState(false);
-  const dirty = coaching !== initial.coaching || briefs !== initial.briefs;
-  const save = useMutation({
-    mutationFn: () => saveAiSettings({ coaching, briefs }),
-    onSuccess: (data) => {
-      setSaved(true);
-      qc.setQueryData(["ai-settings"], data);
-      void qc.invalidateQueries({ queryKey: ["features"] });
-    },
-  });
-  // The worker flags are only known after it claimed such a job in the last 10 minutes.
-  const workerOff = [coaching && initial.workerScoring === false && "coaching", briefs && initial.workerBriefs === false && "next call plans"].filter(Boolean);
+type DraftModels = Record<keyof AiModels, ModelId | "">;
+type Draft = Omit<AiGroup, "models"> & { models: DraftModels };
+
+/** Only what the admin changed (and only the model choices that changed), so nothing else gets pinned. */
+function changes(start: Draft, v: Draft): GroupTypes["ai"]["patch"] {
+  const out: GroupTypes["ai"]["patch"] = {};
+  for (const k of ["summarize", "coaching", "briefs", "translate"] as const) if (v[k] !== start[k]) out[k] = v[k];
+  if (v.transcribeLanguage !== start.transcribeLanguage) out.transcribeLanguage = v.transcribeLanguage;
+  const models: Partial<AiModels> = {};
+  for (const [k] of MODEL_FEATURES) {
+    const m = v.models[k];
+    if (m && m !== start.models[k]) models[k] = m;
+  }
+  if (Object.keys(models).length > 0) out.models = models;
+  return out;
+}
+
+function AiForm({ initial }: { initial: AiGroupView }) {
+  // A model never saved shows as "Server default" ("") so the page never claims a model that isn't in use.
+  const saved = new Set(initial.savedModels ?? []);
+  const startModels = Object.fromEntries(MODEL_FEATURES.map(([k]) => [k, saved.has(k) ? initial.models[k] : ""])) as DraftModels;
+  const start: Draft = {
+    summarize: initial.summarize,
+    coaching: initial.coaching,
+    briefs: initial.briefs,
+    translate: initial.translate,
+    models: startModels,
+    transcribeLanguage: initial.transcribeLanguage,
+  };
+  const { value: v, set, dirty } = useDraft(start);
+  const save = useSaveGroup("ai");
+  const langId = useId();
+  // Only known once a worker claimed such a job in the last 10 minutes.
+  const workerOff = [v.coaching && initial.workerScoring === false && "coaching", v.briefs && initial.workerBriefs === false && "next call plans"].filter(Boolean);
+  const needsSummary = "Coaching and next call plans only run after a summary. Turn this on to use them.";
   return (
     <form
       className="mt-2 space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (dirty) save.mutate();
+        if (dirty) save.mutate(changes(start, v));
       }}
     >
       <div className="divide-y">
         <SwitchRow
+          label="Summarize every call (AI summary, action items, sentiment)"
+          hint={needsSummary}
+          checked={v.summarize}
+          onChange={(x) => set("summarize", x)}
+        />
+        <SwitchRow
+          label="Translate transcripts to English"
+          hint="Summaries use the English text; when off they use the original transcript."
+          checked={v.translate}
+          onChange={(x) => set("translate", x)}
+        />
+        <SwitchRow
           label="Coaching after each call"
-          hint="Scores each summarized call and lists what went well and what to do better next time."
-          checked={coaching}
-          onChange={(v) => {
-            setSaved(false);
-            setCoaching(v);
-          }}
+          hint={v.summarize ? "Scores each summarized call and lists what went well and what to do better next time." : needsSummary}
+          checked={v.coaching}
+          disabled={!v.summarize}
+          onChange={(x) => set("coaching", x)}
         />
         <SwitchRow
           label="Next call plans"
-          hint="Before calling a contact, shows a goal, an opener and talking points built from earlier calls."
-          checked={briefs}
-          onChange={(v) => {
-            setSaved(false);
-            setBriefs(v);
-          }}
+          hint={v.summarize ? "Before calling a contact, shows a goal, an opener and talking points built from earlier calls." : needsSummary}
+          checked={v.briefs}
+          disabled={!v.summarize}
+          onChange={(x) => set("briefs", x)}
         />
       </div>
-      {workerOff.length > 0 && (
+      {workerOff.length > 0 && v.summarize && (
         <Alert>
           <AlertDescription>
             No {workerOff.join(" or ")} made in the last 10 minutes. That's normal when no calls have finished yet; new ones
@@ -77,13 +115,76 @@ function AiForm({ initial }: { initial: AiSettings }) {
           </AlertDescription>
         </Alert>
       )}
-      <FormError error={save.error} />
-      <div className="flex items-center gap-3">
-        <Button type="submit" disabled={!dirty || save.isPending}>
-          <Save /> Save
-        </Button>
-        {saved && !dirty && <span className="text-sm text-muted-foreground">Saved</span>}
+
+      <div>
+        <h3 className="font-medium">AI quality per feature</h3>
+        <p className="mt-1 text-xs text-muted-foreground">Higher quality costs more per call.</p>
+        <div className="mt-2 grid gap-3 sm:grid-cols-2">
+          {MODEL_FEATURES.map(([k, label]) => (
+            <ModelSelect
+              key={k}
+              label={label}
+              value={v.models[k]}
+              choices={initial.modelChoices}
+              onChange={(m) => set("models", { ...v.models, [k]: m })}
+            />
+          ))}
+        </div>
       </div>
+
+      <div>
+        <Label htmlFor={langId}>Main call language</Label>
+        <select
+          id={langId}
+          className="mt-1 block h-9 rounded-md border bg-background px-2 text-sm"
+          value={v.transcribeLanguage ?? ""}
+          onChange={(e) => set("transcribeLanguage", e.target.value || null)}
+        >
+          <option value="">Auto-detect</option>
+          {initial.languages.map((l) => (
+            <option key={l} value={l}>
+              {LANGUAGE_NAMES[l] ?? l}
+            </option>
+          ))}
+        </select>
+        <p className="mt-1 text-xs text-muted-foreground">Helps the transcription when most calls are in one language.</p>
+      </div>
+      <p className="text-sm text-muted-foreground">
+        Transcription service: {initial.provider ?? "not reported yet"} (set by the server team)
+      </p>
+      <SaveBar dirty={dirty} pending={save.isPending} error={save.error} />
     </form>
+  );
+}
+
+function ModelSelect({
+  label,
+  value,
+  choices,
+  onChange,
+}: {
+  label: string;
+  value: ModelId | "";
+  choices: { id: ModelId; label: string }[];
+  onChange: (m: ModelId) => void;
+}) {
+  const id = useId();
+  return (
+    <div>
+      <Label htmlFor={id}>{label}</Label>
+      <select
+        id={id}
+        className="mt-1 block h-9 w-full rounded-md border bg-background px-2 text-sm"
+        value={value}
+        onChange={(e) => onChange(e.target.value as ModelId)}
+      >
+        {value === "" && <option value="">Server default</option>}
+        {choices.map((c) => (
+          <option key={c.id} value={c.id}>
+            {c.label}
+          </option>
+        ))}
+      </select>
+    </div>
   );
 }

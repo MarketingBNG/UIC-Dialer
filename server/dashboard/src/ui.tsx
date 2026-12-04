@@ -256,7 +256,19 @@ export function Hint({ children, className, id }: { children: ReactNode; classNa
 }
 
 /** Switch with a label and optional hint, as one 44px row. */
-export function SwitchRow({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
+export function SwitchRow({
+  checked,
+  onChange,
+  label,
+  hint,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  hint?: string;
+  disabled?: boolean;
+}) {
   const id = useId();
   return (
     <div className="flex items-start justify-between gap-4 py-3">
@@ -270,7 +282,7 @@ export function SwitchRow({ checked, onChange, label, hint }: { checked: boolean
           </p>
         )}
       </div>
-      <Switch id={id} className="mt-0.5" aria-describedby={hint ? `${id}-hint` : undefined} checked={checked} onCheckedChange={onChange} />
+      <Switch id={id} className="mt-0.5" aria-describedby={hint ? `${id}-hint` : undefined} checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </div>
   );
 }

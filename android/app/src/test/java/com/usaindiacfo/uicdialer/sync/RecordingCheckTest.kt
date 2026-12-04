@@ -8,6 +8,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RecordingCheckTest {
+    @Test fun thresholdsFromConfig() {
+        val rc = com.usaindiacfo.uicdialer.data.api.RecordingCheckConfig(nagCalls = 2, nagDays = 1, minCallSec = 90)
+        // 60 s calls are ignored at minCallSec 90; two 120 s calls are enough at nagCalls 2.
+        val calls = listOf(call(60), call(120), call(180, dur = 120), call(240, dur = 120))
+        assertEquals(now - 240 * min, RecordingCheck.windowStart(calls, now, rc))
+        assertTrue(RecordingCheck.looksOff(calls, now, rc) { 0 })
+        // Outside nagDays (1 day) they don't count.
+        val old = listOf(call(26 * 60, dur = 120), call(27 * 60, dur = 120))
+        assertNull(RecordingCheck.windowStart(old, now, rc))
+        // Default needs 3 calls.
+        assertNull(RecordingCheck.windowStart(listOf(call(180, dur = 120), call(240, dur = 120)), now))
+    }
+
+    @Test fun noRecordingFlagThreshold() {
+        assertTrue(DeviceHealth.callsWithoutRecordings(3, 0, noRecCalls = 2))
+        assertFalse(DeviceHealth.callsWithoutRecordings(3, 0))
+    }
+
     private val now = 1_000_000_000_000L
     private val min = 60_000L
     private fun call(agoMin: Long, dur: Int = 60) = CallLogEntry("9876543210", 2, now - agoMin * min, dur, null)

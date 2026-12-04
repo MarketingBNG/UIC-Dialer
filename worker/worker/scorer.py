@@ -42,8 +42,9 @@ class Scorer(Translator):
         self._hold(job_id)
         try:
             transcript = self.api.get_transcript(job["callId"])
-            out, usage = score_call(self.client, transcript, job.get("agentName"), job.get("script"), self.model)
-            self.api.post_score(job_id, score_payload(out, usage, self.model, False, job.get("scriptId"),
+            model = self.model_for(job)
+            out, usage = score_call(self.client, transcript, job.get("agentName"), job.get("script"), model)
+            self.api.post_score(job_id, score_payload(out, usage, model, False, job.get("scriptId"),
                                                       bool(job.get("maskPii"))))
             log.info("scored", job_id=job_id, call_id=job["callId"], batch=False)
         except Exception as e:  # noqa: BLE001 - reported and retried by the API
@@ -55,6 +56,7 @@ class Scorer(Translator):
     def translate_backlog(self, jobs: list[dict], batch_id: str | None = None) -> None:
         calls: dict[str, tuple[dict, str | None, dict | None]] = {}
         by_id = {job["jobId"]: job for job in jobs}
+        model = self.batch_model(jobs)
         for job in jobs:
             try:
                 calls[job["jobId"]] = (self.api.get_transcript(job["callId"]), job.get("agentName"), job.get("script"))
@@ -64,7 +66,7 @@ class Scorer(Translator):
         if not calls:
             return
         try:
-            results = score_batch(self.client, calls, model=self.model, poll_s=self.poll_s,
+            results = score_batch(self.client, calls, model=model, poll_s=self.poll_s,
                                   **self._batch_opts(list(calls), batch_id))
         except Exception as e:  # noqa: BLE001 - whole batch failed; every job is retried
             log.exception("score batch failed", jobs=len(calls))
@@ -78,7 +80,7 @@ class Scorer(Translator):
             out, usage = r
             job = by_id[job_id]
             try:
-                self.api.post_score(job_id, score_payload(out, usage, self.model, True, job.get("scriptId"),
+                self.api.post_score(job_id, score_payload(out, usage, model, True, job.get("scriptId"),
                                                           bool(job.get("maskPii"))))
             except Exception:
                 log.exception("could not post score", job_id=job_id)
