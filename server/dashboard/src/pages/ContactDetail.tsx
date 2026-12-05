@@ -22,6 +22,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { DateTimeInput } from "@/components/ui/date-input";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ContactStatusBadge, DirectionTag, ErrorBox, FormError, PageHeader, Spinner, StatusBadge, ViaTag } from "../ui";
 
 export function ContactDetailPage() {
@@ -460,19 +461,38 @@ function DncAction({ contact }: { contact: Contact }) {
   );
 }
 
+type TlFilter = "all" | "calls" | "notes" | "messages";
+const tlKind = (t: TimelineItem): Exclude<TlFilter, "all"> => (t.kind === "call" || t.type === "CALL" ? "calls" : t.type === "NOTE" ? "notes" : "messages");
+
 function Timeline({ items, contactId }: { items: TimelineItem[]; contactId: string }) {
+  const [filter, setFilter] = useState<TlFilter>("all");
+  const count = (f: TlFilter) => (f === "all" ? items.length : items.filter((t) => tlKind(t) === f).length);
+  const shown = filter === "all" ? items : items.filter((t) => tlKind(t) === filter);
   return (
     <Card className="p-4">
     <section aria-labelledby="tl-h">
-      <h2 id="tl-h" className="mb-3 font-semibold">
-        Timeline
-      </h2>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 id="tl-h" className="font-semibold">
+          Timeline
+        </h2>
+        {items.length > 0 && (
+          <ToggleGroup type="single" className="gap-1" value={filter} onValueChange={(v) => v && setFilter(v as TlFilter)} aria-label="Show">
+            {(["all", "calls", "notes", "messages"] as const).map((f) => (
+              <ToggleGroupItem key={f} value={f} className="h-8 px-2.5 text-xs capitalize">
+                {f} <span className="tabular-nums opacity-70">{count(f)}</span>
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        )}
+      </div>
       <NoteBox contactId={contactId} />
       {items.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing yet. Calls, messages and notes for this number will show up here.</p>
+      ) : shown.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No {filter} for this number yet.</p>
       ) : (
         <ol className="space-y-3">
-          {items.map((t) => (
+          {shown.map((t) => (
             <li key={`${t.kind}-${t.id}`} className="border-l-2 pl-3">
               {t.kind === "call" ? <CallEntry item={t} /> : <ActivityEntry item={t} />}
             </li>
@@ -481,6 +501,22 @@ function Timeline({ items, contactId }: { items: TimelineItem[]; contactId: stri
       )}
     </section>
     </Card>
+  );
+}
+
+/** Long text shows two lines with "Show more". */
+function Clamped({ text, className }: { text: string; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 160 || text.split("\n").length > 2;
+  return (
+    <div className="mt-1">
+      <p className={`whitespace-pre-line text-sm ${!open && long ? "line-clamp-2" : ""} ${className ?? ""}`}>{text}</p>
+      {long && (
+        <Button variant="link" size="inline" className="text-xs" onClick={() => setOpen(!open)}>
+          {open ? "Show less" : "Show more"}
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -493,7 +529,7 @@ function Meta({ when, user }: { when: string; user: { name: string | null; email
 }
 
 function Summary({ text }: { text: string | null }) {
-  return text ? <p className="mt-1 whitespace-pre-line text-sm text-foreground">{text}</p> : null;
+  return text ? <Clamped text={text} className="text-foreground" /> : null;
 }
 
 function CallEntry({ item }: { item: Extract<TimelineItem, { kind: "call" }> }) {
@@ -541,7 +577,7 @@ function ActivityEntry({ item }: { item: Extract<TimelineItem, { kind: "activity
         )}
       </div>
       <Meta when={item.occurredAt} user={item.user} />
-      {item.note && <p className="mt-1 whitespace-pre-line text-sm">{item.note}</p>}
+      {item.note && <Clamped text={item.note} />}
       {item.followUpAt && <p className="mt-1 text-sm text-muted-foreground">Follow up: {formatWhen(item.followUpAt)}</p>}
       {item.call && <Summary text={item.call.summary} />}
     </div>

@@ -50,7 +50,12 @@ export const callAnswered = (c: { direction: string; status: string; durationS: 
  * recordings, by started_at); CALL activities count too only when not linked to a call row, so nothing counts twice.
  * Messages are WHATSAPP activities.
  */
-export async function activityNumbers(db: Deps["db"], userIds: string[], from: Date, to: Date): Promise<Map<string, RepNumbers>> {
+/** IST calendar day "YYYY-MM-DD" for a moment. */
+const istKey = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+export type DayPoint = { day: string; calls: number; connected: number };
+
+/** When `daily` is given, it is filled with per-IST-day call counts (same definitions as the totals). */
+export async function activityNumbers(db: Deps["db"], userIds: string[], from: Date, to: Date, daily?: Map<string, DayPoint>): Promise<Map<string, RepNumbers>> {
   const [acts, calls] = userIds.length
     ? await Promise.all([
         db.activity.findMany({
@@ -74,6 +79,13 @@ export async function activityNumbers(db: Deps["db"], userIds: string[], from: D
   const addCall = (n: RepNumbers, connected: boolean, durationS: number | null, at: Date) => {
     n.calls++;
     if (connected) n.connected++;
+    if (daily) {
+      const k = istKey(at);
+      const p = daily.get(k) ?? { day: k, calls: 0, connected: 0 };
+      p.calls++;
+      if (connected) p.connected++;
+      daily.set(k, p);
+    }
     n.talkTimeS += durationS != null && durationS > 0 ? durationS : 0;
     if (!n.firstCallAt || at < n.firstCallAt) n.firstCallAt = at;
     if (!n.lastCallAt || at > n.lastCallAt) n.lastCallAt = at;
@@ -158,8 +170,9 @@ export async function teamStats(
     orderBy: [{ name: "asc" }, { email: "asc" }],
   });
   const ids = users.map((u) => u.id);
+  const dayMap = new Map<string, DayPoint>();
   const [nums, done, overdue, dirs] = await Promise.all([
-    activityNumbers(db, ids, from, to),
+    activityNumbers(db, ids, from, to, dayMap),
     followUpsDone(db, ids, from, to),
     followUpsOverdue(db, ids),
     callDirections(db, ids, from, to),
@@ -193,7 +206,15 @@ export async function teamStats(
   const leaderboard = [...items]
     .sort((a, b) => b.connected - a.connected || b.talkTimeS - a.talkTimeS || b.calls - a.calls)
     .map((i, idx) => ({ userId: i.user.id, rank: idx + 1, calls: i.calls, connected: i.connected, talkTimeS: i.talkTimeS }));
-  return { from, to, days, totals, items, leaderboard };
+  // Every IST day in the range, zero-filled, oldest first.
+  const daily: DayPoint[] = [];
+  for (let t = from.getTime(); t < to.getTime() && daily.length < 400; t += 86_400_000) {
+    const k = istKey(new Date(t));
+    if (!daily.some((d) => d.day === k)) daily.push(dayMap.get(k) ?? { day: k, calls: 0, connected: 0 });
+  }
+  const lastKey = istKey(new Date(to.getTime() - 1));
+  if (!daily.some((d) => d.day === lastKey)) daily.push(dayMap.get(lastKey) ?? { day: lastKey, calls: 0, connected: 0 });
+  return { from, to, days, totals, items, leaderboard, daily };
 }
 
 /** GET /v1/me/today and /api/me/today (§10): the caller's own IST-today numbers against their targets. */

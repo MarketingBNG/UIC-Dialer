@@ -111,6 +111,10 @@ describe("GET /api/team/stats", () => {
     expect(week.days).toBe(7);
     const asha = week.items.find((i: { user: { id: string } }) => i.user.id === a.user.id);
     expect(asha).toMatchObject({ calls: 9, connected: 5, talkTimeS: 210, vsTarget: { callsPct: Math.round((100 * 9) / 56) } });
+    // One zero-filled point per IST day; the points add up to the totals.
+    expect(week.daily).toHaveLength(7);
+    const perDay = week.daily.reduce((s: number, p: { calls: number }) => s + p.calls, 0);
+    expect(perDay).toBe(week.totals.calls);
     expect((await stats("?range=30d")).days).toBe(30);
     const { start, end } = istDay();
     const explicit = await stats(`?from=${start.toISOString()}&to=${end.toISOString()}&range=30d`);

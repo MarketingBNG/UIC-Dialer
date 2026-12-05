@@ -68,7 +68,8 @@ describe("creating lists", () => {
 
   it("from a filter, and validates the body and assignees", async () => {
     const rep = await teamRep();
-    const tag = `Pune${randomUUID().slice(0, 6)}`;
+    // Letters only: a tag with 6 digits would also be read as a partial phone number and match other contacts.
+    const tag = `Pune${randomUUID().replace(/[^a-f]/g, "").slice(0, 6).padEnd(6, "x")}`;
     await contacts(2, rep.user.id, { city: tag });
     const res = await createList(mgr, { assigneeIds: [rep.user.id], filter: { q: tag } });
     expect(res.json()).toMatchObject({ added: 2 });

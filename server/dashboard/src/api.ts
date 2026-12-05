@@ -740,6 +740,8 @@ export interface TeamStats {
   items: TeamStatsRow[];
   now: string;
   leaderboard: { userId: string; rank: number; calls: number; connected: number; talkTimeS: number }[];
+  /** Calls per IST day across the range (older servers leave it out). */
+  daily?: { day: string; calls: number; connected: number }[];
 }
 export interface MeToday {
   calls: number;
