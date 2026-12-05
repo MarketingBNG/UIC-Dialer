@@ -28,10 +28,13 @@ const Heartbeat = z.object({
   sims: z.array(SimReport).max(8).optional(),
   /** Exception class when Android refused the backlog foreground notification; absent/null when it worked. */
   backlogFgsError: z.string().max(80).nullable().optional(),
+  /** Recordings the phone gave up on (not in pendingCount) and their most common error; absent from older apps. */
+  gaveUpCount: z.number().int().min(0).max(10_000_000).nullable().optional(),
+  uploadError: z.string().max(200).nullable().optional(),
 });
 
 const SimNumber = z.object({ simKey: z.string().min(1).max(100), number: z.string().max(40).nullish() });
-const M4_FIELDS = ["standbyBucket", "lastStopReason", "calls7d", "recordings7d", "autostartIntent", "defaultDialer", "backlogFgsError"] as const;
+const M4_FIELDS = ["standbyBucket", "lastStopReason", "calls7d", "recordings7d", "autostartIntent", "defaultDialer", "backlogFgsError", "gaveUpCount", "uploadError"] as const;
 
 export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
   const auth = { preHandler: requireDevice(deps) };
@@ -78,6 +81,8 @@ export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
         autostartIntent: health(body.autostartIntent),
         defaultDialer: health(body.defaultDialer),
         backlogFgsError: health(body.backlogFgsError),
+        gaveUpCount: health(body.gaveUpCount),
+        uploadError: health(body.uploadError),
         lastSeenAt: new Date(),
       },
     });

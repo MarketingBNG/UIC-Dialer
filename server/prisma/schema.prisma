@@ -170,6 +170,9 @@ model Device {
   defaultDialer  String?   @map("default_dialer")
   /// Android refused the older-recordings foreground notification (exception class): background runs are cut to ~10 min.
   backlogFgsError String?  @map("backlog_fgs_error")
+  /// Recordings the phone gave up uploading (5 failures) and their most common error; null from older apps.
+  gaveUpCount    Int?      @map("gave_up_count")
+  uploadError    String?   @map("upload_error")
   revokedAt      DateTime? @map("revoked_at")
   /// First heartbeat that listed SIMs; never changes. SIMs reported later than this are "new".
   simsReportedAt DateTime? @map("sims_reported_at")

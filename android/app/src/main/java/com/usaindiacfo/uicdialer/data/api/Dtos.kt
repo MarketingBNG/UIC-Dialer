@@ -150,6 +150,9 @@ data class HeartbeatRequest(
     val backlogFgsError: String? = null,
     /** SIMs in the phone; null without phone-state permission (server keeps what it has). */
     val sims: List<SimReport>? = null,
+    /** Recordings the uploader gave up on (not counted in [pendingCount]) and their most common error. */
+    val gaveUpCount: Int? = null,
+    val uploadError: String? = null,
 )
 
 @Serializable data class SimReport(val key: String, val slot: Int? = null, val carrier: String? = null, val number: String? = null)

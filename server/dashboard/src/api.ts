@@ -145,6 +145,8 @@ export interface Device {
   defaultDialer?: string | null;
   /** Android refused the older-recordings foreground notification; uploads run in short bursts. */
   backlogFgsError?: string | null;
+  gaveUpCount?: number | null;
+  uploadError?: string | null;
   throttled?: boolean;
   callsWithoutRecordings?: boolean;
   /** Recorded under half of 10+ calls this week. */

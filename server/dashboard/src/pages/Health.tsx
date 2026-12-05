@@ -121,6 +121,14 @@ export function HealthPage() {
                   <Tip content={formatWhen(d.lastSyncAt)}><dd>{ago(d.lastSyncAt, now)}</dd></Tip>
                   <dt className="text-muted-foreground">Waiting to upload</dt>
                   <dd className={d.pendingCount > 0 ? "font-medium text-warning-text" : ""}>{d.pendingCount}</dd>
+                  {!!d.gaveUpCount && (
+                    <>
+                      <dt className="text-muted-foreground">Could not upload</dt>
+                      <Tip content={d.uploadError ? `Most common error: ${d.uploadError}` : "The phone gave up after 5 tries. It tries again after the next app update."}>
+                        <dd className="font-medium text-danger-text">{d.gaveUpCount}</dd>
+                      </Tip>
+                    </>
+                  )}
                   <dt className="text-muted-foreground">Free space</dt>
                   <dd>{formatBytes(d.freeBytes)}</dd>
                   {d.calls7d != null && (

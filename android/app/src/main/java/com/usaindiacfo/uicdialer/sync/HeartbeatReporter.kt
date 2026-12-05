@@ -32,10 +32,13 @@ object HeartbeatReporter {
             val last = prefs.lastSyncAt
             val minCallS = runCatching { c.deviceConfigRepository.current().recordingCheck.minCallSec }.getOrDefault(DeviceHealth.MIN_CALL_S)
             val calls = DeviceHealth.longCalls(context, now, minCallS)
+            val gaveUp = c.db.recordings().gaveUpCount()
             c.apiClient.heartbeat(
                 HeartbeatRequest(
                     appVersion = BuildConfig.VERSION_NAME,
-                    pendingCount = c.db.recordings().pendingCount(),
+                    pendingCount = (c.db.recordings().pendingCount() - gaveUp).coerceAtLeast(0),
+                    gaveUpCount = gaveUp,
+                    uploadError = if (gaveUp > 0) c.db.recordings().topGaveUpError()?.take(200) else null,
                     permissionsOk = permissionsOk(context),
                     freeBytes = runCatching { StatFs(context.filesDir.path).availableBytes }.getOrNull(),
                     lastSyncAt = if (last > 0) Instant.ofEpochMilli(last).toString() else null,

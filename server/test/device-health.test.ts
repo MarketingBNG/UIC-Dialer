@@ -105,6 +105,18 @@ describe("device health flags", () => {
     d = await t.db.device.findFirstOrThrow({ where: { user: { email } } });
     expect(d).toMatchObject({ standbyBucket: 10, calls7d: null, recordings7d: null, defaultDialer: null });
   });
+
+  it("stores how many recordings the phone gave up on and why; clears it when they are gone", async () => {
+    const email = uniqueEmail("hbgaveup");
+    const phone = await t.loginDevice(email);
+    const post = (payload: object) => t.app.inject({ method: "POST", url: "/v1/device/heartbeat", headers: phone.headers, payload });
+    expect((await post({ pendingCount: 2, permissionsOk: true, gaveUpCount: 47, uploadError: "File not readable" })).statusCode).toBe(204);
+    let d = await t.db.device.findFirstOrThrow({ where: { user: { email } } });
+    expect(d).toMatchObject({ pendingCount: 2, gaveUpCount: 47, uploadError: "File not readable" });
+    await post({ pendingCount: 0, permissionsOk: true, gaveUpCount: 0 });
+    d = await t.db.device.findFirstOrThrow({ where: { user: { email } } });
+    expect(d).toMatchObject({ gaveUpCount: 0, uploadError: null });
+  });
 });
 
 describe("recording rules from settings", () => {

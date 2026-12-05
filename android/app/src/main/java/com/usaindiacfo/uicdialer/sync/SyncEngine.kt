@@ -137,6 +137,12 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
     /** Uploads pending files for [source], newest first; one at a time on low-RAM phones. */
     suspend fun upload(source: RecordingSource, cfg: DeviceConfig, isStopped: () -> Boolean): UploadOutcome = withContext(Dispatchers.IO) {
         dao.resetStuckUploads(source) // one worker per source, so nothing of this source is really in flight
+        // Files an older app gave up on (5 failures) were never tried again, even after an update that fixes the
+        // cause. Give them a fresh set of attempts once per installed version.
+        if (prefs.failedRetriedForVersion != com.usaindiacfo.uicdialer.BuildConfig.VERSION_CODE) {
+            dao.retryAllFailed()
+            prefs.failedRetriedForVersion = com.usaindiacfo.uicdialer.BuildConfig.VERSION_CODE
+        }
         sweepUploadCache()
         val parallel = if (c.isLowRamDevice) 1 else cfg.maxParallelUploads.coerceIn(1, 4)
         val tried = HashSet<Long>()

@@ -42,6 +42,11 @@ class SyncPrefs(context: Context) {
         get() = prefs.getString(KEY_BACKLOG_FGS, null)
         set(v) = prefs.edit().apply { if (v == null) remove(KEY_BACKLOG_FGS) else putString(KEY_BACKLOG_FGS, v) }.apply()
 
+    /** App versionCode that last gave failed uploads a fresh set of attempts; 0 = never. */
+    var failedRetriedForVersion: Int
+        get() = prefs.getInt("failed_retried_version", 0)
+        set(v) = prefs.edit().putInt("failed_retried_version", v).apply()
+
     /** WorkManager stop reason the last time a sync job was stopped by the system; null if never. */
     var lastStopReason: Int?
         get() = if (prefs.contains(KEY_STOP)) prefs.getInt(KEY_STOP, 0) else null
