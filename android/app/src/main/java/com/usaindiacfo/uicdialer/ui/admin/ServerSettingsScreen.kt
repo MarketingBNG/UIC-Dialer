@@ -123,7 +123,7 @@ private data class ConfigForm(
 ) {
     val folderList get() = folders.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     val foldersOk get() = folderList.size <= 50 && folderList.all { it.length <= 200 }
-    val cutoff get() = cutoffDays.trim().toIntOrNull()?.takeIf { it in 0..3650 }
+    val cutoff get() = cutoffDays.trim().toIntOrNull()?.takeIf { it in 0..5000 }
 
     /** [base]: the saved config; its admin-Settings fields (callback times etc.) are carried over so they never look edited. */
     fun toConfig(base: DeviceConfig? = null): DeviceConfig? {
@@ -195,7 +195,7 @@ private fun ConfigEditor(
             value = form.cutoffDays,
             onValueChange = { v -> onChange(form.copy(cutoffDays = v.filter(Char::isDigit).take(4))) },
             label = { Text("Backlog cutoff (days)") },
-            supportingText = { Text("Skip recordings older than this. 0 to 3650.") },
+            supportingText = { Text("Skip recordings older than this. 0 to 5000.") },
             isError = form.cutoff == null,
             enabled = form.backlogEnabled,
             singleLine = true,

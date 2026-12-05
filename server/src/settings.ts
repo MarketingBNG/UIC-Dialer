@@ -7,7 +7,7 @@ export const DeviceConfig = z.object({
   recorderFolders: z.array(z.string().max(200)).max(50),
   liveNetwork: z.enum(["any", "wifi"]),
   backlogEnabled: z.boolean(),
-  backlogCutoffDays: z.number().int().min(0).max(3650),
+  backlogCutoffDays: z.number().int().min(0).max(5000),
   maxParallelUploads: z.number().int().min(1).max(4),
   compressAudio: z.boolean(),
   businessOnly: z.boolean(),

@@ -353,7 +353,7 @@ function DeviceConfigForm({ initial }: { initial: DeviceConfig }) {
     .filter(Boolean);
   const cutoff = Number(form.cutoff);
   const foldersOk = folderList.length <= 50 && folderList.every((f) => f.length <= 200);
-  const cutoffOk = /^\d+$/.test(form.cutoff) && cutoff >= 0 && cutoff <= 3650;
+  const cutoffOk = /^\d+$/.test(form.cutoff) && cutoff >= 0 && cutoff <= 5000;
   const config: DeviceConfig = {
     recorderFolders: folderList,
     liveNetwork: form.liveNetwork,
@@ -428,7 +428,7 @@ function DeviceConfigForm({ initial }: { initial: DeviceConfig }) {
                 <Input id="s-cutoff" inputMode="numeric" className="w-24" value={form.cutoff} onChange={(e) => set("cutoff", e.target.value)} aria-describedby="s-cutoff-hint" aria-invalid={!cutoffOk} />
                 <span>days</span>
                 <Hint id="s-cutoff-hint" className={cn("w-full", cutoffOk ? "" : "text-destructive")}>
-                  0 to 3650.
+                  0 to 5000 (about 13 years).
                 </Hint>
               </div>
             )}
