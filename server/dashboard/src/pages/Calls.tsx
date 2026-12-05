@@ -258,7 +258,7 @@ export function CallsPage() {
   ].filter(Boolean) as { key: string; label: string; clear: () => void }[];
 
   // shadcn Label + NativeSelect; a picker that's narrowing the list is tinted so it stands out.
-  const pickerWrap = "flex items-center gap-2";
+  const pickerWrap = "flex items-center gap-2 [&>label]:mb-0";
   const picker = (on: boolean) =>
     cn("w-auto min-h-11 font-medium", on && "border-primary bg-primary-soft text-primary");
 
