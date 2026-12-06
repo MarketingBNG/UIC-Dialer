@@ -38,7 +38,7 @@ object HeartbeatReporter {
                     appVersion = BuildConfig.VERSION_NAME,
                     pendingCount = (c.db.recordings().pendingCount() - gaveUp).coerceAtLeast(0),
                     gaveUpCount = gaveUp,
-                    uploadError = if (gaveUp > 0) c.db.recordings().topGaveUpError()?.take(200) else null,
+                    uploadError = c.db.recordings().topUploadError()?.take(200),
                     permissionsOk = permissionsOk(context),
                     freeBytes = runCatching { StatFs(context.filesDir.path).availableBytes }.getOrNull(),
                     lastSyncAt = if (last > 0) Instant.ofEpochMilli(last).toString() else null,

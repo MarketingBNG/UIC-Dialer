@@ -126,12 +126,12 @@ interface RecordingDao {
     @Query("SELECT COUNT(*) FROM recordings WHERE status = 'FAILED' AND attempts >= :maxAttempts")
     suspend fun gaveUpCount(maxAttempts: Int = 5): Int
 
-    /** The most common error among the given-up files, for the server's device health page. */
+    /** The most common error among files not yet uploaded (waiting or given up), for the device health page. */
     @Query(
-        """SELECT lastError FROM recordings WHERE status = 'FAILED' AND attempts >= :maxAttempts AND lastError IS NOT NULL
+        """SELECT lastError FROM recordings WHERE status IN ('PENDING','FAILED') AND lastError IS NOT NULL
            GROUP BY lastError ORDER BY COUNT(*) DESC LIMIT 1""",
     )
-    suspend fun topGaveUpError(maxAttempts: Int = 5): String?
+    suspend fun topUploadError(): String?
 
     /** Gives every failed file a fresh set of attempts (run once per app version: a fixed app may read them now). */
     @Query("UPDATE recordings SET status = 'PENDING', attempts = 0 WHERE status = 'FAILED'")

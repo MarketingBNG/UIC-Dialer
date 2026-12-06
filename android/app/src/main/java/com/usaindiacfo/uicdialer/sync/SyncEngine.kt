@@ -245,7 +245,10 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
             if (e.cause is SecurityException) { dao.setStatus(r.id, RecordingStatus.SKIPPED, "No access"); UploadOutcome.DONE }
             // Network trouble: don't burn an attempt, and stop the run (the next file would hit the same timeout);
             // WorkManager backs off and retries.
-            else { keepTmp = true; dao.setStatus(r.id, RecordingStatus.PENDING, e.message); stopRun = true; UploadOutcome.RETRY }
+            else if (isNetworkError(e)) { keepTmp = true; dao.setStatus(r.id, RecordingStatus.PENDING, e.message); stopRun = true; UploadOutcome.RETRY }
+            // Anything else (unreadable or corrupt file, encoder error) is this file's problem. Treating it as network
+            // trouble kept one bad file pending forever and ended every run before the others were tried.
+            else { dao.markFailed(r.id, e.message ?: e.javaClass.simpleName); UploadOutcome.FILE_FAILED }
         } catch (e: CancellationException) {
             keepTmp = true
             withContext(NonCancellable) { dao.setStatus(r.id, RecordingStatus.PENDING, null) }
@@ -291,4 +294,18 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
         const val LIVE_WINDOW_MS = 48 * 3600_000L
         const val CHECK_BATCH = 500
     }
+}
+
+/** True for connection-level failures (no network, timeout, TLS, dropped connection), not for file read errors. */
+internal fun isNetworkError(e: Throwable): Boolean {
+    var t: Throwable? = e
+    while (t != null) {
+        if (t is java.net.SocketException || t is java.net.SocketTimeoutException || t is java.net.UnknownHostException ||
+            t is java.net.ConnectException || t is java.net.NoRouteToHostException || t is javax.net.ssl.SSLException ||
+            t is java.net.ProtocolException || t is java.io.InterruptedIOException ||
+            t.javaClass.name.startsWith("okhttp3.") || t.javaClass.name == "okhttp3.internal.http2.StreamResetException"
+        ) return true
+        t = t.cause
+    }
+    return false
 }
