@@ -158,7 +158,9 @@ jobs:
           if [ "${{ github.ref }}" = "refs/heads/dev" ]; then
             # UIC Dialer DEV: own app id, name, sign-in link and update channel (dev.yml), so it installs next to
             # the normal app. Pre-release: the normal app and the prod /download page never pick it up.
-            v="1.2.${{ github.run_number }}-dev"
+            . ../release-versions.env
+            p=$(( ${{ github.run_number }} - DESKTOP_BASE_RUN )); [ "$p" -lt 0 ] && p=0
+            v="$DESKTOP_VERSION.$p-dev"
             npm version --no-git-tag-version "$v"
             npm pkg set uicFlavor=dev build.appId=com.usaindiacfo.uicdialer.dev "build.productName=UIC Dialer DEV"               'build.artifactName=UIC-Dialer-DEV-Setup-${version}.${ext}' "build.nsis.shortcutName=UIC Dialer DEV"               "build.nsis.uninstallDisplayName=UIC Dialer DEV" "build.protocols[0].name=UIC Dialer DEV sign-in"               "build.protocols[0].schemes[0]=uicdialer-dev" build.publish[0].channel=dev
             node -e "const b=require('./package.json').build; console.log(b.appId, b.productName, b.protocols[0].schemes, b.publish[0].channel)"
@@ -167,8 +169,10 @@ jobs:
             gh release create "v$v" --prerelease --target "${{ github.sha }}" --title "UIC Dialer DEV for Windows $v"               --notes "Test build from the dev branch (dev-calls server). Installs next to the normal app."               "dist/UIC-Dialer-DEV-Setup-$v.exe" "dist/UIC-Dialer-DEV-Setup-$v.exe.blockmap" dist/dev.yml
             exit 0
           fi
-          # Always higher than any earlier build: 1.2.<run number>.
-          v="1.2.${{ github.run_number }}"
+          # MAJOR.MINOR from release-versions.env; PATCH counts builds since that version started.
+          . ../release-versions.env
+          p=$(( ${{ github.run_number }} - DESKTOP_BASE_RUN )); [ "$p" -lt 0 ] && p=0
+          v="$DESKTOP_VERSION.$p"
           npm version --no-git-tag-version "$v"
           # Build, then create the release with every file in one go (electron-builder's own upload races
           # itself creating the release). latest.yml is what installed apps read to find the update.
@@ -244,8 +248,12 @@ jobs:
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
           # Run numbers only grow, so every published build is newer than the last (local builds stay at 4).
           echo "VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
-          echo "VERSION_NAME=0.3.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
-          ./gradlew :app:assembleRelease --stacktrace             -Puic.keystore="$RUNNER_TEMP/release.jks" -Puic.keystorePassword="$KEYSTORE_PASSWORD"             -Puic.apiUrl="$API_URL" -Puic.googleWebClientId="$WEB_CLIENT_ID"             -Puic.versionCode="$((100 + GITHUB_RUN_NUMBER))" -Puic.versionName="0.3.$GITHUB_RUN_NUMBER" -Puic.dev="$DEV_APP"
+          # Shown version: MAJOR.MINOR from release-versions.env, PATCH = builds since that version started.
+          . ../release-versions.env
+          p=$(( GITHUB_RUN_NUMBER - ANDROID_BASE_RUN )); [ "$p" -lt 0 ] && p=0
+          VERSION_NAME="$ANDROID_VERSION.$p"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          ./gradlew :app:assembleRelease --stacktrace             -Puic.keystore="$RUNNER_TEMP/release.jks" -Puic.keystorePassword="$KEYSTORE_PASSWORD"             -Puic.apiUrl="$API_URL" -Puic.googleWebClientId="$WEB_CLIENT_ID"             -Puic.versionCode="$((100 + GITHUB_RUN_NUMBER))" -Puic.versionName="$VERSION_NAME" -Puic.dev="$DEV_APP"
           rm -f "$RUNNER_TEMP/release.jks"
       - name: Publish to the server
         if: steps.ready.outputs.ok == 'true'
