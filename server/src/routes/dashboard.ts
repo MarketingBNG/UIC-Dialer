@@ -49,8 +49,8 @@ const ListQuery = z.object({
   to: z.iso.datetime({ offset: true, precision: -1 }).or(z.iso.datetime({ offset: true })).optional(),
   cursor: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
-  /** Calls the transcriber tagged (no real talk): VOICEMAIL, NO_SPEECH, or ANY of them. */
-  tag: z.enum(["VOICEMAIL", "NO_SPEECH", "ANY"]).optional(),
+  /** Calls the transcriber tagged (no real talk): VOICEMAIL, NO_SPEECH, NETWORK_MESSAGE, or ANY of them. */
+  tag: z.enum(["VOICEMAIL", "NO_SPEECH", "NETWORK_MESSAGE", "ANY"]).optional(),
   /** true: the call connected (as the Calls page's "Answered"); false: it did not. */
   answered: z.enum(["true", "false"]).optional(),
 });
@@ -60,9 +60,15 @@ const NOT_CONNECTED_LOG = ["MISSED", "REJECTED", "BLOCKED", "VOICEMAIL"];
 /** Same rule as the web wasAnswered(): a recording means talk; a log-only call needs a duration and a connected type. */
 const ANSWERED_WHERE: Prisma.CallWhereInput = {
   direction: { not: "MISSED" },
-  OR: [
-    { status: { not: "NO_RECORDING" } },
-    { durationS: { gt: 0 }, OR: [{ logType: null }, { logType: { notIn: NOT_CONNECTED_LOG } }] },
+  AND: [
+    {
+      OR: [
+        { status: { not: "NO_RECORDING" } },
+        { durationS: { gt: 0 }, OR: [{ logType: null }, { logType: { notIn: NOT_CONNECTED_LOG } }] },
+      ],
+    },
+    // A tagged transcript (voicemail, no talk, operator message) is not a conversation (stats.ts callAnswered).
+    { OR: [{ transcript: { is: null } }, { transcript: { is: { tag: null } } }] },
   ],
 };
 // Written out instead of NOT(ANSWERED_WHERE): SQL NOT over null columns would drop rows.
@@ -73,6 +79,7 @@ const NOT_ANSWERED_WHERE: Prisma.CallWhereInput = {
       status: "NO_RECORDING",
       OR: [{ durationS: null }, { durationS: { lte: 0 } }, { logType: { in: NOT_CONNECTED_LOG } }],
     },
+    { transcript: { is: { tag: { not: null } } } },
   ],
 };
 
@@ -135,7 +142,8 @@ function searchCallIds(db: Deps["db"], user: User, q: z.infer<typeof ListQuery> 
   if (q.tag) where.push(q.tag === "ANY" ? Prisma.sql`t."tag" IS NOT NULL` : Prisma.sql`t."tag" = ${q.tag}`);
   if (q.answered) {
     const notConnected = Prisma.join(NOT_CONNECTED_LOG);
-    const yes = Prisma.sql`(c."direction"::text <> 'MISSED' AND (c."status"::text <> 'NO_RECORDING' OR (c."duration_s" > 0 AND (c."log_type" IS NULL OR c."log_type" NOT IN (${notConnected})))))`;
+    const yes = Prisma.sql`(c."direction"::text <> 'MISSED' AND (c."status"::text <> 'NO_RECORDING' OR (c."duration_s" > 0 AND (c."log_type" IS NULL OR c."log_type" NOT IN (${notConnected}))))
+      AND t."tag" IS NULL)`;
     where.push(q.answered === "true" ? yes : Prisma.sql`NOT COALESCE(${yes}, false)`);
   }
   return db.$queryRaw<{ id: string }[]>`
@@ -215,6 +223,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
         durationS: true,
         status: true,
         logType: true,
+        skipReason: true,
         via: true,
         deviceId: true,
         simKey: true,
@@ -333,6 +342,13 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
         })
       : [];
     const pending = (kind: string) => open.some((g) => g.kind === kind);
+    // Latest transcription job: why there is no transcript yet (budget wait, failure) in plain words on the page.
+    // Latest transcription (no transcript yet) or summary (transcript without summary) job: the call page says why in
+    // plain words (dashboard callStatus.ts noTranscriptReason / noSummaryReason).
+    const lastJob = (kind: string) =>
+      deps.db.job.findFirst({ where: { callId: call.id, kind }, orderBy: { createdAt: "desc" }, select: { status: true, lastError: true, runAfter: true } });
+    const transcribeJob = call.transcript ? null : await lastJob("transcribe");
+    const summaryJob = call.transcript && !call.transcript.summary ? await lastJob("summarize") : null;
     const transcript = call.transcript
       ? { ...call.transcript, translationPending: pending("translate"), summaryPending: pending("summarize") }
       : null;
@@ -361,7 +377,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
         }
       : null;
     const [from] = await fromNumbers(deps.db, [call]);
-    return { ...rest, ...from, transcript, crm, fileSize: call.fileSize?.toString() ?? null, bytesSaved: call.bytesSaved?.toString() ?? null, score, scorePending: pending("score") };
+    return { ...rest, ...from, transcript, crm, fileSize: call.fileSize?.toString() ?? null, bytesSaved: call.bytesSaved?.toString() ?? null, score, scorePending: pending("score"), transcribeJob, summaryJob };
   });
 
   /** Audio playback with HTTP Range support (seeking in the browser player). `?download=1` saves the file (audited). */

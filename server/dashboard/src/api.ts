@@ -29,13 +29,15 @@ export interface CallItem {
   status: CallStatus;
   /** The phone's call-log type (MISSED, REJECTED, ...); null for calls known only from a recording. */
   logType?: string | null;
+  /** Why the recording was not sent for transcription: NOT_CONNECTED | TOO_SHORT; null = sent. */
+  skipReason?: string | null;
   via?: DialVia | null;
   /** The rep's own number the call used (from its SIM); absent on older servers/apps. */
   fromNumber?: string | null;
   simSlot?: number | null;
   simCarrier?: string | null;
   user: UserRef;
-  /** tag: VOICEMAIL / NO_SPEECH when there was no real talk (not translated or summarized). */
+  /** tag: VOICEMAIL / NO_SPEECH / NETWORK_MESSAGE when there was no real talk (not translated or summarized). */
   transcript: { language: string | null; tag?: string | null } | null;
   /** Overall AI score (0..100); absent on older servers. */
   score?: number | null;
@@ -46,7 +48,15 @@ export interface CallPage {
   items: CallItem[];
   nextCursor: string | null;
 }
+export interface JobState {
+  status: "QUEUED" | "RUNNING" | "DONE" | "FAILED" | "WAITING_BUDGET";
+  lastError: string | null;
+  runAfter: string;
+}
 export interface CallDetail extends Omit<CallItem, "transcript" | "score"> {
+  /** Latest transcription job when there is no transcript; latest summary job when there is no summary. */
+  transcribeJob?: JobState | null;
+  summaryJob?: JobState | null;
   score?: ScoreDto | null;
   scorePending?: boolean;
   filePath: string | null;
@@ -59,7 +69,7 @@ export interface CallDetail extends Omit<CallItem, "transcript" | "score"> {
     text: string;
     language: string | null;
     provider: string | null;
-    /** VOICEMAIL / NO_SPEECH: no real talk, so no translation or summary. */
+    /** VOICEMAIL / NO_SPEECH / NETWORK_MESSAGE: no real talk, so no translation or summary. */
     tag?: string | null;
     /** Provider segments; after translation each object also carries `en`. */
     segments: unknown;

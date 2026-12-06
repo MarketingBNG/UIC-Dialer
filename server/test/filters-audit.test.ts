@@ -32,8 +32,10 @@ const seeds: Seed[] = [];
 const owned = new Set<string>(); // phones whose lead OWNER owns
 let leadName = new Map<string, { name: string; company: string }>();
 
+// A tagged transcript (voicemail / no talk) is not a conversation (src/activity/stats.ts callAnswered).
 const answered = (c: Seed) =>
   c.direction !== "MISSED" &&
+  !c.tag &&
   (c.status !== "NO_RECORDING" || ((c.durationS ?? 0) > 0 && (c.logType === null || !NOT_CONNECTED.includes(c.logType))));
 
 async function list(headers: typeof admin, qs: string): Promise<string[]> {

@@ -60,7 +60,7 @@ describe("transcribe completion", () => {
     const [job] = (await claim({ workerId: "w1" })).json().jobs;
     expect(job.kind).toBe("transcribe");
     expect(job.priority).toBe(10);
-    const ok = { ok: true, workerId: "w1", text: "hello", provider: "fireflies" };
+    const ok = { ok: true, workerId: "w1", text: "please send the GST invoice by Friday", provider: "fireflies" };
     expect((await postResult(job.jobId, ok)).statusCode).toBe(204);
 
     const tj = await t.db.job.findMany({ where: { callId: call.id, kind: "translate" } });
@@ -83,7 +83,7 @@ describe("transcribe completion", () => {
     await claim({ workerId: "w1", kinds: ["translate"] });
     const again = await t.db.job.create({ data: { callId, status: "RUNNING", lockedBy: "w2", lockedAt: new Date() } });
     const segs = [{ text: "new text" }];
-    const ok = { ok: true, workerId: "w2", text: "new text", provider: "p", segments: segs };
+    const ok = { ok: true, workerId: "w2", text: "please send the GST invoice by Friday", provider: "p", segments: segs };
     expect((await postResult(again.id, ok)).statusCode).toBe(204);
 
     const old = await t.db.job.findUniqueOrThrow({ where: { id: jobId } });
@@ -96,7 +96,7 @@ describe("transcribe completion", () => {
     const late = { workerId: "w1", model: "m", textEn: "hello sir", segments: [{ text: "namaste ji", en: "hello sir" }] };
     expect((await postTranslation(jobId, late)).statusCode).toBe(409);
     const tr = await t.db.transcript.findUniqueOrThrow({ where: { callId } });
-    expect(tr.text).toBe("new text");
+    expect(tr.text).toBe("please send the GST invoice by Friday");
     expect(tr.segments).toEqual(segs);
     expect(tr.textEn).toBeNull();
   });
@@ -149,7 +149,7 @@ describe("transcribe completion", () => {
         method: "POST",
         url: `/internal/jobs/${job.id}/result`,
         headers: off.workerHeaders,
-        payload: { ok: true, workerId: "w1", text: "x", provider: "p" },
+        payload: { ok: true, workerId: "w1", text: "please send the GST invoice by Friday", provider: "p" },
       });
       expect(res.statusCode).toBe(204);
       expect(await off.db.job.count({ where: { callId: call.id, kind: "translate" } })).toBe(0);
@@ -239,7 +239,7 @@ describe("translation result", () => {
 
     const { jobId } = await translateReady();
     await claim({ workerId: "w1", kinds: ["translate"] });
-    expect((await postResult(jobId, { ok: true, workerId: "w1", text: "x", provider: "p" })).statusCode).toBe(409);
+    expect((await postResult(jobId, { ok: true, workerId: "w1", text: "please send the GST invoice by Friday", provider: "p" })).statusCode).toBe(409);
   });
 
   it("a failed translate job keeps the call TRANSCRIBED", async () => {

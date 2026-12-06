@@ -4,7 +4,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { api, isManager, qs, type CallItem, type CallPage, type CallStatus, type Direction, type User } from "../api";
 import { useMe } from "../App";
 import { STATUS_LABEL, formatDuration, fromLabel, istDay, istDayBoundary, personName } from "../format";
-import { callRowStatusText, callStatusText } from "../callStatus";
+import { callRowStatusText, callStatusText, junkRowLabel } from "../callStatus";
 import { ArrowDownLeft, ArrowUpRight, CloudUpload, Download, FileText, FileX, Loader, PhoneCall, PhoneMissed, Search, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -46,6 +46,8 @@ function showKeyOf(direction: string, status: string, show: string): ShowKey {
 /** Picked up by the other side: it has a recording, or a call-log entry with talk time. */
 function wasAnswered(c: CallItem) {
   if (c.direction === "MISSED") return false;
+  // Voicemail / no speech / operator message: not a conversation (server stats.ts callAnswered).
+  if (c.transcript?.tag) return false;
   if (c.status !== "NO_RECORDING") return true;
   return !!c.durationS && !["MISSED", "REJECTED", "BLOCKED", "VOICEMAIL"].includes(c.logType ?? "");
 }
@@ -237,7 +239,7 @@ export function CallsPage() {
   };
 
   const userName = (id: string) => (id === me.id ? "Me" : personName(users.data?.find((u) => u.id === id) ?? { name: null, email: "Someone" }));
-  const TAG_LABEL: Record<string, string> = { ANY: "Voicemail or no talk", VOICEMAIL: "Voicemail", NO_SPEECH: "No talk" };
+  const TAG_LABEL: Record<string, string> = { ANY: "Voicemail or no talk", VOICEMAIL: "Voicemail", NO_SPEECH: "No talk", NETWORK_MESSAGE: "Network message" };
   const SHOW_LABEL = Object.fromEntries(SHOW_OPTS.map((o) => [o.key, o.label])) as Record<ShowKey, string>;
   const whenLabel = activePreset && !showDates ? activePreset.label : "";
   // Every active filter as a removable chip, so one glance shows what is narrowing the list.
@@ -386,6 +388,7 @@ export function CallsPage() {
                 <option value="ANY">Voicemail or no talk</option>
                 <option value="VOICEMAIL">Voicemail</option>
                 <option value="NO_SPEECH">No talk</option>
+                <option value="NETWORK_MESSAGE">Network message</option>
               </NativeSelect>
             </div>
           </div>
@@ -580,8 +583,10 @@ function ContactCell({ c, company }: { c: CallItem; company?: boolean }) {
 
 /** What happened on the call: Answered, or the call-log result (Missed, No answer, …). */
 function ResultPill({ c, mine }: { c: CallItem; mine: boolean }) {
-  if (c.status !== "NO_RECORDING") return <Pill tone="success">Answered</Pill>;
-  const t = callRowStatusText(c.status, c.logType, c.direction, c.durationS, mine);
+  // A recording that was skipped (too short, not connected) or tagged (voicemail, no speech) says so instead.
+  const junk = c.status !== "NO_RECORDING" ? junkRowLabel(c.skipReason, c.transcript?.tag) : null;
+  if (c.status !== "NO_RECORDING" && !junk) return <Pill tone="success">Answered</Pill>;
+  const t = junk ?? callRowStatusText(c.status, c.logType, c.direction, c.durationS, mine);
   const label = t.label === callStatusText("NO_RECORDING").label && wasAnswered(c) ? "Answered" : t.label;
   return (
     <Tooltip>

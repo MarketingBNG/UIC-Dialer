@@ -15,6 +15,9 @@ export interface AiGroup {
   translate: boolean;
   models: AiModels;
   transcribeLanguage: string | null;
+  skipShortSeconds: number;
+  skipNotConnected: boolean;
+  tagJunkTranscripts: boolean;
 }
 export interface AiGroupView extends AiGroup {
   /** Features whose model an admin saved; the others follow the server's own default. */

@@ -273,6 +273,9 @@ model Call {
   // REJECTED, BLOCKED, VOICEMAIL, ...); null for rows made only from a recording.
   callLogKey       String?   @map("call_log_key")
   logType          String?   @map("log_type")
+  // Why the recording was not sent to the transcriber (src/calls/junk.ts): NOT_CONNECTED | TOO_SHORT; null = sent.
+  // The recording is kept.
+  skipReason       String?   @map("skip_reason")
   createdAt      DateTime      @default(now()) @map("created_at")
   updatedAt      DateTime      @updatedAt @map("updated_at")
 
@@ -300,7 +303,8 @@ model Transcript {
   language  String?
   provider  String
   segments  Json? // after translation each segment also has "en"
-  // NO_SPEECH / VOICEMAIL (set by the ElevenLabs worker): kept, but not translated or summarized.
+  // VOICEMAIL / NO_SPEECH / NETWORK_MESSAGE (src/calls/junk.ts classifyTranscript, any provider): kept, but not
+  // translated, summarized, scored or sent to Zoho as a Note, and not counted as a connected call.
   tag       String?
   // English version made by the worker's translate job; null until translated.
   textEn           String? @map("text_en")

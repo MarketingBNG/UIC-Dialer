@@ -125,7 +125,8 @@ describe("import endpoints", () => {
       method: "POST",
       url: "/v1/calls",
       headers: s.headers,
-      payload: { originalSha256: sha256(audio), startedAt: "2026-11-03T10:00:00Z" },
+      // A real call length: tiny recordings without a duration are skipped as too short (src/calls/junk.ts).
+      payload: { originalSha256: sha256(audio), startedAt: "2026-11-03T10:00:00Z", durationS: 60 },
     });
     await t.app.inject({
       method: "PUT",

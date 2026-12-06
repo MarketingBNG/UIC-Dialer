@@ -40,9 +40,19 @@ export interface RepNumbers {
 
 // Call-log types that never connected, even when the log reports a duration (as dashboard.ts ANSWERED_WHERE).
 const NOT_CONNECTED_LOG = new Set(["MISSED", "REJECTED", "BLOCKED", "VOICEMAIL"]);
-/** Same rule as the Calls page's "Answered": a recording means talk; a log-only call needs a duration and a connected type. */
-export const callAnswered = (c: { direction: string; status: string; durationS: number | null; logType: string | null }) =>
+/**
+ * Same rule as the Calls page's "Answered": a recording means talk unless its transcript was tagged (voicemail, no
+ * talk, operator message); a log-only call needs a duration and a connected type.
+ */
+export const callAnswered = (c: {
+  direction: string;
+  status: string;
+  durationS: number | null;
+  logType: string | null;
+  transcript?: { tag: string | null } | null;
+}) =>
   c.direction !== "MISSED" &&
+  !c.transcript?.tag &&
   (c.status !== "NO_RECORDING" || ((c.durationS ?? 0) > 0 && (c.logType === null || !NOT_CONNECTED_LOG.has(c.logType))));
 
 /**
@@ -68,7 +78,7 @@ export async function activityNumbers(db: Deps["db"], userIds: string[], from: D
         }),
         db.call.findMany({
           where: { userId: { in: userIds }, startedAt: { gte: from, lt: to } },
-          select: { userId: true, direction: true, status: true, durationS: true, logType: true, startedAt: true },
+          select: { userId: true, direction: true, status: true, durationS: true, logType: true, startedAt: true, transcript: { select: { tag: true } } },
         }),
       ])
     : [[], []];

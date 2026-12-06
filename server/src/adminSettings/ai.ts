@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Config } from "../config.js";
-import { type GetOpts, type Tx, loadGroup, saveGroup, storedGroup } from "./index.js";
+import { type GetOpts, type Tx, loadGroup, mergeStored, saveGroup, settingsCache, storedGroup } from "./index.js";
 
 /** Models an admin may pick per AI feature. Only models with known pricing (src/translation/cost.ts). */
 export const MODEL_CHOICES = [
@@ -36,6 +36,12 @@ export const AiSettings = z.object({
   translate: z.boolean(),
   models: AiModels,
   transcribeLanguage: z.enum(TRANSCRIBE_LANGUAGES).nullable(),
+  // Transcription gate (src/calls/junk.ts). Recordings shorter than this (with a small file) are not transcribed; 0 = off.
+  skipShortSeconds: z.number({ message: "Skip threshold must be a number of seconds" }).int().min(0, "Skip threshold: 0 to 60 seconds").max(60, "Skip threshold: 0 to 60 seconds"),
+  // Missed / rejected / blocked / voicemail call-log entries are not transcribed.
+  skipNotConnected: z.boolean(),
+  // Newly saved transcripts are tagged VOICEMAIL / NO_SPEECH / NETWORK_MESSAGE (no summary for them).
+  tagJunkTranscripts: z.boolean(),
 });
 export type AiSettings = z.infer<typeof AiSettings>;
 
@@ -49,7 +55,30 @@ export const defaultsAi = (env: AiEnv): AiSettings => ({
   translate: env.TRANSLATE_ENABLED,
   models: { ...DEFAULT_MODELS },
   transcribeLanguage: null,
+  ...DEFAULT_GATE,
 });
+
+export interface GateSettings {
+  skipShortSeconds: number;
+  skipNotConnected: boolean;
+  tagJunkTranscripts: boolean;
+}
+/** Calls under 8 s are 68-96% junk, 8-9 s 74%, 10-14 s only 46% (prod data, Dec 2026). */
+export const DEFAULT_GATE: GateSettings = { skipShortSeconds: 8, skipNotConnected: true, tagJunkTranscripts: true };
+const GATE_SHAPE = {
+  skipShortSeconds: AiSettings.shape.skipShortSeconds,
+  skipNotConnected: AiSettings.shape.skipNotConnected,
+  tagJunkTranscripts: AiSettings.shape.tagJunkTranscripts,
+};
+let gateCache: { value: GateSettings; at: number } | null = null;
+
+/** The transcription gate as saved in settings.ai (no env defaults). Read on every claim / save; short cache. */
+export async function getGateSettings(db: Tx): Promise<GateSettings> {
+  if (gateCache && settingsCache.ttlMs > 0 && Date.now() - gateCache.at < settingsCache.ttlMs) return gateCache.value;
+  const value = mergeStored(GATE_SHAPE, DEFAULT_GATE, await storedGroup(db, "ai"));
+  gateCache = { value, at: Date.now() };
+  return value;
+}
 
 export const getAiSettings = (db: Tx, env: AiEnv, opts?: GetOpts) => loadGroup(db, "ai", AiSettings.shape, defaultsAi(env), opts);
 export const saveAiSettings = (db: Tx, ai: AiSettings) => saveGroup(db, "ai", ai);

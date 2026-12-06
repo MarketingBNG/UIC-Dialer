@@ -187,7 +187,8 @@ export class CrmSync {
           AND j."status" IN ('QUEUED', 'RUNNING', 'WAITING_BUDGET'))
       AND ((
         c."status" = 'TRANSCRIBED' AND t."call_id" IS NOT NULL
-        AND (${!this.cur.summarizeEnabled} OR t."summary" IS NOT NULL OR t."updated_at" <= ${summaryCutoff} OR c."crm_queued_at" IS NOT NULL)
+        -- Tagged (voicemail / no talk) calls never get a summary: don't wait for one.
+        AND (${!this.cur.summarizeEnabled} OR t."summary" IS NOT NULL OR t."tag" IS NOT NULL OR t."updated_at" <= ${summaryCutoff} OR c."crm_queued_at" IS NOT NULL)
         AND (
           c."crm_queued_at" IS NOT NULL
           OR (c."crm_status" IS NULL AND t."updated_at" >= ${recent})
@@ -370,7 +371,8 @@ export class CrmSync {
     await this.db.call.update({ where: { id: call.id }, data: { crmCallId, crmRecordModule: module, crmRecordId: record.id } });
 
     let crmNoteId = call.crmNoteId;
-    if (t) {
+    // Voicemail / no talk / operator message: the Call is logged, but there is nothing worth a Note.
+    if (t && !t.tag) {
       const date = call.startedAt.toISOString().slice(0, 10);
       const note = { Note_Title: `Call transcript – ${date}`, Note_Content: noteContent(t, link) };
       crmNoteId = await this.upsert("Notes", crmNoteId, { ...note, Parent_Id: { module: { api_name: module }, id: record.id } });

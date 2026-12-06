@@ -7,7 +7,7 @@ import { activeCliqUrl, defaultsAlerts, getAlertSettings } from "../src/adminSet
 import { defaultsCrm, getCrmSettings, saveCrmSettings } from "../src/adminSettings/crm.js";
 import { DEFAULT_CALLING, saveCallingSettings } from "../src/adminSettings/calling.js";
 import { DEFAULT_SECURITY, saveSecuritySettings } from "../src/adminSettings/security.js";
-import { defaultsData } from "../src/adminSettings/data.js";
+import { defaultsData, getDataSettings } from "../src/adminSettings/data.js";
 import { alertTick, evaluateChecks } from "../src/alerts/checks.js";
 import { dailyCallingReport } from "../src/alerts/callingReport.js";
 import { dailyPhoneReport } from "../src/alerts/dailyReport.js";
@@ -327,5 +327,32 @@ describe("settings applied", () => {
     expect(await alertTick(t.db, storage, opts)).toBe(true);
     expect(sent.some((m) => m.includes("disk"))).toBe(true);
     await t.db.alertState.deleteMany({ where: { key: "disk" } });
+  });
+});
+
+describe("transcription gate and env-fallback switches", () => {
+  it("gate: defaults 8 s / on / on; admin-only PUT validates, saves and audits", async () => {
+    expect((await get("/api/settings/ai")).json()).toMatchObject({ skipShortSeconds: 8, skipNotConnected: true, tagJunkTranscripts: true });
+    expect((await put("/api/settings/ai", { skipShortSeconds: 0 }, repEmail)).statusCode).toBe(403);
+    for (const bad of [{ skipShortSeconds: 61 }, { skipShortSeconds: -1 }, { skipShortSeconds: 2.5 }, { skipShortSeconds: "8" }, { skipNotConnected: "no" }]) {
+      expect((await put("/api/settings/ai", bad)).statusCode, JSON.stringify(bad)).toBe(400);
+    }
+    const r = await put("/api/settings/ai", { skipShortSeconds: 12, tagJunkTranscripts: false });
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ skipShortSeconds: 12, skipNotConnected: true, tagJunkTranscripts: false });
+    const row = await t.db.setting.findUniqueOrThrow({ where: { id: 1 } });
+    expect(row.ai).toEqual({ skipShortSeconds: 12, tagJunkTranscripts: false });
+    const log = await t.db.auditLog.findFirst({ where: { action: "SETTINGS_CHANGE" }, orderBy: { createdAt: "desc" } });
+    expect(JSON.stringify(log?.detail)).toContain("skipShortSeconds");
+  });
+
+  it("nightly repair and unknown-lead creation follow env until an admin saves them", async () => {
+    const env = { ...t.config, REPAIR_MISATTACHED: false, ZOHO_CREATE_UNKNOWN_LEADS: true };
+    expect((await getCrmSettings(t.db, env, { fresh: true })).createUnknownLeads).toBe(true);
+    expect((await getDataSettings(t.db, env, { fresh: true })).nightlyRepair).toBe(false);
+    await put("/api/settings/crm", { createUnknownLeads: false });
+    await put("/api/settings/data", { nightlyRepair: true });
+    expect((await getCrmSettings(t.db, env, { fresh: true })).createUnknownLeads).toBe(false);
+    expect((await getDataSettings(t.db, env, { fresh: true })).nightlyRepair).toBe(true);
   });
 });

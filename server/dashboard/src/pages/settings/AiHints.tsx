@@ -3,7 +3,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Label } from "@/components/ui/label";
 import { SwitchRow } from "../../ui";
 import type { AiGroup, AiGroupView, AiModels, GroupTypes, ModelId } from "./adminApi";
-import { GroupCard, SaveBar, useDraft, useSaveGroup } from "./common";
+import { GroupCard, NumberField, SaveBar, rangeError, useDraft, useSaveGroup } from "./common";
 
 const LANGUAGE_NAMES: Record<string, string> = {
   hi: "Hindi",
@@ -28,16 +28,71 @@ const MODEL_FEATURES: [keyof AiModels, string][] = [
 /** AI tab (admin): summaries, translation, coaching, next call plans, model per feature and call language. */
 export function AiTab() {
   return (
-    <GroupCard group="ai" title="AI" intro="Each feature adds AI work per call, counted in the monthly AI budget.">
-      {(data) => <AiForm initial={data} />}
-    </GroupCard>
+    <div className="space-y-6">
+      <GroupCard group="ai" title="AI" intro="Each feature adds AI work per call, counted in the monthly AI budget.">
+        {(data) => <AiForm initial={data} />}
+      </GroupCard>
+      <GroupCard group="ai" title="Transcription gate" intro="Calls that are not worth transcribing, so they don't use the transcription budget.">
+        {(data) => <GateForm initial={data} />}
+      </GroupCard>
+    </div>
+  );
+}
+
+type Gate = Pick<AiGroup, "skipShortSeconds" | "skipNotConnected" | "tagJunkTranscripts">;
+
+function GateForm({ initial }: { initial: AiGroupView }) {
+  const start: Gate = {
+    skipShortSeconds: initial.skipShortSeconds,
+    skipNotConnected: initial.skipNotConnected,
+    tagJunkTranscripts: initial.tagJunkTranscripts,
+  };
+  const { value: v, set, dirty } = useDraft(start);
+  const save = useSaveGroup("ai");
+  const invalid = rangeError([["Skip calls shorter than", v.skipShortSeconds, 0, 60]]);
+  return (
+    <form
+      className="mt-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!dirty || invalid) return;
+        const patch: Partial<Gate> = {};
+        for (const k of Object.keys(start) as (keyof Gate)[]) if (v[k] !== start[k]) Object.assign(patch, { [k]: v[k] });
+        save.mutate(patch);
+      }}
+    >
+      <div className="divide-y">
+        <NumberField
+          label="Skip calls shorter than"
+          hint="Very short recordings are almost always ringing or a hang-up. 0 = transcribe every call."
+          suffix="seconds"
+          min={0}
+          max={60}
+          value={v.skipShortSeconds}
+          onChange={(x) => set("skipShortSeconds", x)}
+        />
+        <SwitchRow
+          label="Skip calls that didn't connect (missed / rejected / blocked / voicemail)"
+          hint="Uses the phone's call log, so no audio is sent."
+          checked={v.skipNotConnected}
+          onChange={(x) => set("skipNotConnected", x)}
+        />
+        <SwitchRow
+          label="Mark voicemail, no-speech and network messages after transcription"
+          hint="Marked calls get no summary and don't count as connected. Off: new transcripts are never marked."
+          checked={v.tagJunkTranscripts}
+          onChange={(x) => set("tagJunkTranscripts", x)}
+        />
+      </div>
+      <SaveBar dirty={dirty} pending={save.isPending} error={save.error} invalid={invalid} />
+    </form>
   );
 }
 /** Old name, kept for existing imports. */
 export const AiHintsTab = AiTab;
 
 type DraftModels = Record<keyof AiModels, ModelId | "">;
-type Draft = Omit<AiGroup, "models"> & { models: DraftModels };
+type Draft = Omit<AiGroup, "models" | keyof Gate> & { models: DraftModels };
 
 /** Only what the admin changed (and only the model choices that changed), so nothing else gets pinned. */
 function changes(start: Draft, v: Draft): GroupTypes["ai"]["patch"] {

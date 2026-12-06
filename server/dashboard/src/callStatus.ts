@@ -64,3 +64,82 @@ export function callRowStatusText(
   }
   return TEXT.NO_RECORDING;
 }
+
+/** Inputs for the "why is there no transcript / summary" sentence (fields of the call detail API). */
+export interface ReasonInput {
+  status: CallStatusKey;
+  logType?: string | null;
+  direction?: string | null;
+  durationS?: number | null;
+  /** Why the server didn't send the recording for transcription (server src/calls/junk.ts). */
+  skipReason?: string | null;
+  audioDeletedAt?: string | null;
+  transcript?: { text?: string | null; tag?: string | null; summary?: string | null; summaryPending?: boolean } | null;
+  /** Latest transcription job (only when there is no transcript). */
+  transcribeJob?: { status: string; lastError: string | null } | null;
+  /** Latest summary job (only when there is a transcript without a summary). */
+  summaryJob?: { status: string; lastError: string | null } | null;
+}
+
+
+/**
+ * One plain sentence saying why this call has no transcript, or no summary; null when nothing is missing or it is
+ * still being worked on normally. Same words in the Calls list row (skip reasons and tags).
+ */
+export function noTranscriptReason(c: ReasonInput): string | null {
+  const t = c.transcript;
+  if (t) {
+    if (t.tag === "VOICEMAIL") return "Voicemail: the other side didn't pick up, so no summary was made.";
+    if (t.tag === "NO_SPEECH") return "No speech: only ringing or silence was recorded, so no summary was made.";
+    if (t.tag === "NETWORK_MESSAGE") {
+      return "Not connected: only a phone network message was recorded (switched off, not reachable or busy), so no summary was made.";
+    }
+    if (!t.text && c.audioDeletedAt) return "No transcript: it was cleared with the audio by the retention setting.";
+    if (!t.text) return "No speech: the transcription service found no words in this recording.";
+    if (t.summary || t.summaryPending) return null;
+    const j = c.summaryJob;
+    if (j?.status === "FAILED" && j.lastError !== "superseded by re-transcription") return "No summary: the AI couldn't summarise this call.";
+    if (j && j.status !== "DONE" && j.status !== "FAILED") return null;
+    return "No summary: summaries were turned off when this call was transcribed.";
+  }
+  if (c.skipReason === "TOO_SHORT") return "Not transcribed: the call was too short (Settings > AI > Transcription gate).";
+  if (c.skipReason === "NOT_CONNECTED") return "Not transcribed: the call didn't connect (missed / rejected).";
+  if (c.status === "NO_RECORDING") {
+    const lt = c.logType ?? (c.direction === "MISSED" ? "MISSED" : null);
+    if (lt === "MISSED") return "No recording: this was a missed call.";
+    if (lt === "REJECTED") return "No recording: the call was declined.";
+    if (lt === "BLOCKED") return "No recording: the call came from a blocked number.";
+    if (lt === "VOICEMAIL") return "No recording: the caller went to voicemail.";
+    if ((lt === "OUTGOING" || c.direction === "OUTGOING") && !c.durationS) return "No recording: the call wasn't answered.";
+    return "No recording: the phone didn't record this call.";
+  }
+  if (c.audioDeletedAt) return "Not transcribed: the recording was deleted by the retention setting.";
+  if (c.status === "PENDING_UPLOAD") return "Waiting: the phone hasn't uploaded the recording yet.";
+  const j = c.transcribeJob;
+  const err = j?.lastError ?? "";
+  if (c.status === "FAILED" || j?.status === "FAILED") {
+    return "Not transcribed: the transcription service couldn't process this recording. You can still play it.";
+  }
+  if (j?.status === "WAITING_BUDGET") {
+    if (err.startsWith("WAITING_BUDGET: FIREFLIES")) return "Working on it: the recording is with the transcription service.";
+    if (err.includes("backlog limit")) return "Waiting: this month's budget for older recordings is used up, it will be transcribed next month.";
+    if (err.startsWith("WAITING_BUDGET: BUDGET")) return "Waiting: monthly transcription budget reached, it will be transcribed next month.";
+    if (err.startsWith("WAITING_BUDGET: BATCH_GATE")) return "Waiting: older recordings are transcribed only after an admin approves more of them.";
+    if (err.startsWith("WAITING_BUDGET: DISABLED")) return "Waiting: an admin has paused transcription.";
+    if (err.startsWith("WAITING_BUDGET: BLOCKED")) return "Waiting: the transcription service is paused for now, it will retry by itself.";
+    if (err.startsWith("WAITING_BUDGET: IN_FLIGHT")) return "Waiting: many calls are being transcribed, this one is next in line.";
+    return "Waiting: in line for transcription.";
+  }
+  return null;
+}
+
+/** Short Calls-list label for a recording that won't get a transcript or summary; null to use the status label. */
+export function junkRowLabel(skipReason?: string | null, tag?: string | null): StatusText | null {
+  const st = (label: string, explanation: string): StatusText => ({ label, tone: "gray", explanation });
+  if (skipReason === "TOO_SHORT") return st("Too short", "Not transcribed: the call was too short (Settings > AI > Transcription gate).");
+  if (skipReason === "NOT_CONNECTED") return st("Not connected", "Not transcribed: the call didn't connect (missed / rejected).");
+  if (tag === "VOICEMAIL") return st("Voicemail", "Voicemail: the other side didn't pick up, so no summary was made.");
+  if (tag === "NO_SPEECH") return st("No speech", "No speech: only ringing or silence was recorded, so no summary was made.");
+  if (tag === "NETWORK_MESSAGE") return st("Not connected", "Only a phone network message was recorded, so no summary was made.");
+  return null;
+}

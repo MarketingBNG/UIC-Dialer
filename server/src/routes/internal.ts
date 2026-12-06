@@ -10,6 +10,7 @@ import { briefContext } from "../ai/brief.js";
 import { requireWorker } from "../auth/guards.js";
 import { HttpError, type Deps } from "../context.js";
 import { CompressQuery, storeCompressedAudio } from "../calls/compress.js";
+import { skipJunkTranscribeJobs } from "../calls/junk.js";
 import { ALLOWED_AUDIO_MIME } from "../storage/local.js";
 import {
   BRIEF_ITEM_KINDS,
@@ -97,7 +98,8 @@ const Result = z.discriminatedUnion("ok", [
     language: z.string().max(20).optional(),
     provider: z.string().max(50),
     segments: z.array(z.record(z.string(), z.unknown())).max(100_000).optional(),
-    tag: z.enum(["NO_SPEECH", "VOICEMAIL"]).optional(),
+    // The worker's guess; the server re-classifies every transcript (src/calls/junk.ts).
+    tag: z.enum(["NO_SPEECH", "VOICEMAIL", "NETWORK_MESSAGE"]).optional(),
   }),
   z.object({
     ok: z.literal(false),
@@ -125,6 +127,9 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
     if (kinds.some((k) => claude.includes(k)) && (await translateCapped(deps.db))) kinds = kinds.filter((k) => !claude.includes(k));
     let jobs: Awaited<ReturnType<typeof claimJobs>> = [];
     if (kinds.length > 0) {
+      // Junk known without audio (missed / too short) is never sent to the transcriber. Checked here, not at upload:
+      // the call-log entry (type, duration) often arrives after the recording.
+      if (kinds.includes("transcribe")) await skipJunkTranscribeJobs(deps.db, Math.max(limit * 4, 20));
       jobs = await claimJobs(deps.db, workerId, limit, kinds);
     }
     if (jobs.length === 0) return { jobs: [] };

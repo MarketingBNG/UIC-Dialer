@@ -138,7 +138,7 @@ export function Pill({ tone = "neutral", icon, children, ...rest }: { tone?: Ton
 export const ToneBadge = Pill;
 
 /** Calls with no real talk (tagged by the transcriber): transcript kept, no summary. */
-export const TALK_TAG_LABEL: Record<string, string> = { VOICEMAIL: "Voicemail", NO_SPEECH: "No talk" };
+export const TALK_TAG_LABEL: Record<string, string> = { VOICEMAIL: "Voicemail", NO_SPEECH: "No talk", NETWORK_MESSAGE: "Network message" };
 
 export function TalkTag({ tag }: { tag?: string | null }) {
   if (!tag || !TALK_TAG_LABEL[tag]) return null;

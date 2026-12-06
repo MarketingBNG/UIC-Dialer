@@ -19,7 +19,7 @@ import {
 import { useMe } from "../App";
 import { formatBytes, formatDuration, formatWhen, fromLabel, fromLocalInput, parseSegments, personName } from "../format";
 import { CallButton } from "../dialer";
-import { ArrowLeft, CalendarClock, Check, ChevronDown, Copy, Download, Loader2, MoreHorizontal, Pause, Pencil, Play, RefreshCw, Trash2, X } from "lucide-react";
+import { ArrowLeft, CalendarClock, Check, ChevronDown, Copy, Download, Info, Loader2, MoreHorizontal, Pause, Pencil, Play, RefreshCw, Trash2, X } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -47,7 +47,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { DateTimeInput } from "@/components/ui/date-input";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
-import { callRowStatusText } from "../callStatus";
+import { callRowStatusText, noTranscriptReason } from "../callStatus";
 import { DirectionTag, ErrorBox, FormError, Spinner, StatusBadge, TalkTag, ViaTag } from "../ui";
 
 const SPEEDS = [1, 1.25, 1.5, 2];
@@ -163,6 +163,8 @@ export function CallDetailPage() {
   });
 
   const result = callRowStatusText(c.status, c.logType, c.direction, c.durationS);
+  // One plain sentence: why there is no transcript or summary (skipped, voicemail, budget wait, ...).
+  const reason = noTranscriptReason(c);
   const canDelete = me.role === "ADMIN";
 
   return (
@@ -227,7 +229,14 @@ export function CallDetailPage() {
         </div>
       </div>
 
-      <ProcessingStatus c={c} />
+      {reason && !processingSteps(c).some((st) => st.state !== "done") ? (
+        <Alert role="status" className="mb-4">
+          <Info aria-hidden />
+          <AlertDescription className="text-foreground">{reason}</AlertDescription>
+        </Alert>
+      ) : (
+        <ProcessingStatus c={c} />
+      )}
 
       {/* Laptop: recording + transcript on the left, summary / score / details on the right (like Gong, Aircall). Phone: one column. */}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
@@ -277,7 +286,7 @@ export function CallDetailPage() {
             </div>
           </div>
           {!c.transcript ? (
-            <p className="text-sm text-muted-foreground">{result.explanation}</p>
+            <p className="text-sm text-muted-foreground">{reason ?? result.explanation}</p>
           ) : segments.length ? (
             <ol className="space-y-1">
               {segments.map((s, i) => {
@@ -777,8 +786,11 @@ function CrmStatus({ callId, crm, isAdmin, transcribed }: { callId: string; crm:
 type StepState = "done" | "active" | "waiting";
 /** What still has to happen before this call is fully ready, in order. Steps that don't apply are left out. */
 function processingSteps(c: CallDetail): { label: string; state: StepState }[] {
-  if (c.status === "NO_RECORDING" || c.status === "FAILED" || c.audioDeletedAt) return [];
+  if (c.status === "NO_RECORDING" || c.status === "FAILED" || c.audioDeletedAt || c.skipReason) return [];
   const t = c.transcript;
+  // Waiting on the budget / an admin (not just in line): the reason sentence says so instead of a spinner.
+  const j = c.transcribeJob;
+  if (!t && (j?.status === "FAILED" || (j?.status === "WAITING_BUDGET" && !j.lastError?.startsWith("WAITING_BUDGET: FIREFLIES")))) return [];
   const uploaded = c.status !== "PENDING_UPLOAD";
   const transcribed = c.status === "TRANSCRIBED";
   const steps: { label: string; state: StepState }[] = [

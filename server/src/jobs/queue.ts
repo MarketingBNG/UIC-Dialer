@@ -2,6 +2,8 @@ import type { Db } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { claudeCostUsd } from "../translation/cost.js";
 import { dncExistsSql } from "../activity/dnc.js";
+import { classifyTranscript } from "../calls/junk.js";
+import { getGateSettings } from "../adminSettings/ai.js";
 
 export const MAX_ATTEMPTS = 5;
 export const STALE_LOCK_MINUTES = 10;
@@ -95,7 +97,7 @@ export interface TranscriptResult {
   language?: string | undefined;
   provider: string;
   segments?: unknown;
-  /** NO_SPEECH / VOICEMAIL: nothing worth translating or summarizing. */
+  /** The worker's guess (ElevenLabs); completeJob re-classifies with classifyTranscript() instead. */
   tag?: string | undefined;
 }
 
@@ -110,15 +112,19 @@ export async function completeJob(
   result: TranscriptResult,
   opts: { translate?: boolean; compress?: boolean; summarize?: boolean } = {},
 ) {
+  // Settings > AI > Transcription gate: when tagging is off nothing is tagged.
+  const tagOn = (await getGateSettings(db)).tagJunkTranscripts;
   return db.$transaction(async (tx) => {
     const job = await tx.job.findFirst({ where: { id: jobId, status: "RUNNING", lockedBy: workerId, kind: "transcribe" } });
     if (!job) return false;
+    // The server decides the tag for every provider (Fireflies sends none); the worker's tag is ignored.
+    const tag = tagOn ? classifyTranscript(result.text) : null;
     const data = {
       text: result.text,
       language: result.language ?? null,
       provider: result.provider,
       segments: (result.segments ?? undefined) as object | undefined,
-      tag: result.tag ?? null,
+      tag,
       // A re-transcription invalidates any earlier English version.
       textEn: null,
       translationModel: null,
@@ -142,7 +148,7 @@ export async function completeJob(
       where: { callId: job.callId, kind: { in: [...TRANSCRIPT_KINDS] }, status: "QUEUED", externalRef: { not: null } },
       data: { externalRef: null },
     });
-    if (result.tag) {
+    if (tag) {
       // No real talk (voicemail, rings): nothing to translate or summarize; drop any queued ones.
       await tx.job.updateMany({
         where: { callId: job.callId, kind: { in: [...TRANSCRIPT_KINDS] }, status: "QUEUED" },
