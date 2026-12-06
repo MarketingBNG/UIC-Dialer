@@ -64,7 +64,7 @@ describe("defaults and stored values", () => {
     expect((await get("/api/settings/calling")).json()).toEqual(DEFAULT_CALLING);
     expect((await get("/api/settings/security")).json()).toMatchObject({ ...DEFAULT_SECURITY, info: { defaultCountry: "IN" } });
     expect((await get("/api/settings/data")).json()).toEqual(defaultsData(t.config));
-    expect(defaultsData(t.config)).toEqual({ autoCompress: false, nightlyRepair: true, exportMaxRows: 10_000 });
+    expect(defaultsData(t.config)).toMatchObject({ autoCompress: false, nightlyRepair: true, exportMaxRows: 10_000 });
   });
 
   it("a stored value wins over env (SUMMARIZE_ENABLED=true, stored false)", async () => {

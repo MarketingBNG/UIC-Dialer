@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireDevice } from "../auth/guards.js";
 import { CallLogBatch, CallMeta, CheckBody, audioProgress, knownHashes, recordCallLog, registerCall, sha256Hex, storeAudio } from "../calls/service.js";
+import { getDataSettings } from "../adminSettings/data.js";
 import { HttpError, currentDevice, currentUser, type Deps } from "../context.js";
 import { WindowLimiter } from "../privacy/uploadLimit.js";
 import { ALLOWED_AUDIO_MIME } from "../storage/local.js";
@@ -34,11 +35,13 @@ export async function callRoutes(app: FastifyInstance, deps: Deps) {
     return { results: await recordCallLog(deps, currentUser(req).id, currentDevice(req).id, entries) };
   });
 
-  // Per-phone upload cap; the app treats 429 like a network error and retries later.
+  // Per-phone upload cap (Settings > Privacy & data > Limits, env UPLOAD_RATE_PER_HOUR as default); the app treats
+  // 429 like a network error and retries later.
   const uploads = new WindowLimiter(deps.config.UPLOAD_RATE_PER_HOUR, 3600_000);
 
   app.put<{ Params: { id: string } }>("/v1/calls/:id/audio", auth, async (req, reply) => {
-    const wait = uploads.take(currentDevice(req).id);
+    const { uploadsPerHour } = await getDataSettings(deps.db, deps.config);
+    const wait = uploads.take(currentDevice(req).id, uploadsPerHour);
     if (wait > 0) {
       reply.header("retry-after", wait);
       throw new HttpError(429, "Too many uploads from this phone; try again later");

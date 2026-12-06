@@ -1,3 +1,4 @@
+import { Prisma } from "../src/generated/prisma/client.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -229,6 +230,21 @@ describe("budget reservation", () => {
     const b = await runningJob({ durationS: 60 });
     expect((await reserveHttp(b.jobId)).json()).toMatchObject({ status: "refused", reason: "IN_FLIGHT" });
     await t.db.job.deleteMany({ where: { callId: parked.callId } });
+  });
+
+  it("honours the admin limit settings.data.firefliesMaxInFlight over the env default", async () => {
+    await setCfg({ budgetMinutes: 100_000 });
+    const later = new Date(Date.now() + 86_400_000);
+    const parked = await runningJob({ durationS: 60 });
+    await t.db.job.update({ where: { id: parked.jobId }, data: { status: "WAITING_BUDGET", lastError: `${WAIT_PREFIX}: x`, lockedBy: null, runAfter: later } });
+    await t.db.setting.update({ where: { id: 1 }, data: { data: { firefliesMaxInFlight: 1 } } });
+    try {
+      const b = await runningJob({ durationS: 60 });
+      expect((await reserveHttp(b.jobId)).json()).toMatchObject({ status: "refused", reason: "IN_FLIGHT" });
+    } finally {
+      await t.db.setting.update({ where: { id: 1 }, data: { data: Prisma.DbNull } });
+      await t.db.job.deleteMany({ where: { callId: parked.callId } });
+    }
   });
 
   it("keeps the live reserve away from backlog calls", async () => {

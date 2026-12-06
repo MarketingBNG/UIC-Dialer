@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
+import { getDataSettings } from "../adminSettings/data.js";
 import { HttpError, type Deps } from "../context.js";
 import { Prisma, type CallDirection, type CallSource, type DialVia } from "../generated/prisma/client.js";
 import { LINK_WINDOW_MS, closeMissedTasks, linkCallToActivity } from "../activity/service.js";
@@ -434,7 +435,8 @@ export async function storeAudio(
   callId: string,
   reply?: { header: (k: string, v: string | number) => unknown },
 ): Promise<StoreResult> {
-  const maxBytes = deps.config.MAX_UPLOAD_MB * 1024 * 1024;
+  // Live setting (env MAX_UPLOAD_MB default), enforced here per request since audio bypasses Fastify's bodyLimit.
+  const maxBytes = (await getDataSettings(deps.db, deps.config)).maxUploadMb * 1024 * 1024;
   const mime = mimeFromContentType(req.headers["content-type"]);
   if (!mime) throw new HttpError(415, "Unsupported audio type");
   const expected = sha256Hex.safeParse(req.headers["x-content-sha256"]);

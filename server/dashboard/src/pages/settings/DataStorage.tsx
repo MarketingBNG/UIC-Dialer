@@ -21,6 +21,11 @@ export function DataStorageSections() {
           {(data) => <DataForm initial={data} keys={["exportMaxRows"]} />}
         </GroupCard>
       </section>
+      <section id="limits" className="mb-4 scroll-mt-20">
+        <GroupCard group="data" title="Limits">
+          {(data) => <DataForm initial={data} keys={["uploadsPerHour", "firefliesMaxInFlight", "maxUploadMb"]} />}
+        </GroupCard>
+      </section>
     </>
   );
 }
@@ -28,7 +33,12 @@ export function DataStorageSections() {
 function DataForm({ initial, keys }: { initial: DataGroup; keys: (keyof DataGroup)[] }) {
   const { value: v, set, dirty } = useDraft<Partial<DataGroup>>(pick(initial, keys));
   const save = useSaveGroup("data");
-  const invalid = v.exportMaxRows !== undefined ? rangeError([["Maximum rows in one export", v.exportMaxRows, 1000, 100000]]) : null;
+  const ranges: Parameters<typeof rangeError>[0] = [];
+  if (v.exportMaxRows !== undefined) ranges.push(["Maximum rows in one export", v.exportMaxRows, 1000, 100000]);
+  if (v.uploadsPerHour !== undefined) ranges.push(["Uploads per phone per hour", v.uploadsPerHour, 1, 100000]);
+  if (v.firefliesMaxInFlight !== undefined) ranges.push(["Recordings at Fireflies at once", v.firefliesMaxInFlight, 1, 500]);
+  if (v.maxUploadMb !== undefined) ranges.push(["Largest recording", v.maxUploadMb, 1, 1000]);
+  const invalid = ranges.length > 0 ? rangeError(ranges) : null;
   return (
     <form
       className="mt-2"
@@ -62,6 +72,39 @@ function DataForm({ initial, keys }: { initial: DataGroup; keys: (keyof DataGrou
             max={100000}
             value={v.exportMaxRows}
             onChange={(x) => set("exportMaxRows", x)}
+          />
+        )}
+        {v.uploadsPerHour !== undefined && (
+          <NumberField
+            label="Uploads per phone per hour"
+            hint="How many recordings one phone can upload in an hour. Extra ones wait and retry."
+            suffix="uploads"
+            min={1}
+            max={100000}
+            value={v.uploadsPerHour}
+            onChange={(x) => set("uploadsPerHour", x)}
+          />
+        )}
+        {v.firefliesMaxInFlight !== undefined && (
+          <NumberField
+            label="Recordings at Fireflies at once"
+            hint="How many recordings can be sent to Fireflies at the same time."
+            suffix="recordings"
+            min={1}
+            max={500}
+            value={v.firefliesMaxInFlight}
+            onChange={(x) => set("firefliesMaxInFlight", x)}
+          />
+        )}
+        {v.maxUploadMb !== undefined && (
+          <NumberField
+            label="Largest recording"
+            hint="Bigger recording files are refused (up to 1000 MB)."
+            suffix="MB"
+            min={1}
+            max={1000}
+            value={v.maxUploadMb}
+            onChange={(x) => set("maxUploadMb", x)}
           />
         )}
       </div>

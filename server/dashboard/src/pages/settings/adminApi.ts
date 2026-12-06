@@ -77,6 +77,9 @@ export interface DataGroup {
   autoCompress: boolean;
   nightlyRepair: boolean;
   exportMaxRows: number;
+  uploadsPerHour: number;
+  firefliesMaxInFlight: number;
+  maxUploadMb: number;
 }
 
 export interface GroupTypes {

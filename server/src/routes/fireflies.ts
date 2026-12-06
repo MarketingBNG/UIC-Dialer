@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import path from "node:path";
 import { z } from "zod";
 import { requireSession, requireWorker } from "../auth/guards.js";
+import { getDataSettings } from "../adminSettings/data.js";
 import { HttpError, type Deps } from "../context.js";
 import { blockFireflies, finalizeReservation, firefliesUsage, markUploaded, reserveForJob } from "../fireflies/budget.js";
 import { FirefliesConfig, getFirefliesState, saveFirefliesState } from "../fireflies/settings.js";
@@ -28,7 +29,8 @@ export async function firefliesRoutes(app: FastifyInstance, deps: Deps) {
   app.post<{ Params: { jobId: string } }>("/internal/fireflies/jobs/:jobId/reserve", worker, async (req) => {
     const jobId = z.uuid().parse(req.params.jobId);
     const { workerId } = WorkerBody.parse(req.body);
-    const r = await reserveForJob(deps.db, jobId, workerId, new Date(), deps.config.FIREFLIES_MAX_IN_FLIGHT);
+    const { firefliesMaxInFlight } = await getDataSettings(deps.db, deps.config);
+    const r = await reserveForJob(deps.db, jobId, workerId, new Date(), firefliesMaxInFlight);
     if (r.status === "lost") throw new HttpError(409, "Job is not locked by this worker");
     return r;
   });

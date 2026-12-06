@@ -11,8 +11,8 @@ export class WindowLimiter {
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** Counts one hit; returns seconds until the window resets when over the limit, else 0. */
-  take(key: string): number {
+  /** Counts one hit; returns seconds until the window resets when over the limit, else 0. `max` overrides the limit (live setting). */
+  take(key: string, max: number = this.max): number {
     const t = this.now();
     let w = this.hits.get(key);
     if (!w || t - w.start >= this.windowMs) {
@@ -20,7 +20,7 @@ export class WindowLimiter {
       this.hits.set(key, w);
       if (this.hits.size > 10_000) this.prune(t);
     }
-    if (w.count >= this.max) return Math.max(1, Math.ceil((w.start + this.windowMs - t) / 1000));
+    if (w.count >= max) return Math.max(1, Math.ceil((w.start + this.windowMs - t) / 1000));
     w.count++;
     return 0;
   }
