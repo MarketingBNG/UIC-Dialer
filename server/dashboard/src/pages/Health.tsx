@@ -120,7 +120,13 @@ export function HealthPage() {
                   <dt className="text-muted-foreground">Last sync</dt>
                   <Tip content={formatWhen(d.lastSyncAt)}><dd>{ago(d.lastSyncAt, now)}</dd></Tip>
                   <dt className="text-muted-foreground">Waiting to upload</dt>
-                  <dd className={d.pendingCount > 0 ? "font-medium text-warning-text" : ""}>{d.pendingCount}</dd>
+                  {d.pendingCount > 0 && d.uploadError ? (
+                    <Tip content={`Last error: ${d.uploadError}`}>
+                      <dd className="font-medium text-warning-text">{d.pendingCount}</dd>
+                    </Tip>
+                  ) : (
+                    <dd className={d.pendingCount > 0 ? "font-medium text-warning-text" : ""}>{d.pendingCount}</dd>
+                  )}
                   {!!d.gaveUpCount && (
                     <>
                       <dt className="text-muted-foreground">Could not upload</dt>
