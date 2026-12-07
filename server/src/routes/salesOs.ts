@@ -2,12 +2,12 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireSession } from "../auth/guards.js";
-import { HttpError, type Deps } from "../context.js";
+import { HttpError, currentUser, type Deps } from "../context.js";
 import { audit } from "../audit.js";
 import { applyPatch, saveGroup, storedGroup } from "../adminSettings/index.js";
 import { SALES_OS_SERVER_KEYS, SalesOsSettings, getSalesOsSettings, maskSalesOs } from "../adminSettings/salesOs.js";
 import { SalesOsClient, SalesOsError } from "../salesos/client.js";
-import { SALES_OS_SOURCE, SalesOsLoop, matchReps } from "../salesos/sync.js";
+import { SALES_OS_SOURCE, SalesOsLoop, readQueues } from "../salesos/sync.js";
 
 /** Settings > Sales OS (ADMIN): the link, a connection test, the sync status and "Sync now". */
 export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
@@ -55,18 +55,30 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
     return view();
   });
 
-  /** Checks the address and key (and the key's role), and lists how Sales OS reps match dialer users. Spends nothing. */
-  app.post("/api/settings/salesos/test", admins, async () => {
+  /**
+   * Checks the address and key: /api/me acting as the signed-in admin, then each dialer user's own queue (which users
+   * are Sales OS reps). Spends nothing.
+   */
+  app.post("/api/settings/salesos/test", admins, async (req) => {
     const s = await getSalesOsSettings(deps.db, { fresh: true });
     if (!s.baseUrl || !s.apiKey) throw new HttpError(400, "Add the Sales OS address and API key first");
     const client = new SalesOsClient({ baseUrl: s.baseUrl, apiKey: s.apiKey });
     try {
-      const me = await client.me();
-      if (me.role !== "manager" && me.role !== "ops_admin") {
-        return { ok: false, message: `This key has the ${me.role} role. Create a manager key in Sales OS (Admin > API keys).`, reps: [] };
+      let note = "";
+      try {
+        const me = await client.me(currentUser(req).email);
+        note = ` (${me.role} access for you)`;
+      } catch (e) {
+        // The admin needn't be a Sales OS user: a 403 for them alone still means the key itself was accepted.
+        if (!(e instanceof SalesOsError) || e.status !== 403) throw e;
       }
-      const reps = await matchReps(deps, await client.reps());
-      return { ok: true, message: `Connected (${me.role} key).`, reps };
+      const q = await readQueues(deps, client);
+      loop.status.reps = q.reps;
+      return {
+        ok: true,
+        message: `Connected${note}. ${q.reps.length} dialer user${q.reps.length === 1 ? " is a Sales OS rep" : "s are Sales OS reps"}, ${q.open.length} open leads.`,
+        reps: q.reps,
+      };
     } catch (e) {
       if (e instanceof SalesOsError) return { ok: false, message: e.message, reps: [] };
       throw e;

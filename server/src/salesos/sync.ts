@@ -4,12 +4,14 @@ import { Prisma, type LeadSource } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
 import { assignLead, leadTokenHash } from "../leads/assign.js";
 import { getSalesOsSettings, type SalesOsSettings } from "../adminSettings/salesOs.js";
-import { SalesOsClient, SalesOsError, type SalesOsAssignment, type SalesOsLeadDetail, type SalesOsOutcome, type SalesOsRep } from "./client.js";
+import { SalesOsClient, SalesOsError, type SalesOsAssignment, type SalesOsLeadDetail, type SalesOsOutcome } from "./client.js";
 
 /** The dialer lead source that Sales OS leads are filed under (Settings > Lead sources lists it). */
 export const SALES_OS_SOURCE = "Sales OS";
-/** Sales OS allows 60 key calls a minute: stay well under it (board + reps + these). */
-const LEADS_PER_PASS = 25;
+/** Lead look-ups per pass. The key's calls-a-minute limit (300 for "UIC Dialer") also covers one queue read per rep. */
+const LEADS_PER_PASS = 40;
+/** Reps' queues are read this many at a time. */
+const QUEUE_CONCURRENCY = 5;
 const PUSHES_PER_PASS = 25;
 /** Calls older than this are not sent (the first run after switching on doesn't replay months of calls). */
 const PUSH_WINDOW_MS = 3 * 24 * 3600_000;
@@ -18,11 +20,12 @@ const PUSH_MAX_ATTEMPTS = 6;
 const NO_PHONE_RETRY_MS = 24 * 3600_000;
 const DAY_MS = 24 * 3600_000;
 
+/** A dialer user who is a Sales OS rep (their /allocation/mine named a rep key). */
 export interface RepMatch {
   key: string;
   name: string;
-  email: string | null;
-  userId: string | null;
+  email: string;
+  userId: string;
   userName: string | null;
 }
 
@@ -32,7 +35,8 @@ export interface SalesOsStatus {
   lastOkAt: Date | null;
   lastError: string | null;
   reps: RepMatch[];
-  lastRun: { openLeads: number; imported: number; skipped: number; noPhone: number; failed: number; moved: number } | null;
+  /** notInSalesOs: active dialer users Sales OS doesn't know as reps (skipped). */
+  lastRun: { openLeads: number; notInSalesOs: number; imported: number; skipped: number; noPhone: number; failed: number; moved: number } | null;
   /** Calls and outcomes sent back (every 20 s). */
   lastSend: { at: Date; pushed: number; notMatched: number; pushErrors: number; outcomes: number; outcomeErrors: number } | null;
   lastSendError: string | null;
@@ -62,20 +66,36 @@ export function researchNote(a: Pick<SalesOsAssignment, "tier" | "tierReason">, 
   return lines.join("\n").slice(0, 2000);
 }
 
-/** Sales OS reps matched to active dialer users by email (case-insensitive). */
-export async function matchReps(deps: Deps, reps: SalesOsRep[]): Promise<RepMatch[]> {
-  const emails = reps.map((r) => r.email?.trim().toLowerCase()).filter((e): e is string => !!e);
-  const users = emails.length
-    ? await deps.db.user.findMany({
-        where: { email: { in: emails, mode: "insensitive" }, active: true },
-        select: { id: true, email: true, name: true },
-      })
-    : [];
-  const byEmail = new Map(users.map((u) => [u.email.toLowerCase(), u]));
-  return reps.map((r) => {
-    const u = r.email ? byEmail.get(r.email.trim().toLowerCase()) : undefined;
-    return { key: r.key, name: r.name, email: r.email ?? null, userId: u?.id ?? null, userName: u?.name ?? null };
-  });
+/**
+ * Each active dialer user's own Sales OS queue (x-act-as = their email). Users Sales OS doesn't know (403) or who are
+ * not reps (rep null) are skipped; a wrong key (401) or the rate limit (429) stops the pass.
+ */
+export async function readQueues(deps: Deps, client: SalesOsClient) {
+  const users = await deps.db.user.findMany({ where: { active: true }, select: { id: true, email: true, name: true }, orderBy: { email: "asc" } });
+  const reps: RepMatch[] = [];
+  const open: SalesOsAssignment[] = [];
+  let notInSalesOs = 0;
+  for (let i = 0; i < users.length; i += QUEUE_CONCURRENCY) {
+    const batch = users.slice(i, i + QUEUE_CONCURRENCY);
+    const answers = await Promise.all(
+      batch.map((u) =>
+        client.mine(u.email).catch((e: unknown) => {
+          if (e instanceof SalesOsError && (e.status === 403 || e.status === 404 || e.status === 400)) return null;
+          throw e;
+        }),
+      ),
+    );
+    answers.forEach((m, j) => {
+      const u = batch[j]!;
+      if (!m?.rep) {
+        notInSalesOs++;
+        return;
+      }
+      reps.push({ key: m.rep, name: u.name ?? u.email, email: u.email, userId: u.id, userName: u.name });
+      for (const a of m.open) open.push({ ...a, rep: a.rep ?? m.rep });
+    });
+  }
+  return { reps, open, notInSalesOs };
 }
 
 /** The "Sales OS" lead source, created (inactive: it never takes webhook posts) on first use. */
@@ -98,7 +118,8 @@ export async function salesOsSource(deps: Deps): Promise<LeadSource> {
 /** Open Sales OS leads of matched reps become dialer contacts + a "New lead" task + the research note. */
 async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssignment[], reps: RepMatch[], now: Date) {
   const out = { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
-  const repUser = new Map(reps.filter((r) => r.userId).map((r) => [r.key, r.userId!]));
+  const repUser = new Map(reps.map((r) => [r.key, r.userId]));
+  const repEmail = new Map(reps.map((r) => [r.key, r.email]));
   const mine = open.filter((a) => a.rep && repUser.has(a.rep));
   if (mine.length === 0) return out;
   const source = await salesOsSource(deps);
@@ -125,10 +146,10 @@ async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssig
     fetched++;
     let d: SalesOsLeadDetail;
     try {
-      d = await client.lead(a.leadId);
+      d = await client.lead(a.leadId, repEmail.get(a.rep!)!);
     } catch (e) {
-      // Key or rate-limit trouble stops the pass; one bad lead (404, 5xx) is skipped and tried again next pass.
-      if (!(e instanceof SalesOsError) || e.status === 401 || e.status === 403 || e.status === 429) throw e;
+      // Key or rate-limit trouble stops the pass; one bad lead (403, 404, 5xx) is skipped and tried again next pass.
+      if (!(e instanceof SalesOsError) || e.status === 401 || e.status === 429) throw e;
       out.failed++;
       continue;
     }
@@ -214,11 +235,21 @@ async function pushOutcomes(deps: Deps, client: SalesOsClient, now: Date) {
       updatedAt: true,
       call: {
         select: {
+          user: { select: { email: true } },
           activities: { where: { outcome: { not: null } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1, select: { id: true, outcome: true, followUpAt: true } },
         },
       },
     },
   });
+  // The outcome is set as the rep the lead is filed to here (Sales OS's rep for it); else as the rep who called.
+  const source = await deps.db.leadSource.findUnique({ where: { name: SALES_OS_SOURCE }, select: { id: true } });
+  const owners = source
+    ? await deps.db.leadEvent.findMany({
+        where: { sourceId: source.id, externalId: { in: [...new Set(rows.map((r) => r.salesOsLeadId!))] } },
+        select: { externalId: true, assignedTo: { select: { email: true } } },
+      })
+    : [];
+  const ownerEmail = new Map(owners.map((o) => [o.externalId!, o.assignedTo?.email]));
   let sent = 0;
   for (const r of rows) {
     const act = r.call.activities[0];
@@ -229,11 +260,12 @@ async function pushOutcomes(deps: Deps, client: SalesOsClient, now: Date) {
     if (sent >= PUSHES_PER_PASS) break;
     sent++;
     try {
-      await client.setOutcome(r.salesOsLeadId!, want.outcome, want.callbackAt);
+      const actAs = ownerEmail.get(r.salesOsLeadId!) ?? r.call.user.email;
+      await client.setOutcome(r.salesOsLeadId!, want.outcome, actAs, want.callbackAt);
       await deps.db.salesOsCallPush.update({ where: { callId: r.callId }, data: { outcome: want.outcome, outcomeActivityId: act.id, outcomeError: null } });
       out.outcomes++;
     } catch (e) {
-      if (!(e instanceof SalesOsError) || e.status === 401 || e.status === 403 || e.status === 429) throw e;
+      if (!(e instanceof SalesOsError) || e.status === 401 || e.status === 429) throw e;
       out.outcomeErrors++;
       // 404: Sales OS no longer has the lead allocated; kept with the error and not sent again for this outcome.
       const gone = e.status === 404;
@@ -359,25 +391,17 @@ export class SalesOsLoop {
     return s.enabled && s.baseUrl && s.apiKey ? s : null;
   }
 
-  /** quick: reuse the rep list from the last 5 minutes (saves one Sales OS call when an event arrives). */
-  private async leadsPass(now: Date, quick = false) {
+  private async leadsPass(now: Date) {
     const s = await this.settings();
     if (!s) return;
     this.status.running = true;
     this.status.lastRunAt = now;
     try {
       const client = this.client(s);
-      const fresh = !quick || this.status.reps.length === 0 || now.getTime() - this.repsAt > 5 * 60_000;
-      const reps = fresh ? await matchReps(this.deps, await client.reps()) : this.status.reps;
-      if (fresh) this.repsAt = now.getTime();
-      this.status.reps = reps;
-      let open: SalesOsAssignment[] = [];
-      let imp = { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
-      if (s.importLeads) {
-        open = await client.openLeads();
-        imp = await importLeads(this.deps, client, open, reps, now);
-      }
-      this.status.lastRun = { openLeads: open.length, ...imp };
+      const q = await readQueues(this.deps, client);
+      this.status.reps = q.reps;
+      const imp = s.importLeads ? await importLeads(this.deps, client, q.open, q.reps, now) : { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
+      this.status.lastRun = { openLeads: q.open.length, notInSalesOs: q.notInSalesOs, ...imp };
       this.status.lastError = null;
       this.status.lastOkAt = now;
     } catch (e) {
@@ -406,7 +430,6 @@ export class SalesOsLoop {
 
   private kickTimer: NodeJS.Timeout | null = null;
   private notifyTimer: NodeJS.Timeout | null = null;
-  private repsAt = 0;
 
   /**
    * Sales OS says a lead was allocated, moved or closed: check its board now (well under a second) instead of on the
@@ -417,7 +440,7 @@ export class SalesOsLoop {
     this.notifyTimer = setTimeout(() => {
       this.notifyTimer = null;
       void this.exclusive(async () => {
-        await this.leadsPass(new Date(), true);
+        await this.leadsPass(new Date());
         await this.sendPass(new Date());
       }).catch((e: unknown) => this.opts.onError?.(e));
     }, 100);

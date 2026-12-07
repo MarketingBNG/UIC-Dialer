@@ -35,7 +35,7 @@ interface SalesOsView {
     lastOkAt: string | null;
     lastError: string | null;
     reps: RepMatch[];
-    lastRun: { openLeads: number; imported: number; noPhone: number; moved: number } | null;
+    lastRun: { openLeads: number; notInSalesOs: number; imported: number; noPhone: number; moved: number } | null;
     lastSend: { at: string; pushed: number; outcomes: number; pushErrors: number; outcomeErrors: number } | null;
     lastSendError: string | null;
   };
@@ -78,6 +78,7 @@ function useSave() {
 
 function Form({ view }: { view: SalesOsView }) {
   const s = view.settings;
+  const qc = useQueryClient();
   const save = useSave();
   const urlId = useId();
   const keyId = useId();
@@ -90,7 +91,11 @@ function Form({ view }: { view: SalesOsView }) {
 
   const test = useMutation({
     mutationFn: () => api<{ ok: boolean; message: string; reps: RepMatch[] }>("/api/settings/salesos/test", { method: "POST" }),
-    onSuccess: (r) => (r.ok ? toast.success(r.message) : toast.error(r.message)),
+    onSuccess: (r) => {
+      if (r.ok) toast.success(r.message);
+      else toast.error(r.message);
+      void qc.invalidateQueries({ queryKey: KEY });
+    },
   });
 
   return (
@@ -125,7 +130,7 @@ function Form({ view }: { view: SalesOsView }) {
               Save
             </Button>
           </div>
-          <Hint>In Sales OS: Admin → API keys → role Manager, "Can spend" off. Kept on the server only.</Hint>
+          <Hint>In Sales OS: Admin → API keys → role Salesperson, "Can act for any person" on, "Can spend" off. Kept on the server only.</Hint>
         </div>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -192,7 +197,6 @@ function StatusCard({ view }: { view: SalesOsView }) {
     },
   });
   const st = view.status;
-  const unmatched = st.reps.filter((r) => !r.userId);
   return (
     <Card className="p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -233,18 +237,20 @@ function StatusCard({ view }: { view: SalesOsView }) {
       {st.reps.length > 0 && (
         <div className="mt-5">
           <h3 className="text-sm font-medium">Reps</h3>
-          <p className="text-xs text-muted-foreground">Matched by email. Leads of unmatched reps are not added.</p>
+          <p className="text-xs text-muted-foreground">
+            Dialer users Sales OS knows as reps (by their sign-in email). Each sees only their own Sales OS leads.
+            {st.lastRun && st.lastRun.notInSalesOs > 0 && ` ${st.lastRun.notInSalesOs} other dialer users are not Sales OS reps.`}
+          </p>
           <ul className="mt-2 divide-y text-sm">
             {st.reps.map((r) => (
               <li key={r.key} className="flex flex-wrap items-center justify-between gap-2 py-2">
                 <span>
                   {r.name} <span className="text-muted-foreground">{r.email ?? "no email in Sales OS"}</span>
                 </span>
-                {r.userId ? <Badge variant="secondary">{r.userName ?? "Matched"}</Badge> : <Badge variant="outline">Not in the dialer</Badge>}
+                <Badge variant="secondary">Sales OS rep</Badge>
               </li>
             ))}
           </ul>
-          {unmatched.length > 0 && <Hint>Add these people to the dialer (Team) with the same email, or fix the email in Sales OS.</Hint>}
         </div>
       )}
     </Card>

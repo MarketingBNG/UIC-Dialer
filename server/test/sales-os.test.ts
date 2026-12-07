@@ -24,7 +24,9 @@ const deps = () => ({ db: t.db, config: t.config }) as unknown as Deps;
 const randomMobile = () => `9${String(Math.floor(Math.random() * 1e9)).padStart(9, "0")}`;
 
 class FakeSalesOs {
+  /** Who Sales OS knows as a rep (by email); /allocation/mine for anyone else is refused (403). */
   reps: SalesOsRep[] = [];
+  actAs: string[] = [];
   open: SalesOsAssignment[] = [];
   leads = new Map<string, SalesOsLeadDetail>();
   leadCalls = 0;
@@ -33,11 +35,15 @@ class FakeSalesOs {
   outcomes: { leadId: string; outcome: string; callbackAt?: string }[] = [];
   asClient(): SalesOsClient {
     return {
-      me: async () => ({ id: "api:k", role: "manager" }),
-      reps: async () => this.reps,
-      openLeads: async () => this.open,
-      lead: async (id: string) => {
+      me: async () => ({ id: "api:k", role: "salesperson" }),
+      mine: async (email: string) => {
+        const r = this.reps.find((x) => x.email?.toLowerCase() === email.toLowerCase());
+        if (!r) throw new SalesOsError("Not a Sales OS user", 403, "forbidden");
+        return { rep: r.key, open: this.open.filter((a) => a.rep === r.key), callbacks: [] };
+      },
+      lead: async (id: string, actAs: string) => {
         this.leadCalls++;
+        this.actAs.push(actAs);
         if (this.broken.has(id)) throw new SalesOsError("Sales OS answered 404", 404, "not_found");
         return this.leads.get(id)!;
       },
@@ -45,7 +51,8 @@ class FakeSalesOs {
         this.pushed.push(c);
         return c.leadId ?? null;
       },
-      setOutcome: async (leadId: string, outcome: string, callbackAt?: string) => {
+      setOutcome: async (leadId: string, outcome: string, actAs: string, callbackAt?: string) => {
+        this.actAs.push(actAs);
         this.outcomes.push({ leadId, outcome, ...(callbackAt ? { callbackAt } : {}) });
       },
     } as unknown as SalesOsClient;
@@ -131,9 +138,11 @@ describe("Sales OS sync", () => {
     const s1 = await loop.runOnce();
     expect(s1.lastError).toBeNull();
     // The lead Sales OS can't return is skipped; the others still go through.
-    expect(s1.lastRun).toMatchObject({ openLeads: 4, imported: 1, noPhone: 1, failed: 1 });
+    expect(s1.lastRun).toMatchObject({ openLeads: 3, imported: 1, noPhone: 1, failed: 1 });
     expect(s1.reps.find((r) => r.key === "rep1")?.userId).toBe(rep.id);
-    expect(s1.reps.find((r) => r.key === "ghost")?.userId).toBeNull();
+    // Sales OS's "ghost" rep has no dialer user: never asked for, its lead never filed.
+    expect(s1.reps.find((r) => r.key === "ghost")).toBeUndefined();
+    expect(new Set(fake.actAs)).toEqual(new Set([rep.email]));
 
     const contact = await t.db.contact.findUniqueOrThrow({ where: { phoneE164: `+91${mobile}` } });
     expect(contact).toMatchObject({ ownerId: rep.id, name: "Raj Mehta", company: "Acme Pvt Ltd", source: SALES_OS_SOURCE });

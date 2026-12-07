@@ -1,7 +1,7 @@
 /**
- * Sales OS HTTP API (Lead-Enrichment repo, docs/api-contract.md), with a manager-role API key (x-api-key). The same
- * key signs calls sent back to its dialer webhook (a manager key is accepted there instead of the shared secret).
- * Only the fields the dialer uses are typed.
+ * Sales OS HTTP API (Lead-Enrichment repo, docs/api-contract.md "Connecting a dialer"): one key that can act for any
+ * person; every read or outcome names the rep in x-act-as and gets only that rep's own leads. The same key (no
+ * x-act-as) signs calls sent back to the dialer webhook. Only the fields the dialer uses are typed.
  */
 
 const TIMEOUT_MS = 15_000;
@@ -33,6 +33,12 @@ export interface SalesOsAssignment {
   assignedAt: string;
   slaDueAt?: string;
   reassignAt?: string;
+}
+
+export interface SalesOsMine {
+  rep: string | null;
+  open: SalesOsAssignment[];
+  callbacks: (SalesOsAssignment & { callbackAt?: string })[];
 }
 
 export interface SalesOsLead {
@@ -107,9 +113,9 @@ export class SalesOsClient {
       const code = typeof j.error === "string" ? j.error : typeof j.code === "string" ? j.code : null;
       const plain =
         res.status === 401 ? "Sales OS refused the API key (wrong, revoked or expired)" :
-        res.status === 403 ? "The Sales OS key is not allowed to do this (it needs the manager role)" :
         res.status === 429 ? "Sales OS rate limit reached; trying again later" :
-        typeof j.message === "string" ? j.message : `Sales OS answered ${res.status}`;
+        typeof j.message === "string" ? j.message :
+        res.status === 403 ? "Sales OS refused this (forbidden)" : `Sales OS answered ${res.status}`;
       throw new SalesOsError(plain, res.status, code);
     }
     return json as T;
@@ -119,29 +125,28 @@ export class SalesOsClient {
     return { "x-api-key": this.o.apiKey };
   }
 
-  me() {
-    return this.call<{ id: string; role: string; email?: string | null }>("GET", "/api/me", this.keyHeader);
+  /** The key, acting for one person (x-act-as): that person's own access only. */
+  private as(email: string) {
+    return { ...this.keyHeader, "x-act-as": email };
   }
 
-  /** Reps with their emails (manager key). */
-  async reps(): Promise<SalesOsRep[]> {
-    const cfg = await this.call<{ reps?: SalesOsRep[] }>("GET", "/api/allocation/config", this.keyHeader);
-    return cfg.reps ?? [];
+  me(actAs: string) {
+    return this.call<{ id: string; role: string; email?: string | null }>("GET", "/api/me", this.as(actAs));
   }
 
-  /** Every rep's open (not yet called) leads (manager key). */
-  async openLeads(): Promise<SalesOsAssignment[]> {
-    const b = await this.call<{ open?: SalesOsAssignment[] }>("GET", "/api/allocation/board", this.keyHeader);
-    return b.open ?? [];
+  /** One rep's queue. rep = their Sales OS rep key (null: not a Sales OS rep). */
+  async mine(actAs: string): Promise<SalesOsMine> {
+    const r = await this.call<Partial<SalesOsMine> | null>("GET", "/api/allocation/mine", this.as(actAs));
+    return { rep: r?.rep ?? null, open: r?.open ?? [], callbacks: r?.callbacks ?? [] };
   }
 
-  lead(id: string) {
-    return this.call<SalesOsLeadDetail>("GET", `/api/leads/${encodeURIComponent(id)}`, this.keyHeader);
+  lead(id: string, actAs: string) {
+    return this.call<SalesOsLeadDetail>("GET", `/api/leads/${encodeURIComponent(id)}`, this.as(actAs));
   }
 
-  /** The rep's outcome of the lead's last call (manager key: any rep's lead). callback needs callbackAt. */
-  async setOutcome(leadId: string, outcome: SalesOsOutcome, callbackAt?: string): Promise<void> {
-    await this.call("POST", `/api/allocation/lead/${encodeURIComponent(leadId)}/outcome`, this.keyHeader, { outcome, ...(callbackAt ? { callbackAt } : {}) });
+  /** The outcome of the lead's last call, as the rep the lead is allocated to. callback needs callbackAt. */
+  async setOutcome(leadId: string, outcome: SalesOsOutcome, actAs: string, callbackAt?: string): Promise<void> {
+    await this.call("POST", `/api/allocation/lead/${encodeURIComponent(leadId)}/outcome`, this.as(actAs), { outcome, ...(callbackAt ? { callbackAt } : {}) });
   }
 
   /** A dialer call; resolves to the Sales OS lead id, or null when Sales OS has no allocated lead with that number. */
