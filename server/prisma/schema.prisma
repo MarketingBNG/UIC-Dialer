@@ -287,6 +287,7 @@ model Call {
   firefliesReservations FirefliesReservation[]
   activities            Activity[]
   score                 CallScore?
+  salesOsPush           SalesOsCallPush?
 
   @@unique([userId, originalSha256])
   @@unique([userId, callLogKey])
@@ -405,6 +406,8 @@ model Setting {
   calling      Json?
   security     Json?
   data         Json?
+  // Settings > Sales OS (see src/adminSettings/salesOs.ts).
+  salesOs      Json?    @map("sales_os")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
   @@map("settings")
@@ -447,6 +450,21 @@ model WorkerSeen {
 }
 
 // Zoho Cliq alert dedupe: an active alert repeats at most every 6 h; "resolved" is sent once.
+/// A dialer call sent to the Sales OS dialer webhook (src/salesos/sync.ts). status: SENT | NO_LEAD | ERROR.
+model SalesOsCallPush {
+  callId        String    @id @map("call_id") @db.Uuid
+  status        String
+  attempts      Int       @default(0)
+  error         String?
+  salesOsLeadId String?   @map("sales_os_lead_id")
+  nextAttemptAt DateTime? @map("next_attempt_at")
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  call Call @relation(fields: [callId], references: [id], onDelete: Cascade)
+
+  @@map("sales_os_call_pushes")
+}
+
 model AlertState {
   key        String    @id
   active     Boolean   @default(false)

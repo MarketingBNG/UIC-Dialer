@@ -27,6 +27,7 @@ import { listRoutes } from "./routes/lists.js";
 import { outcomeRoutes } from "./routes/outcomes.js";
 import { teamRoutes } from "./routes/team.js";
 import { adminSettingsRoutes } from "./routes/adminSettings.js";
+import { salesOsRoutes } from "./routes/salesOs.js";
 
 export async function buildApp(deps: Deps, opts: FastifyServerOptions = {}) {
   const app = Fastify({
@@ -110,6 +111,7 @@ export async function buildApp(deps: Deps, opts: FastifyServerOptions = {}) {
   await app.register(async (s) => leadRoutes(s, deps));
   await app.register(async (s) => teamRoutes(s, deps));
   await app.register(async (s) => adminSettingsRoutes(s, deps));
+  await app.register(async (s) => salesOsRoutes(s, deps));
   await app.register(async (s) => clientErrorRoutes(s, deps));
 
   if (publicDir) {

@@ -18,6 +18,8 @@ export interface Deps {
   crm?: import("./crm/sync.js").CrmSync | undefined;
   /** The CRM loop's global health (auth / outage backoff), for the dashboard. */
   crmLoop?: import("./crm/sync.js").CrmLoop | undefined;
+  /** Sales OS sync (Settings > Sales OS); routes make their own when absent (tests). */
+  salesOs?: import("./salesos/sync.js").SalesOsLoop | undefined;
 }
 
 declare module "fastify" {

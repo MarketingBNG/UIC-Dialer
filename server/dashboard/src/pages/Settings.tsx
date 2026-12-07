@@ -32,6 +32,7 @@ import { SecurityTab } from "./settings/Security";
 import { TargetsTab } from "./settings/Targets";
 import { TemplatesTab } from "./settings/Templates";
 import { ZohoCrmTab } from "./settings/ZohoCrm";
+import { SalesOsTab } from "./settings/SalesOs";
 
 const TABS = [
   { to: "/settings/calling", label: "Calling" },
@@ -40,6 +41,7 @@ const TABS = [
   { to: "/settings/ai", label: "AI" },
   { to: "/settings/alerts", label: "Alerts" },
   { to: "/settings/zoho", label: "Zoho CRM" },
+  { to: "/settings/sales-os", label: "Sales OS" },
   { to: "/settings/phones", label: "Phones" },
   { to: "/settings/security", label: "Security" },
   { to: "/settings/advanced", label: "Advanced" },
@@ -77,6 +79,7 @@ export function SettingsPage() {
         <Route path="ai" element={<AiTab />} />
         <Route path="alerts" element={<AlertsTab />} />
         <Route path="zoho" element={<ZohoCrmTab />} />
+        <Route path="sales-os" element={<SalesOsTab />} />
         <Route path="phones" element={<PhonesTab />} />
         <Route path="security" element={<SecurityTab />} />
         <Route path="advanced" element={<AdvancedTab />} />

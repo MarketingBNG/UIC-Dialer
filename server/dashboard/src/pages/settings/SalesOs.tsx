@@ -1,0 +1,243 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { api } from "../../api";
+import { ErrorBox, FormError, Hint, Spinner, SwitchRow } from "../../ui";
+import { NumberField } from "./common";
+
+interface RepMatch {
+  key: string;
+  name: string;
+  email: string | null;
+  userId: string | null;
+  userName: string | null;
+}
+interface SalesOsView {
+  settings: {
+    enabled: boolean;
+    baseUrl: string | null;
+    apiKey: { set: boolean; hint: string | null };
+    importLeads: boolean;
+    pushCalls: boolean;
+    syncEveryMin: number;
+  };
+  status: {
+    running: boolean;
+    lastRunAt: string | null;
+    lastOkAt: string | null;
+    lastError: string | null;
+    reps: RepMatch[];
+    lastRun: { openLeads: number; imported: number; noPhone: number; pushed: number; notMatched: number; pushErrors: number } | null;
+  };
+  totals: { leads: number; callsSent: number; callsNoLead: number; callsFailing: number };
+}
+type Patch = Partial<Omit<SalesOsView["settings"], "apiKey">> & { apiKey?: string | null };
+
+const KEY = ["admin-settings", "salesos"] as const;
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : "never");
+
+/** Settings > Sales OS (admin): the link to Sales OS, what it does, and how reps match. */
+export function SalesOsTab() {
+  const q = useQuery({ queryKey: KEY, queryFn: () => api<SalesOsView>("/api/settings/salesos"), refetchInterval: 30_000 });
+  return (
+    <div className="space-y-5">
+      <Card className="p-4 sm:p-6">
+        <h2 className="font-semibold">Sales OS</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Each rep's open Sales OS leads appear on their Today list as a new lead, with the Sales OS research as a note (shown on the caller
+          card). Calls to those leads are sent back to Sales OS.
+        </p>
+        {q.isPending ? <Spinner label="Loading Sales OS" /> : q.isError ? <ErrorBox error={q.error} onRetry={() => void q.refetch()} /> : <Form view={q.data} />}
+      </Card>
+      {q.data && <StatusCard view={q.data} />}
+    </div>
+  );
+}
+
+function useSave() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: Patch) => api<SalesOsView>("/api/settings/salesos", { method: "PUT", body: patch }),
+    onSuccess: (data) => {
+      qc.setQueryData(KEY, data);
+      toast.success("Settings saved");
+    },
+  });
+}
+
+function Form({ view }: { view: SalesOsView }) {
+  const s = view.settings;
+  const save = useSave();
+  const urlId = useId();
+  const keyId = useId();
+  const [url, setUrl] = useState(s.baseUrl ?? "");
+  const [key, setKey] = useState("");
+  const [every, setEvery] = useState(s.syncEveryMin);
+  useEffect(() => setUrl(s.baseUrl ?? ""), [s.baseUrl]);
+  useEffect(() => setEvery(s.syncEveryMin), [s.syncEveryMin]);
+  const ready = !!s.baseUrl && s.apiKey.set;
+
+  const test = useMutation({
+    mutationFn: () => api<{ ok: boolean; message: string; reps: RepMatch[] }>("/api/settings/salesos/test", { method: "POST" }),
+    onSuccess: (r) => (r.ok ? toast.success(r.message) : toast.error(r.message)),
+  });
+
+  return (
+    <div className="mt-4 space-y-5">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div>
+          <Label htmlFor={urlId}>Sales OS service address</Label>
+          <div className="mt-1.5 flex gap-2">
+            <Input id={urlId} value={url} placeholder="https://..." onChange={(e) => setUrl(e.target.value)} />
+            <Button variant="outline" disabled={save.isPending || url.trim() === (s.baseUrl ?? "")} onClick={() => save.mutate({ baseUrl: url.trim() || null })}>
+              Save
+            </Button>
+          </div>
+          <Hint>The service host, not the console.</Hint>
+        </div>
+        <div>
+          <Label htmlFor={keyId}>API key</Label>
+          <div className="mt-1.5 flex gap-2">
+            <Input
+              id={keyId}
+              type="password"
+              autoComplete="off"
+              value={key}
+              placeholder={s.apiKey.set ? `Saved (…${s.apiKey.hint}). Paste a new key to replace it` : "sos_live_…"}
+              onChange={(e) => setKey(e.target.value)}
+            />
+            <Button
+              variant="outline"
+              disabled={save.isPending || !key.trim()}
+              onClick={() => save.mutate({ apiKey: key.trim() }, { onSuccess: () => setKey("") })}
+            >
+              Save
+            </Button>
+          </div>
+          <Hint>In Sales OS: Admin → API keys → role Manager, "Can spend" off. Kept on the server only.</Hint>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" disabled={!ready || test.isPending} onClick={() => test.mutate()}>
+          {test.isPending ? "Testing…" : "Test connection"}
+        </Button>
+        {s.apiKey.set && (
+          <Button variant="ghost" disabled={save.isPending} onClick={() => save.mutate({ apiKey: null, enabled: false })}>
+            Remove key
+          </Button>
+        )}
+      </div>
+      {test.data && !test.data.ok && <p className="text-sm text-destructive">{test.data.message}</p>}
+
+      <div className="divide-y">
+        <SwitchRow
+          label="Connect to Sales OS"
+          hint={ready ? undefined : "Add the address and API key first."}
+          disabled={!ready || save.isPending}
+          checked={s.enabled}
+          onChange={(v) => save.mutate({ enabled: v })}
+        />
+        <SwitchRow
+          label="Add reps' open Sales OS leads to their Today list"
+          hint="With the research as a note. A number another rep already owns stays with that rep."
+          disabled={save.isPending}
+          checked={s.importLeads}
+          onChange={(v) => save.mutate({ importLeads: v })}
+        />
+        <SwitchRow
+          label="Send calls to these leads back to Sales OS"
+          hint="Time, length and rep of each call (no recording)."
+          disabled={save.isPending}
+          checked={s.pushCalls}
+          onChange={(v) => save.mutate({ pushCalls: v })}
+        />
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (every !== s.syncEveryMin && every >= 2 && every <= 60) save.mutate({ syncEveryMin: every });
+          }}
+        >
+          <NumberField label="Check Sales OS every" suffix="minutes" min={2} max={60} value={every} onChange={setEvery} />
+          {every !== s.syncEveryMin && (
+            <Button type="submit" size="sm" className="mb-3" disabled={save.isPending || every < 2 || every > 60}>
+              Save
+            </Button>
+          )}
+        </form>
+      </div>
+      <FormError error={save.error ?? test.error} />
+    </div>
+  );
+}
+
+function StatusCard({ view }: { view: SalesOsView }) {
+  const qc = useQueryClient();
+  const sync = useMutation({
+    mutationFn: () => api<SalesOsView>("/api/settings/salesos/sync", { method: "POST" }),
+    onSuccess: (data) => {
+      qc.setQueryData(KEY, data);
+      if (data.status.lastError) toast.error(data.status.lastError);
+      else toast.success("Synced with Sales OS");
+    },
+  });
+  const st = view.status;
+  const unmatched = st.reps.filter((r) => !r.userId);
+  return (
+    <Card className="p-4 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Sync</h2>
+        <Button variant="outline" size="sm" disabled={!view.settings.enabled || sync.isPending || st.running} onClick={() => sync.mutate()}>
+          <RefreshCw className="size-4" aria-hidden /> {sync.isPending || st.running ? "Syncing…" : "Sync now"}
+        </Button>
+      </div>
+      <dl className="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+        <dt className="text-muted-foreground">Last run</dt>
+        <dd>{when(st.lastRunAt)}</dd>
+        <dt className="text-muted-foreground">Last good run</dt>
+        <dd>{when(st.lastOkAt)}</dd>
+        <dt className="text-muted-foreground">Leads added so far</dt>
+        <dd>{view.totals.leads}</dd>
+        <dt className="text-muted-foreground">Calls sent to Sales OS</dt>
+        <dd>
+          {view.totals.callsSent}
+          {view.totals.callsFailing > 0 && <span className="text-destructive"> · {view.totals.callsFailing} failing</span>}
+        </dd>
+        {st.lastRun && (
+          <>
+            <dt className="text-muted-foreground">Last run</dt>
+            <dd>
+              {st.lastRun.openLeads} open in Sales OS · {st.lastRun.imported} added · {st.lastRun.pushed} calls sent
+              {st.lastRun.noPhone > 0 && ` · ${st.lastRun.noPhone} without a phone`}
+            </dd>
+          </>
+        )}
+      </dl>
+      {st.lastError && <p className="mt-3 text-sm text-destructive">{st.lastError}</p>}
+      {!st.lastRunAt && view.settings.enabled && <p className="mt-3 text-sm text-muted-foreground">The first sync runs within a minute.</p>}
+
+      {st.reps.length > 0 && (
+        <div className="mt-5">
+          <h3 className="text-sm font-medium">Reps</h3>
+          <p className="text-xs text-muted-foreground">Matched by email. Leads of unmatched reps are not added.</p>
+          <ul className="mt-2 divide-y text-sm">
+            {st.reps.map((r) => (
+              <li key={r.key} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span>
+                  {r.name} <span className="text-muted-foreground">{r.email ?? "no email in Sales OS"}</span>
+                </span>
+                {r.userId ? <Badge variant="secondary">{r.userName ?? "Matched"}</Badge> : <Badge variant="outline">Not in the dialer</Badge>}
+              </li>
+            ))}
+          </ul>
+          {unmatched.length > 0 && <Hint>Add these people to the dialer (Team) with the same email, or fix the email in Sales OS.</Hint>}
+        </div>
+      )}
+    </Card>
+  );
+}

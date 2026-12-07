@@ -9,7 +9,7 @@ import { DEFAULT_DEVICE_CONFIG } from "../settings.js";
  * then merged over the defaults (today's env value or constant). Env is only a default: a saved value always wins.
  */
 export type Tx = Db | Prisma.TransactionClient;
-export type SettingsGroup = "ai" | "alerts" | "crm" | "calling" | "security" | "data";
+export type SettingsGroup = "ai" | "alerts" | "crm" | "calling" | "security" | "data" | "salesOs";
 
 /** Cache lifetime. 0 under vitest, where tests write the row directly and expect it to apply at once. */
 export const settingsCache = { ttlMs: process.env["VITEST"] ? 0 : 30_000 };

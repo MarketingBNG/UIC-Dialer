@@ -6,6 +6,7 @@ import { getCallingSettings } from "./adminSettings/calling.js";
 import { getDataSettings } from "./adminSettings/data.js";
 import { seedAiSettings } from "./ai/settings.js";
 import { buildApp } from "./app.js";
+import type { Deps } from "./context.js";
 import { createGoogleVerifier } from "./auth/google.js";
 import { DashboardOidc } from "./auth/oidc.js";
 import { TokenService } from "./auth/tokens.js";
@@ -17,6 +18,7 @@ import { backfillContactsFromCalls } from "./activity/callContacts.js";
 import { backfillJunk } from "./calls/junk.js";
 import { CrmLoop, crmFromConfig, startCrmLoop } from "./crm/sync.js";
 import { ZohoClient } from "./crm/zoho.js";
+import { SalesOsLoop } from "./salesos/sync.js";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
 const config = loadConfig();
@@ -58,17 +60,19 @@ const settingsSender: AlertSender = async (text) => {
 };
 const crmLoop = crm ? new CrmLoop(crm, { db, onError: (err) => logCrmError(err), alert: settingsSender }) : undefined;
 
+const deps: Deps = {
+  config,
+  db,
+  storage,
+  tokens: new TokenService(db, config.JWT_SECRET, config.SESSION_SECRET),
+  verifyGoogle: createGoogleVerifier(config.GOOGLE_WEB_CLIENT_ID),
+  oidc,
+  crm,
+  crmLoop,
+};
+deps.salesOs = new SalesOsLoop(deps, { onError: (err) => logWarn(`Sales OS sync: ${err instanceof Error ? err.message : String(err)}`) });
 const app = await buildApp(
-  {
-    config,
-    db,
-    storage,
-    tokens: new TokenService(db, config.JWT_SECRET, config.SESSION_SECRET),
-    verifyGoogle: createGoogleVerifier(config.GOOGLE_WEB_CLIENT_ID),
-    oidc,
-    crm,
-    crmLoop,
-  },
+  deps,
   {
     logger: {
       level: config.NODE_ENV === "production" ? "info" : "debug",
@@ -115,6 +119,9 @@ void backfillContactsFromCalls(db, (m) => app.log.info(m)).catch((err) => app.lo
 // One-time: tag existing voicemail / no-talk transcripts and cancel queued transcriptions of junk calls (alert_states).
 void backfillJunk(db, (m) => app.log.info(m)).catch((err) => app.log.error({ err }, "junk calls backfill failed"));
 
+// Sales OS link (Settings > Sales OS): reps' open leads in, calls back out. Idle until an admin switches it on.
+const salesOsRunner = deps.salesOs.start();
+
 // Daily audio retention; a no-op until an admin sets retentionMonths (default: keep forever).
 const stopRetention = startRetentionLoop(
   db,
@@ -137,6 +144,7 @@ const shutdown = async () => {
   stopAlerts();
   stopRetention();
   clearInterval(partialTimer);
+  await salesOsRunner.stop();
   // Let a running CRM pass finish (it releases its claimed calls), but don't hang shutdown on Zoho.
   await Promise.race([crmRunner.stop(), new Promise((r) => setTimeout(r, 10_000))]);
   await app.close();
