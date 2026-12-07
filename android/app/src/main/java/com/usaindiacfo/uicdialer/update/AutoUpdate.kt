@@ -179,7 +179,23 @@ class AutoUpdateWorker(context: Context, private val params: WorkerParameters) :
 /** Android needs a tap for this install (first update, or it refused silent): show the "Update ready" notification. */
 class UpdateStatusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999) != PackageInstaller.STATUS_PENDING_USER_ACTION) return
+        val code = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999)
+        if (code == PackageInstaller.STATUS_SUCCESS) return
+        if (code != PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            // Refused (e.g. Samsung Auto Blocker, not enough space, blocked by policy). This used to be ignored, so the
+            // Install button seemed to do nothing. Say why, and fall back to the system installer screen, which shows
+            // the phone's own reason and can still install.
+            val why = installFailureText(code, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
+            UpdateStatus.record(context, "Install refused: $why")
+            UpdateStatus.installError.value = why
+            val apk = File(context.cacheDir, AppUpdater.UPDATE_DIR).listFiles()?.filter { it.name.endsWith(".apk") }?.maxByOrNull { it.lastModified() }
+            if (apk != null) {
+                val view = AutoUpdate.viewIntent(context, apk)
+                runCatching { context.startActivity(Intent(view).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                AutoUpdate.notifyReady(context, view)
+            }
+            return
+        }
         @Suppress("DEPRECATION")
         val confirm = (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
         else intent.getParcelableExtra(Intent.EXTRA_INTENT)) ?: return
@@ -189,4 +205,18 @@ class UpdateStatusReceiver : BroadcastReceiver() {
         runCatching { context.startActivity(Intent(confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         AutoUpdate.notifyReady(context, confirm)
     }
+}
+
+/** Plain words for a PackageInstaller failure status. */
+internal fun installFailureText(code: Int, message: String?): String {
+    val base = when (code) {
+        PackageInstaller.STATUS_FAILURE_BLOCKED -> "The phone blocked the install (on Samsung: turn off Auto Blocker in Security settings)"
+        PackageInstaller.STATUS_FAILURE_STORAGE -> "Not enough free space on the phone"
+        PackageInstaller.STATUS_FAILURE_CONFLICT -> "Another copy of the app is in the way; uninstall it and install again"
+        PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "This update doesn't fit this phone"
+        PackageInstaller.STATUS_FAILURE_INVALID -> "The update file was not valid; try again"
+        PackageInstaller.STATUS_FAILURE_ABORTED -> "The install was cancelled"
+        else -> "The install did not finish"
+    }
+    return if (message.isNullOrBlank()) base else "$base ($message)"
 }

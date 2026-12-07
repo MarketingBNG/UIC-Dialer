@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,10 +60,12 @@ fun UpdateBanner(modifier: Modifier = Modifier, checkKey: Any = Unit) {
             if (required) Text("Calls and recordings keep working until you update.", style = MaterialTheme.typography.bodySmall)
             else requiredOnLabel(l.requiredAt)?.let { Text("Required from $it.", style = MaterialTheme.typography.bodySmall) }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            val refused by UpdateStatus.installError.collectAsState()
+            (error ?: refused)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Button(enabled = !busy, onClick = {
                     error = null
+                    UpdateStatus.installError.value = null
                     if (!updater.canInstall()) {
                         error = "Allow \"Install unknown apps\" for UIC Dialer, then tap Update again."
                         runCatching { updater.openInstallPermissionSettings(context) }

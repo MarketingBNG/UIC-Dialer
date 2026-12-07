@@ -17,6 +17,9 @@ object UpdateStatus {
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** Why Android refused the last install (shown on the update banner); null when there is nothing to show. */
+    val installError = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
     /** Called from every branch of the worker, including failures. */
     fun record(context: Context, result: String) {
         prefs(context).edit().putLong("lastCheckAt", System.currentTimeMillis()).putString("lastResult", result).apply()
