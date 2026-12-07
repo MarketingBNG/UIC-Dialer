@@ -62,6 +62,7 @@ export function DepartmentsPage() {
   const [newName, setNewName] = useState("");
   const [over, setOver] = useState<string | null>(null);
   const [confirmAdmin, setConfirmAdmin] = useState<{ u: User; spot: Spot } | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<User | null>(null);
 
   const move = useMutation({
     mutationFn: ({ u, spot }: { u: User; spot: Spot }) => api<User>(`/api/users/${u.id}`, { method: "PATCH", body: placement(u, spot) }),
@@ -80,6 +81,20 @@ export function DepartmentsPage() {
     },
     onSuccess: (_d, { u, spot }) => toast.success(`${u.name || u.email} → ${describe(spot)}`),
     onSettled: () => void qc.invalidateQueries({ queryKey: ["users"] }),
+  });
+
+  // Removing = blocking the email: account deactivated, signed out of every phone and computer. Undo from Users > Blocked.
+  const remove = useMutation({
+    mutationFn: (u: User) => api("/api/blocked-emails", { method: "POST", body: { email: u.email, reason: "Removed from the app (Departments)" } }),
+    onSuccess: (_d, u) => {
+      toast.success(`${u.name || u.email} removed from the app`);
+      setConfirmRemove(null);
+    },
+    onError: (e) => toast.error(`Couldn't remove: ${e.message}`),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ["users"] });
+      void qc.invalidateQueries({ queryKey: ["blocked-emails"] });
+    },
   });
 
   if (users.isPending) return <Spinner />;
@@ -113,7 +128,7 @@ export function DepartmentsPage() {
     setNewName("");
   };
 
-  const card = (u: User) => <PersonCard key={u.id} user={u} depts={depts} onPick={(spot) => drop(spot)(u.id)} />;
+  const card = (u: User) => <PersonCard key={u.id} user={u} depts={depts} onPick={(spot) => drop(spot)(u.id)} onRemove={u.id === me.id ? undefined : () => setConfirmRemove(u)} />;
 
   return (
     <>
@@ -159,6 +174,16 @@ export function DepartmentsPage() {
           );
         })}
       </div>
+      <ConfirmDialog
+        open={!!confirmRemove}
+        title={`Remove ${confirmRemove?.name || confirmRemove?.email || "this person"} from the app?`}
+        body="They are signed out of every phone and computer right away and can't sign in again. Their calls and recordings stay. You can undo this in Users > Blocked."
+        confirmLabel="Remove"
+        busy={remove.isPending}
+        error={remove.error}
+        onClose={() => setConfirmRemove(null)}
+        onConfirm={() => confirmRemove && remove.mutate(confirmRemove)}
+      />
       <ConfirmDialog
         open={!!confirmAdmin}
         title={`Make ${confirmAdmin?.u.name || confirmAdmin?.u.email || "this person"} an admin?`}
@@ -255,7 +280,7 @@ function Zone({
 }
 
 /** A draggable person, with a "Move to" menu for touch screens and keyboards. */
-function PersonCard({ user, depts, onPick }: { user: User; depts: string[]; onPick: (s: Spot) => void }) {
+function PersonCard({ user, depts, onPick, onRemove }: { user: User; depts: string[]; onPick: (s: Spot) => void; onRemove?: () => void }) {
   const [dragging, setDragging] = useState(false);
   return (
     <div
@@ -279,6 +304,7 @@ function PersonCard({ user, depts, onPick }: { user: User; depts: string[]; onPi
         value=""
         onChange={(e) => {
           const v = e.target.value;
+          if (v === "remove") return onRemove?.();
           if (v === "unassigned" || v === "admins") return onPick({ kind: v });
           // Values are JSON so department names may hold any character.
           const spot = JSON.parse(v) as Spot;
@@ -297,6 +323,11 @@ function PersonCard({ user, depts, onPick }: { user: User; depts: string[]; onPi
         ))}
         <option value="unassigned">No department</option>
         <option value="admins">Admins</option>
+        {onRemove && (
+          <optgroup label="──────────">
+            <option value="remove">Remove from app…</option>
+          </optgroup>
+        )}
       </NativeSelect>
     </div>
   );
