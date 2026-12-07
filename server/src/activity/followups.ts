@@ -88,7 +88,8 @@ function contactItem(c: ContactLite, start: Date, notes: Map<string, string>): F
   };
 }
 
-function taskItem(t: TaskRow, notes: Map<string, string>): FollowUpItem {
+/** A missed call is always waiting on the rep; a new lead is "new" on the day it arrived and overdue after that. */
+function taskItem(t: TaskRow, notes: Map<string, string>, start: Date = istDay().start): FollowUpItem {
   return {
     key: `task:${t.id}`,
     kind: t.kind,
@@ -99,7 +100,7 @@ function taskItem(t: TaskRow, notes: Map<string, string>): FollowUpItem {
     company: t.contact?.company ?? null,
     status: t.contact?.status ?? null,
     dueAt: t.dueAt,
-    overdue: true, // a missed call or a new lead is always waiting on the rep
+    overdue: t.kind === "NEW_LEAD" ? t.dueAt < start : true,
     lastNote: (t.contactId && notes.get(t.contactId)) || null,
     source: t.contact?.source ?? null,
     leadStatus: t.contact?.leadStatus ?? null,
@@ -137,7 +138,7 @@ export async function followUpsToday(deps: Deps, userId: string, now = new Date(
   const ids = new Set([...contacts, ...upcoming].map((c) => c.id));
   for (const t of tasks) if (t.contactId) ids.add(t.contactId);
   const notes = await lastNotes(deps.db, [...ids]);
-  const items = sortItems([...contacts.map((c) => contactItem(c, start, notes)), ...tasks.map((t) => taskItem(t, notes))]).slice(0, TODAY_MAX);
+  const items = sortItems([...contacts.map((c) => contactItem(c, start, notes)), ...tasks.map((t) => taskItem(t, notes, start))]).slice(0, TODAY_MAX);
   return {
     items,
     upcoming: sortItems(upcoming.map((c) => contactItem(c, start, notes))),

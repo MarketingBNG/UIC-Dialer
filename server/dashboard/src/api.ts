@@ -869,3 +869,13 @@ export function renderTemplate(body: string, contactName: string | null | undefi
 }
 /** A user's display name for {rep}: the name, else the email local part. */
 export const repName = (u: { name: string | null; email: string }) => (u.name?.trim() ? u.name : (u.email.split("@")[0] ?? ""));
+
+/** The signed-in user, or null when signed out (the ["me"] query; App and Reminders share it). */
+export async function fetchMe(): Promise<Me | null> {
+  try {
+    return await api<Me>("/api/me");
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 401) return null;
+    throw e;
+  }
+}

@@ -22,7 +22,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { NavLink, Navigate, Route, Routes, useLocation, useParams } from "react-router";
-import { ApiError, api, isManager, type Me } from "./api";
+import { ApiError, api, fetchMe, isManager, type Me } from "./api";
 import { FirefliesBanner } from "./components/Fireflies";
 import { QuickSearch, QuickSearchButton, useQuickSearchShortcut } from "./components/QuickSearch";
 import { CallDetailPage } from "./pages/CallDetail";
@@ -55,14 +55,7 @@ export const useMe = () => {
 export function App() {
   const me = useQuery({
     queryKey: ["me"],
-    queryFn: async () => {
-      try {
-        return await api<Me>("/api/me");
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 401) return null;
-        throw e;
-      }
-    },
+    queryFn: fetchMe,
     staleTime: 5 * 60_000,
   });
 

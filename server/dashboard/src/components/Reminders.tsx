@@ -5,7 +5,7 @@ import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { BASE } from "@/lib/motion";
 import { useNavigate } from "react-router";
-import { api, type FollowUpItem, type FollowUpsToday, type Me } from "../api";
+import { api, fetchMe, type FollowUpItem, type FollowUpsToday, type Me } from "../api";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -97,7 +97,8 @@ function notify(fresh: FollowUpItem[], navigate: ReturnType<typeof useNavigate>)
 
 export function Reminders() {
   // Same cache entries as App and Today, so no extra requests when those are already loaded.
-  const me = useQuery<Me | null>({ queryKey: ["me"], enabled: false });
+  // queryFn too, so a refetch of ["me"] (e.g. after a role change) never runs this observer without one.
+  const me = useQuery<Me | null>({ queryKey: ["me"], queryFn: fetchMe, enabled: false });
   const signedIn = !!me.data;
   const [permission, setPermission] = useState<NotificationPermission | "unsupported">(() => (supported() ? Notification.permission : "unsupported"));
   const [dismissed, setDismissed] = useState(() => {
@@ -158,16 +159,17 @@ export function Reminders() {
   return (
     <AnimatePresence>
       {show && (
-    <m.div key="reminder-banner" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={BASE} className="fixed bottom-4 right-4 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-lg border bg-background p-3 shadow-lg">
+    <m.div key="reminder-banner" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={BASE} className="fixed inset-x-4 bottom-4 z-50 flex flex-wrap items-center gap-3 rounded-lg border bg-background p-3 shadow-lg sm:inset-x-auto sm:right-4 sm:max-w-[calc(100vw-2rem)] sm:flex-nowrap">
       <BellRing className="size-5 shrink-0 text-primary" />
-      <div className="min-w-0 text-sm">
+      <div className="min-w-0 flex-1 text-sm">
         <div className="font-medium">Get a pop-up when a follow-up is due</div>
         <div className="text-muted-foreground">Also for missed calls, like on your phone.</div>
       </div>
-      <Button size="sm" onClick={() => void turnOn()}>
+      {/* Phone width: the button gets its own full-width row under the text; wide screens keep one row. */}
+      <Button size="sm" className="order-last w-full sm:order-none sm:w-auto sm:shrink-0" onClick={() => void turnOn()}>
         Turn on desktop reminders
       </Button>
-      <Button size="icon" variant="ghost" aria-label="Not now" onClick={dismiss}>
+      <Button size="icon" variant="ghost" className="shrink-0" aria-label="Not now" onClick={dismiss}>
         <X />
       </Button>
     </m.div>

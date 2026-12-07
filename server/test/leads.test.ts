@@ -136,8 +136,9 @@ describe("POST /v1/leads/inbound", () => {
     expect(v1.items.some((i: { kind: string }) => i.kind === "NEW_LEAD")).toBe(false);
     const v2 = (await inject("GET", "/v1/followups/today?v=2", rep.headers)).json();
     const item = v2.items.find((i: { taskId: string }) => i.taskId);
-    expect(item).toMatchObject({ kind: "NEW_LEAD", name: "Asha", source: s.name, overdue: true, contactId: lead.contactId });
-    expect(v2.counts.overdue).toBeGreaterThan(v1.counts.overdue);
+    // New today: not overdue (it counts under today).
+    expect(item).toMatchObject({ kind: "NEW_LEAD", name: "Asha", source: s.name, overdue: false, contactId: lead.contactId });
+    expect(v2.counts.today).toBeGreaterThan(v1.counts.today);
     const dash = (await inject("GET", "/api/followups/today?v=2", rep.headers)).json();
     expect(dash.items.map((i: { key: string }) => i.key)).toContain(item.key);
 
