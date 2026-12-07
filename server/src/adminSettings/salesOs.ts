@@ -30,7 +30,12 @@ export const SalesOsSettings = z.object({
   // Dialer calls to Sales OS leads are sent to Sales OS's dialer webhook.
   pushCalls: z.boolean(),
   syncEveryMin: z.number().int().min(1).max(60),
+  // Token Sales OS sends with its event webhook (sha256 hex + last 4; made by "New token", never by a settings save).
+  webhookTokenHash: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+  webhookTokenHint: z.string().max(8).nullable(),
 });
+/** Keys only the server sets (the token endpoint); a settings save may not send them. */
+export const SALES_OS_SERVER_KEYS = ["webhookTokenHash", "webhookTokenHint"] as const;
 export type SalesOsSettings = z.infer<typeof SalesOsSettings>;
 
 export const defaultsSalesOs = (): SalesOsSettings => ({
@@ -40,6 +45,8 @@ export const defaultsSalesOs = (): SalesOsSettings => ({
   importLeads: true,
   pushCalls: true,
   syncEveryMin: 1,
+  webhookTokenHash: null,
+  webhookTokenHint: null,
 });
 
 export const getSalesOsSettings = (db: Tx, opts?: GetOpts) => loadGroup(db, "salesOs", SalesOsSettings.shape, defaultsSalesOs(), opts);
@@ -47,6 +54,10 @@ export const saveSalesOsSettings = (db: Tx, s: SalesOsSettings) => saveGroup(db,
 
 /** The key is never sent back: only whether it is set, and its last 4 characters. */
 export function maskSalesOs(s: SalesOsSettings) {
-  const { apiKey, ...rest } = s;
-  return { ...rest, apiKey: { set: !!apiKey, hint: apiKey ? apiKey.slice(-4) : null } };
+  const { apiKey, webhookTokenHash, webhookTokenHint, ...rest } = s;
+  return {
+    ...rest,
+    apiKey: { set: !!apiKey, hint: apiKey ? apiKey.slice(-4) : null },
+    webhookToken: { set: !!webhookTokenHash, hint: webhookTokenHint },
+  };
 }

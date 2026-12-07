@@ -1,10 +1,11 @@
-import type { FastifyInstance } from "fastify";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireSession } from "../auth/guards.js";
 import { HttpError, type Deps } from "../context.js";
 import { audit } from "../audit.js";
 import { applyPatch, saveGroup, storedGroup } from "../adminSettings/index.js";
-import { SalesOsSettings, getSalesOsSettings, maskSalesOs } from "../adminSettings/salesOs.js";
+import { SALES_OS_SERVER_KEYS, SalesOsSettings, getSalesOsSettings, maskSalesOs } from "../adminSettings/salesOs.js";
 import { SalesOsClient, SalesOsError } from "../salesos/client.js";
 import { SALES_OS_SOURCE, SalesOsLoop, matchReps } from "../salesos/sync.js";
 
@@ -13,6 +14,7 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
   const admins = { preHandler: requireSession(deps, ["ADMIN"]) };
   const loop = (deps.salesOs ??= new SalesOsLoop(deps));
 
+  const webhookUrl = `${deps.config.PUBLIC_URL.replace(/\/$/, "")}/v1/sales-os/events`;
   const view = async () => {
     const s = await getSalesOsSettings(deps.db, { fresh: true });
     const source = await deps.db.leadSource.findUnique({ where: { name: SALES_OS_SOURCE }, select: { id: true } });
@@ -22,6 +24,7 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
     ]);
     return {
       settings: maskSalesOs(s),
+      webhookUrl,
       status: loop.status,
       totals: {
         leads,
@@ -36,7 +39,7 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
 
   app.put("/api/settings/salesos", admins, async (req) => {
     const patch = z.record(z.string(), z.unknown()).parse(req.body ?? {});
-    const unknown = Object.keys(patch).filter((k) => !(k in SalesOsSettings.shape));
+    const unknown = Object.keys(patch).filter((k) => !(k in SalesOsSettings.shape) || (SALES_OS_SERVER_KEYS as readonly string[]).includes(k));
     if (unknown.length) throw new HttpError(400, `Unknown setting: ${unknown.join(", ")}`);
     // apiKey / baseUrl: a string replaces it, null or "" removes it, absent keeps it.
     for (const k of ["apiKey", "baseUrl"]) if (patch[k] === "") patch[k] = null;
@@ -75,5 +78,57 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
     if (!s.enabled) throw new HttpError(400, "Switch Sales OS on first");
     await loop.runOnce();
     return view();
+  });
+}
+
+const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
+
+const EventBody = z.object({
+  event: z.string().trim().max(40).optional(),
+  leadId: z.string().trim().max(200).optional(),
+});
+
+/** Admin: a new token for the Sales OS event webhook (shown once; the old one stops working). */
+export async function salesOsTokenRoutes(app: FastifyInstance, deps: Deps) {
+  const admins = { preHandler: requireSession(deps, ["ADMIN"]) };
+  app.post("/api/settings/salesos/webhook-token", admins, async (req) => {
+    const token = `uics_${randomBytes(24).toString("base64url")}`;
+    const stored = (await storedGroup(deps.db, "salesOs")) ?? {};
+    await saveGroup(deps.db, "salesOs", { ...stored, webhookTokenHash: sha256(token), webhookTokenHint: token.slice(-4) });
+    await audit(deps, req, "SETTINGS_CHANGE", { salesOs: { webhookToken: "(new)" } });
+    return { token, webhookUrl: `${deps.config.PUBLIC_URL.replace(/\/$/, "")}/v1/sales-os/events` };
+  });
+
+  const tokenOf = (req: FastifyRequest) => {
+    const auth = req.headers.authorization;
+    if (auth?.startsWith("Bearer ")) return auth.slice(7).trim();
+    const h = req.headers["x-uic-salesos-token"];
+    return typeof h === "string" ? h.trim() : "";
+  };
+
+  /**
+   * Sales OS calls this the moment it allocates, moves or closes a lead (any JSON; event + leadId are optional
+   * hints). The dialer answers at once and reads Sales OS's board right after, so the lead is on the rep's Today
+   * list in well under a second. event "closed" also closes the lead's open "New lead" task here.
+   */
+  app.post("/v1/sales-os/events", { bodyLimit: 16 * 1024, config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (req, reply) => {
+    const s = await getSalesOsSettings(deps.db);
+    const token = tokenOf(req);
+    const good = !!token && !!s.webhookTokenHash && timingSafeEqual(Buffer.from(sha256(token)), Buffer.from(s.webhookTokenHash));
+    if (!good) throw new HttpError(401, "Bad Sales OS token");
+    if (!s.enabled) return reply.code(202).send({ ok: true, ignored: "Sales OS is switched off in the dialer" });
+    const body = EventBody.safeParse(req.body ?? {});
+    const ev = body.success ? body.data : {};
+    if (ev.leadId && /^(closed|lead\.closed|deleted)$/i.test(ev.event ?? "")) {
+      const source = await deps.db.leadSource.findUnique({ where: { name: SALES_OS_SOURCE }, select: { id: true } });
+      if (source) {
+        await deps.db.followUpTask.updateMany({
+          where: { state: "OPEN", leadEvent: { sourceId: source.id, externalId: ev.leadId } },
+          data: { state: "DISMISSED", doneAt: new Date() },
+        });
+      }
+    }
+    (deps.salesOs ??= new SalesOsLoop(deps)).notify();
+    return reply.code(202).send({ ok: true });
   });
 }

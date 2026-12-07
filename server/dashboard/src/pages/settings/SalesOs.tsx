@@ -26,7 +26,9 @@ interface SalesOsView {
     importLeads: boolean;
     pushCalls: boolean;
     syncEveryMin: number;
+    webhookToken: { set: boolean; hint: string | null };
   };
+  webhookUrl: string;
   status: {
     running: boolean;
     lastRunAt: string | null;
@@ -57,6 +59,7 @@ export function SalesOsTab() {
         </p>
         {q.isPending ? <Spinner label="Loading Sales OS" /> : q.isError ? <ErrorBox error={q.error} onRetry={() => void q.refetch()} /> : <Form view={q.data} />}
       </Card>
+      {q.data && <WebhookCard view={q.data} />}
       {q.data && <StatusCard view={q.data} />}
     </div>
   );
@@ -244,6 +247,62 @@ function StatusCard({ view }: { view: SalesOsView }) {
           {unmatched.length > 0 && <Hint>Add these people to the dialer (Team) with the same email, or fix the email in Sales OS.</Hint>}
         </div>
       )}
+    </Card>
+  );
+}
+
+/** The address + token Sales OS calls when it allocates, moves or closes a lead (instant, instead of waiting a minute). */
+function WebhookCard({ view }: { view: SalesOsView }) {
+  const qc = useQueryClient();
+  const [token, setToken] = useState<string | null>(null);
+  const make = useMutation({
+    mutationFn: () => api<{ token: string }>("/api/settings/salesos/webhook-token", { method: "POST" }),
+    onSuccess: (r) => {
+      setToken(r.token);
+      void qc.invalidateQueries({ queryKey: KEY });
+    },
+  });
+  const t = view.settings.webhookToken;
+  const copy = (label: string, v: string) =>
+    void navigator.clipboard.writeText(v).then(
+      () => toast.success(`${label} copied`),
+      () => toast.error("Could not copy"),
+    );
+  return (
+    <Card className="p-4 sm:p-6">
+      <h2 className="font-semibold">Instant updates from Sales OS</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Sales OS calls this address the moment it gives, moves or closes a lead, so it reaches the rep within a second. Without it, new leads come in on
+        the regular check.
+      </p>
+      <div className="mt-3 space-y-2 text-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-muted-foreground">Address</span>
+          <code className="rounded bg-muted px-2 py-1 break-all">{view.webhookUrl}</code>
+          <Button variant="ghost" size="sm" onClick={() => copy("Address", view.webhookUrl)}>
+            Copy
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-muted-foreground">Token</span>
+          {token ? (
+            <>
+              <code className="rounded bg-muted px-2 py-1 break-all">{token}</code>
+              <Button variant="ghost" size="sm" onClick={() => copy("Token", token)}>
+                Copy
+              </Button>
+            </>
+          ) : (
+            <span>{t.set ? `Set (…${t.hint})` : "Not set"}</span>
+          )}
+          <Button variant="outline" size="sm" disabled={make.isPending} onClick={() => make.mutate()}>
+            {t.set ? "New token" : "Make token"}
+          </Button>
+        </div>
+        {token && <Hint>Shown only now. Give it to Sales OS; a new token stops the old one.</Hint>}
+        <Hint>Sales OS sends POST with header Authorization: Bearer &lt;token&gt; and JSON such as {"{"}"event": "allocated", "leadId": "…"{"}"}.</Hint>
+      </div>
+      <FormError error={make.error} />
     </Card>
   );
 }

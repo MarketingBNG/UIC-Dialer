@@ -213,3 +213,48 @@ describe("Sales OS sync", () => {
     expect(s.lastRunAt).toBeNull();
   });
 });
+
+describe("Sales OS event webhook", () => {
+  it("needs the token; settings saves can't set it; 'closed' closes the lead's open task; notify files a new lead at once", async () => {
+    const put = (payload: object) => t.app.inject({ method: "PUT", url: "/api/settings/salesos", headers: admin, payload });
+    expect((await put({ webhookTokenHash: "a".repeat(64) })).statusCode).toBe(400);
+    const made = await t.app.inject({ method: "POST", url: "/api/settings/salesos/webhook-token", headers: admin });
+    expect(made.statusCode).toBe(200);
+    const { token } = made.json() as { token: string };
+    expect(token).toMatch(/^uics_/);
+    const view = (await t.app.inject({ method: "GET", url: "/api/settings/salesos", headers: admin })).json();
+    expect(view.settings.webhookToken).toEqual({ set: true, hint: token.slice(-4) });
+    expect(JSON.stringify(view)).not.toContain(token);
+    expect(view.webhookUrl).toMatch(/\/v1\/sales-os\/events$/);
+
+    const post = (tok: string, payload: object) =>
+      t.app.inject({ method: "POST", url: "/v1/sales-os/events", headers: { authorization: `Bearer ${tok}` }, payload });
+    expect((await post("uics_wrong", {})).statusCode).toBe(401);
+    await saveSalesOsSettings(t.db, {
+      ...(await import("../src/adminSettings/salesOs.js").then((m) => m.getSalesOsSettings(t.db, { fresh: true }))),
+      enabled: true,
+      baseUrl: "https://sales.example.com",
+      apiKey: "sos_live_abcdefghij1234",
+    });
+
+    // A filed lead whose task is still open: "closed" closes it.
+    const rep = await t.db.user.create({ data: { email: uniqueEmail("sosev") } });
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "rev", name: "Ev", email: rep.email }];
+    const mobile = randomMobile();
+    const leadId = `zl_${randomUUID().slice(0, 8)}`;
+    fake.leads.set(leadId, { lead: { id: leadId, lastName: "Event", phone: `+91${mobile}` }, research: null });
+    fake.open = [{ leadId, tier: "B", rep: "rev", assignedAt: new Date().toISOString() }];
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    // notify() alone files it, within a fraction of a second.
+    loop.notify();
+    const t0 = Date.now();
+    while (Date.now() - t0 < 3000 && !(await t.db.contact.findUnique({ where: { phoneE164: `+91${mobile}` } }))) await new Promise((r) => setTimeout(r, 50));
+    const contact = await t.db.contact.findUniqueOrThrow({ where: { phoneE164: `+91${mobile}` } });
+    expect(await t.db.followUpTask.count({ where: { contactId: contact.id, state: "OPEN" } })).toBe(1);
+
+    const res = await post(token, { event: "closed", leadId });
+    expect(res.statusCode).toBe(202);
+    expect(await t.db.followUpTask.count({ where: { contactId: contact.id, state: "OPEN" } })).toBe(0);
+  });
+});

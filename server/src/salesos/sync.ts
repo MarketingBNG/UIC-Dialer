@@ -359,14 +359,17 @@ export class SalesOsLoop {
     return s.enabled && s.baseUrl && s.apiKey ? s : null;
   }
 
-  private async leadsPass(now: Date) {
+  /** quick: reuse the rep list from the last 5 minutes (saves one Sales OS call when an event arrives). */
+  private async leadsPass(now: Date, quick = false) {
     const s = await this.settings();
     if (!s) return;
     this.status.running = true;
     this.status.lastRunAt = now;
     try {
       const client = this.client(s);
-      const reps = await matchReps(this.deps, await client.reps());
+      const fresh = !quick || this.status.reps.length === 0 || now.getTime() - this.repsAt > 5 * 60_000;
+      const reps = fresh ? await matchReps(this.deps, await client.reps()) : this.status.reps;
+      if (fresh) this.repsAt = now.getTime();
       this.status.reps = reps;
       let open: SalesOsAssignment[] = [];
       let imp = { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
@@ -402,6 +405,24 @@ export class SalesOsLoop {
   }
 
   private kickTimer: NodeJS.Timeout | null = null;
+  private notifyTimer: NodeJS.Timeout | null = null;
+  private repsAt = 0;
+
+  /**
+   * Sales OS says a lead was allocated, moved or closed: check its board now (well under a second) instead of on the
+   * next tick. Events within 100 ms share one check.
+   */
+  notify() {
+    if (this.notifyTimer) return;
+    this.notifyTimer = setTimeout(() => {
+      this.notifyTimer = null;
+      void this.exclusive(async () => {
+        await this.leadsPass(new Date(), true);
+        await this.sendPass(new Date());
+      }).catch((e: unknown) => this.opts.onError?.(e));
+    }, 100);
+    this.notifyTimer.unref();
+  }
 
   /**
    * A call or outcome was just saved: send it to Sales OS now (within a fraction of a second) instead of on the next
