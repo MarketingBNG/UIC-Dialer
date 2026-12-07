@@ -29,7 +29,7 @@ export const SalesOsSettings = z.object({
   importLeads: z.boolean(),
   // Dialer calls to Sales OS leads are sent to Sales OS's dialer webhook.
   pushCalls: z.boolean(),
-  syncEveryMin: z.number().int().min(2).max(60),
+  syncEveryMin: z.number().int().min(1).max(60),
 });
 export type SalesOsSettings = z.infer<typeof SalesOsSettings>;
 
@@ -39,7 +39,7 @@ export const defaultsSalesOs = (): SalesOsSettings => ({
   apiKey: null,
   importLeads: true,
   pushCalls: true,
-  syncEveryMin: 5,
+  syncEveryMin: 1,
 });
 
 export const getSalesOsSettings = (db: Tx, opts?: GetOpts) => loadGroup(db, "salesOs", SalesOsSettings.shape, defaultsSalesOs(), opts);

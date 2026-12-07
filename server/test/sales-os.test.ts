@@ -30,6 +30,7 @@ class FakeSalesOs {
   leadCalls = 0;
   broken = new Set<string>();
   pushed: DialerCallPush[] = [];
+  outcomes: { leadId: string; outcome: string; callbackAt?: string }[] = [];
   asClient(): SalesOsClient {
     return {
       me: async () => ({ id: "api:k", role: "manager" }),
@@ -43,6 +44,9 @@ class FakeSalesOs {
       pushCall: async (c: DialerCallPush) => {
         this.pushed.push(c);
         return c.leadId ?? null;
+      },
+      setOutcome: async (leadId: string, outcome: string, callbackAt?: string) => {
+        this.outcomes.push({ leadId, outcome, ...(callbackAt ? { callbackAt } : {}) });
       },
     } as unknown as SalesOsClient;
   }
@@ -159,6 +163,46 @@ describe("Sales OS sync", () => {
     expect(fake.pushed.some((p) => p.callId === early.id)).toBe(false);
     await loop.runOnce();
     expect(fake.pushed.filter((p) => p.callId === call.id)).toHaveLength(1);
+
+    // The outcome the rep picks goes on the quick send; a changed outcome is sent again, an unchanged one is not.
+    const followUpAt = new Date(Date.now() + 86_400_000);
+    const act = await t.db.activity.create({
+      data: { clientId: randomUUID(), contactId: contact.id, userId: rep.id, type: "CALL", outcome: "CALL_BACK", followUpAt, callId: call.id, occurredAt: new Date() },
+    });
+    await loop.sendOnce();
+    expect(fake.outcomes).toEqual([{ leadId, outcome: "callback", callbackAt: followUpAt.toISOString() }]);
+    await loop.sendOnce();
+    expect(fake.outcomes).toHaveLength(1);
+    await t.db.activity.update({ where: { id: act.id }, data: { outcome: "NOT_INTERESTED" } });
+    await loop.sendOnce();
+    expect(fake.outcomes.at(-1)).toEqual({ leadId, outcome: "not_fit" });
+  });
+
+  it("follows Sales OS when it gives an uncalled lead to another rep", async () => {
+    await saveSalesOsSettings(t.db, { ...defaultsSalesOs(), enabled: true, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234" });
+    const [a, b] = await Promise.all([
+      t.db.user.create({ data: { email: uniqueEmail("sosa") } }),
+      t.db.user.create({ data: { email: uniqueEmail("sosb") } }),
+    ]);
+    const fake = new FakeSalesOs();
+    fake.reps = [
+      { key: "ra", name: "A", email: a.email },
+      { key: "rb", name: "B", email: b.email },
+    ];
+    const mobile = randomMobile();
+    const leadId = `zl_${randomUUID().slice(0, 8)}`;
+    fake.leads.set(leadId, { lead: { id: leadId, lastName: "Moved", phone: `+91${mobile}` }, research: null });
+    fake.open = [{ leadId, tier: "A", rep: "ra", assignedAt: new Date().toISOString() }];
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    await loop.runOnce();
+    const contact = await t.db.contact.findUniqueOrThrow({ where: { phoneE164: `+91${mobile}` } });
+    expect(contact.ownerId).toBe(a.id);
+    fake.open = [{ leadId, tier: "A", rep: "rb", assignedAt: new Date().toISOString() }];
+    const s = await loop.runOnce();
+    expect(s.lastRun?.moved).toBe(1);
+    expect((await t.db.contact.findUniqueOrThrow({ where: { id: contact.id } })).ownerId).toBe(b.id);
+    expect(await t.db.followUpTask.count({ where: { contactId: contact.id, userId: b.id, state: "OPEN", kind: "NEW_LEAD" } })).toBe(1);
+    expect(await t.db.followUpTask.count({ where: { contactId: contact.id, userId: a.id } })).toBe(0);
   });
 
   it("does nothing while switched off", async () => {

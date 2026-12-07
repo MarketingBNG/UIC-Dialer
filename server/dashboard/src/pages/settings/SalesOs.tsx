@@ -33,7 +33,9 @@ interface SalesOsView {
     lastOkAt: string | null;
     lastError: string | null;
     reps: RepMatch[];
-    lastRun: { openLeads: number; imported: number; noPhone: number; pushed: number; notMatched: number; pushErrors: number } | null;
+    lastRun: { openLeads: number; imported: number; noPhone: number; moved: number } | null;
+    lastSend: { at: string; pushed: number; outcomes: number; pushErrors: number; outcomeErrors: number } | null;
+    lastSendError: string | null;
   };
   totals: { leads: number; callsSent: number; callsNoLead: number; callsFailing: number };
 }
@@ -151,8 +153,8 @@ function Form({ view }: { view: SalesOsView }) {
           onChange={(v) => save.mutate({ importLeads: v })}
         />
         <SwitchRow
-          label="Send calls to these leads back to Sales OS"
-          hint="Time, length and rep of each call (no recording)."
+          label="Send calls and outcomes to Sales OS"
+          hint="Sent the moment a call or outcome is saved: time, length, rep and outcome (no recording)."
           disabled={save.isPending}
           checked={s.pushCalls}
           onChange={(v) => save.mutate({ pushCalls: v })}
@@ -160,12 +162,12 @@ function Form({ view }: { view: SalesOsView }) {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (every !== s.syncEveryMin && every >= 2 && every <= 60) save.mutate({ syncEveryMin: every });
+            if (every !== s.syncEveryMin && every >= 1 && every <= 60) save.mutate({ syncEveryMin: every });
           }}
         >
-          <NumberField label="Check Sales OS every" suffix="minutes" min={2} max={60} value={every} onChange={setEvery} />
+          <NumberField label="Check Sales OS for new leads every" suffix="minutes" min={1} max={60} value={every} onChange={setEvery} />
           {every !== s.syncEveryMin && (
-            <Button type="submit" size="sm" className="mb-3" disabled={save.isPending || every < 2 || every > 60}>
+            <Button type="submit" size="sm" className="mb-3" disabled={save.isPending || every < 1 || every > 60}>
               Save
             </Button>
           )}
@@ -197,7 +199,7 @@ function StatusCard({ view }: { view: SalesOsView }) {
         </Button>
       </div>
       <dl className="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
-        <dt className="text-muted-foreground">Last run</dt>
+        <dt className="text-muted-foreground">Last check of Sales OS</dt>
         <dd>{when(st.lastRunAt)}</dd>
         <dt className="text-muted-foreground">Last good run</dt>
         <dd>{when(st.lastOkAt)}</dd>
@@ -212,13 +214,17 @@ function StatusCard({ view }: { view: SalesOsView }) {
           <>
             <dt className="text-muted-foreground">Last run</dt>
             <dd>
-              {st.lastRun.openLeads} open in Sales OS · {st.lastRun.imported} added · {st.lastRun.pushed} calls sent
+              {st.lastRun.openLeads} open in Sales OS · {st.lastRun.imported} added
+              {st.lastRun.moved > 0 && ` · ${st.lastRun.moved} moved to another rep`}
               {st.lastRun.noPhone > 0 && ` · ${st.lastRun.noPhone} without a phone`}
             </dd>
           </>
         )}
+        <dt className="text-muted-foreground">Last sent to Sales OS</dt>
+        <dd>{st.lastSend ? `${when(st.lastSend.at)} · ${st.lastSend.pushed} calls, ${st.lastSend.outcomes} outcomes` : "nothing yet"}</dd>
       </dl>
       {st.lastError && <p className="mt-3 text-sm text-destructive">{st.lastError}</p>}
+      {st.lastSendError && <p className="mt-1 text-sm text-destructive">{st.lastSendError}</p>}
       {!st.lastRunAt && view.settings.enabled && <p className="mt-3 text-sm text-muted-foreground">The first sync runs within a minute.</p>}
 
       {st.reps.length > 0 && (

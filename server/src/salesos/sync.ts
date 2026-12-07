@@ -4,7 +4,7 @@ import { Prisma, type LeadSource } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
 import { assignLead, leadTokenHash } from "../leads/assign.js";
 import { getSalesOsSettings, type SalesOsSettings } from "../adminSettings/salesOs.js";
-import { SalesOsClient, SalesOsError, type SalesOsAssignment, type SalesOsLeadDetail, type SalesOsRep } from "./client.js";
+import { SalesOsClient, SalesOsError, type SalesOsAssignment, type SalesOsLeadDetail, type SalesOsOutcome, type SalesOsRep } from "./client.js";
 
 /** The dialer lead source that Sales OS leads are filed under (Settings > Lead sources lists it). */
 export const SALES_OS_SOURCE = "Sales OS";
@@ -32,7 +32,10 @@ export interface SalesOsStatus {
   lastOkAt: Date | null;
   lastError: string | null;
   reps: RepMatch[];
-  lastRun: { openLeads: number; imported: number; skipped: number; noPhone: number; failed: number; pushed: number; notMatched: number; pushErrors: number } | null;
+  lastRun: { openLeads: number; imported: number; skipped: number; noPhone: number; failed: number; moved: number } | null;
+  /** Calls and outcomes sent back (every 20 s). */
+  lastSend: { at: Date; pushed: number; notMatched: number; pushErrors: number; outcomes: number; outcomeErrors: number } | null;
+  lastSendError: string | null;
 }
 
 /** Plain-text research for the contact's note (the caller card shows the newest note). */
@@ -94,20 +97,27 @@ export async function salesOsSource(deps: Deps): Promise<LeadSource> {
 
 /** Open Sales OS leads of matched reps become dialer contacts + a "New lead" task + the research note. */
 async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssignment[], reps: RepMatch[], now: Date) {
-  const out = { imported: 0, skipped: 0, noPhone: 0, failed: 0 };
+  const out = { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
   const repUser = new Map(reps.filter((r) => r.userId).map((r) => [r.key, r.userId!]));
   const mine = open.filter((a) => a.rep && repUser.has(a.rep));
   if (mine.length === 0) return out;
   const source = await salesOsSource(deps);
   const prior = await deps.db.leadEvent.findMany({
     where: { sourceId: source.id, externalId: { in: mine.map((a) => a.leadId) } },
-    select: { id: true, externalId: true, status: true, createdAt: true },
+    select: { id: true, externalId: true, status: true, createdAt: true, assignedToId: true, contactId: true },
   });
   const seen = new Map(prior.map((p) => [p.externalId!, p]));
   let fetched = 0;
   for (const a of mine) {
     const p = seen.get(a.leadId);
-    if (p && !(p.status === "INVALID" && now.getTime() - p.createdAt.getTime() > NO_PHONE_RETRY_MS)) {
+    if (p && p.status !== "INVALID") {
+      // Sales OS gave the (still uncalled) lead to another rep: follow it, unless the number belongs to someone else.
+      const to = repUser.get(a.rep!)!;
+      if (p.assignedToId !== to && p.contactId && (await moveLead(deps, p.id, p.contactId, p.assignedToId, to))) out.moved++;
+      else out.skipped++;
+      continue;
+    }
+    if (p && now.getTime() - p.createdAt.getTime() <= NO_PHONE_RETRY_MS) {
       out.skipped++;
       continue;
     }
@@ -149,6 +159,88 @@ async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssig
       // Another pass (or server) filed it at the same moment.
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") out.skipped++;
       else throw e;
+    }
+  }
+  return out;
+}
+
+/**
+ * Moves a filed lead to the rep Sales OS gave it to now: the contact (only while the earlier rep still owns it), the
+ * open "New lead" task and the event. False when the contact has another owner (that rep keeps the number).
+ */
+async function moveLead(deps: Deps, eventId: string, contactId: string, from: string | null, to: string): Promise<boolean> {
+  return deps.db.$transaction(async (tx) => {
+    const { count } = await tx.contact.updateMany({ where: { id: contactId, OR: [{ ownerId: from }, { ownerId: null }] }, data: { ownerId: to } });
+    if (count === 0) return false;
+    await tx.followUpTask.updateMany({ where: { leadEventId: eventId, state: "OPEN" }, data: { userId: to } });
+    await tx.leadEvent.update({ where: { id: eventId }, data: { assignedToId: to, status: "ASSIGNED" } });
+    return true;
+  });
+}
+
+const OUTCOME_RETRY_MS = 2 * 60_000;
+
+/** Dialer outcome to Sales OS outcome. A call back without a time is sent as "connected". */
+export function salesOsOutcome(o: string, followUpAt: Date | null): { outcome: SalesOsOutcome; callbackAt?: string } {
+  switch (o) {
+    case "NO_ANSWER":
+      return { outcome: "no_answer" };
+    case "NOT_INTERESTED":
+      return { outcome: "not_fit" };
+    case "CALL_BACK":
+      return followUpAt ? { outcome: "callback", callbackAt: followUpAt.toISOString() } : { outcome: "connected" };
+    default:
+      return { outcome: "connected" };
+  }
+}
+
+/** The outcome a rep picked for a call already sent to Sales OS (sent again when the rep changes it). */
+async function pushOutcomes(deps: Deps, client: SalesOsClient, now: Date) {
+  const out = { outcomes: 0, outcomeErrors: 0 };
+  const rows = await deps.db.salesOsCallPush.findMany({
+    where: {
+      status: "SENT",
+      salesOsLeadId: { not: null },
+      call: { startedAt: { gte: new Date(now.getTime() - PUSH_WINDOW_MS) }, activities: { some: { outcome: { not: null } } } },
+    },
+    orderBy: { call: { startedAt: "asc" } },
+    take: PUSHES_PER_PASS * 2,
+    select: {
+      callId: true,
+      salesOsLeadId: true,
+      outcome: true,
+      outcomeActivityId: true,
+      outcomeError: true,
+      updatedAt: true,
+      call: {
+        select: {
+          activities: { where: { outcome: { not: null } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1, select: { id: true, outcome: true, followUpAt: true } },
+        },
+      },
+    },
+  });
+  let sent = 0;
+  for (const r of rows) {
+    const act = r.call.activities[0];
+    if (!act?.outcome) continue;
+    const want = salesOsOutcome(act.outcome, act.followUpAt);
+    if (r.outcomeActivityId === act.id && r.outcome === want.outcome && !r.outcomeError) continue;
+    if (r.outcomeError && r.outcomeActivityId === act.id && now.getTime() - r.updatedAt.getTime() < OUTCOME_RETRY_MS) continue;
+    if (sent >= PUSHES_PER_PASS) break;
+    sent++;
+    try {
+      await client.setOutcome(r.salesOsLeadId!, want.outcome, want.callbackAt);
+      await deps.db.salesOsCallPush.update({ where: { callId: r.callId }, data: { outcome: want.outcome, outcomeActivityId: act.id, outcomeError: null } });
+      out.outcomes++;
+    } catch (e) {
+      if (!(e instanceof SalesOsError) || e.status === 401 || e.status === 403 || e.status === 429) throw e;
+      out.outcomeErrors++;
+      // 404: Sales OS no longer has the lead allocated; kept with the error and not sent again for this outcome.
+      const gone = e.status === 404;
+      await deps.db.salesOsCallPush.update({
+        where: { callId: r.callId },
+        data: { outcomeActivityId: act.id, outcome: gone ? want.outcome : r.outcome, outcomeError: gone ? null : e.message.slice(0, 500) },
+      });
     }
   }
   return out;
@@ -224,7 +316,7 @@ export type ClientFactory = (s: { baseUrl: string; apiKey: string }) => SalesOsC
  * Settings > Sales OS is on, set up, and syncEveryMin has passed since the last run (or a run is asked for).
  */
 export class SalesOsLoop {
-  readonly status: SalesOsStatus = { running: false, lastRunAt: null, lastOkAt: null, lastError: null, reps: [], lastRun: null };
+  readonly status: SalesOsStatus = { running: false, lastRunAt: null, lastOkAt: null, lastError: null, reps: [], lastRun: null, lastSend: null, lastSendError: null };
   private wanted = false;
   private timer: NodeJS.Timeout | null = null;
   private current: Promise<void> | null = null;
@@ -239,60 +331,89 @@ export class SalesOsLoop {
     return make({ baseUrl: s.baseUrl!, apiKey: s.apiKey! });
   }
 
-  /** One full pass now (awaits a pass already running instead of starting a second). */
+  /** One full pass now: leads in, then calls and outcomes out (waits for a running pass instead of overlapping). */
   async runOnce(now = new Date()): Promise<SalesOsStatus> {
-    if (this.current) {
-      await this.current;
-      return this.status;
-    }
-    this.current = this.pass(now).finally(() => {
-      this.current = null;
+    await this.exclusive(async () => {
+      await this.leadsPass(now);
+      await this.sendPass(now);
     });
-    await this.current;
     return this.status;
   }
 
-  private async pass(now: Date) {
+  /** Calls and outcomes out only (the quick tick). */
+  async sendOnce(now = new Date()): Promise<SalesOsStatus> {
+    await this.exclusive(() => this.sendPass(now));
+    return this.status;
+  }
+
+  private async exclusive(fn: () => Promise<void>) {
+    while (this.current) await this.current.catch(() => {});
+    this.current = fn().finally(() => {
+      this.current = null;
+    });
+    await this.current;
+  }
+
+  private async settings() {
     const s = await getSalesOsSettings(this.deps.db, { fresh: true });
-    if (!s.enabled || !s.baseUrl || !s.apiKey) return;
+    return s.enabled && s.baseUrl && s.apiKey ? s : null;
+  }
+
+  private async leadsPass(now: Date) {
+    const s = await this.settings();
+    if (!s) return;
     this.status.running = true;
     this.status.lastRunAt = now;
-    const errors: string[] = [];
-    const fail = (what: string, e: unknown) => {
-      errors.push(`${what}: ${(e as Error).message}`);
-      this.opts.onError?.(e);
-    };
     try {
       const client = this.client(s);
       const reps = await matchReps(this.deps, await client.reps());
       this.status.reps = reps;
       let open: SalesOsAssignment[] = [];
-      let imp = { imported: 0, skipped: 0, noPhone: 0, failed: 0 };
-      let push = { pushed: 0, notMatched: 0, pushErrors: 0 };
-      // Leads in and calls out fail separately: one never stops the other.
+      let imp = { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
       if (s.importLeads) {
-        try {
-          open = await client.openLeads();
-          imp = await importLeads(this.deps, client, open, reps, now);
-        } catch (e) {
-          fail("Adding leads", e);
-        }
+        open = await client.openLeads();
+        imp = await importLeads(this.deps, client, open, reps, now);
       }
-      if (s.pushCalls) {
-        try {
-          push = await pushCalls(this.deps, client, reps, now);
-        } catch (e) {
-          fail("Sending calls", e);
-        }
-      }
-      this.status.lastRun = { openLeads: open.length, ...imp, ...push };
+      this.status.lastRun = { openLeads: open.length, ...imp };
+      this.status.lastError = null;
+      this.status.lastOkAt = now;
     } catch (e) {
-      fail("Reading reps", e);
+      this.status.lastError = `Adding leads: ${(e as Error).message}`;
+      this.opts.onError?.(e);
     } finally {
-      this.status.lastError = errors.length ? errors.join(" · ") : null;
-      if (!errors.length) this.status.lastOkAt = now;
       this.status.running = false;
     }
+  }
+
+  /** Needs the rep list from a leads pass (rep keys for calls); until one has run it does nothing. */
+  private async sendPass(now: Date) {
+    const s = await this.settings();
+    if (!s?.pushCalls || this.status.reps.length === 0) return;
+    try {
+      const client = this.client(s);
+      const push = await pushCalls(this.deps, client, this.status.reps, now);
+      const outs = await pushOutcomes(this.deps, client, now);
+      this.status.lastSend = { at: now, ...push, ...outs };
+      this.status.lastSendError = null;
+    } catch (e) {
+      this.status.lastSendError = `Sending calls: ${(e as Error).message}`;
+      this.opts.onError?.(e);
+    }
+  }
+
+  private kickTimer: NodeJS.Timeout | null = null;
+
+  /**
+   * A call or outcome was just saved: send it to Sales OS now (within a fraction of a second) instead of on the next
+   * tick. Bursts within 200 ms share one send.
+   */
+  kick() {
+    if (this.kickTimer) return;
+    this.kickTimer = setTimeout(() => {
+      this.kickTimer = null;
+      void this.sendOnce().catch((e: unknown) => this.opts.onError?.(e));
+    }, 200);
+    this.kickTimer.unref();
   }
 
   /** Ask for a pass on the next tick (Settings saved, "Sync now"). */
@@ -307,10 +428,13 @@ export class SalesOsLoop {
     if (this.wanted || Date.now() - last >= s.syncEveryMin * 60_000) {
       this.wanted = false;
       await this.runOnce();
+    } else {
+      await this.sendOnce();
     }
   }
 
-  start(everyMs = 60_000) {
+  /** Ticks every 20 s: calls and outcomes go out at once; leads come in every syncEveryMin. */
+  start(everyMs = 20_000) {
     const loop = () => {
       void this.tick()
         .catch((e: unknown) => this.opts.onError?.(e))

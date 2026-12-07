@@ -245,6 +245,8 @@ export async function realtimeRoutes(app: FastifyInstance, deps: Deps) {
     if (!topic) return;
     const userId = req.user?.id ?? (req.url.startsWith("/internal/") ? await workerOwner(deps, req) : null);
     await rt.publish({ topic, userId: SCOPED.has(topic) ? userId : null });
+    // A new call or a picked outcome goes to Sales OS at once (a no-op while Sales OS is off).
+    if (topic === "calls" || topic === "activity" || topic === "followups") deps.salesOs?.kick();
   });
 
   // The rep's phone: an incoming call is ringing / was answered / ended. Shown on that rep's desktop only.

@@ -458,6 +458,10 @@ model SalesOsCallPush {
   error         String?
   salesOsLeadId String?   @map("sales_os_lead_id")
   nextAttemptAt DateTime? @map("next_attempt_at")
+  // Outcome sent for this call (connected | no_answer | callback | not_fit), the activity it came from, last error.
+  outcome           String?
+  outcomeActivityId String?   @map("outcome_activity_id") @db.Uuid
+  outcomeError      String?   @map("outcome_error")
   updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
 
   call Call @relation(fields: [callId], references: [id], onDelete: Cascade)

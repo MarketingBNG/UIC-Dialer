@@ -73,6 +73,8 @@ export interface DialerCallPush {
   rep?: string;
 }
 
+export type SalesOsOutcome = "connected" | "no_answer" | "callback" | "not_fit" | "wrong_number";
+
 type FetchFn = typeof fetch;
 
 export class SalesOsClient {
@@ -135,6 +137,11 @@ export class SalesOsClient {
 
   lead(id: string) {
     return this.call<SalesOsLeadDetail>("GET", `/api/leads/${encodeURIComponent(id)}`, this.keyHeader);
+  }
+
+  /** The rep's outcome of the lead's last call (manager key: any rep's lead). callback needs callbackAt. */
+  async setOutcome(leadId: string, outcome: SalesOsOutcome, callbackAt?: string): Promise<void> {
+    await this.call("POST", `/api/allocation/lead/${encodeURIComponent(leadId)}/outcome`, this.keyHeader, { outcome, ...(callbackAt ? { callbackAt } : {}) });
   }
 
   /** A dialer call; resolves to the Sales OS lead id, or null when Sales OS has no allocated lead with that number. */
