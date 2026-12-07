@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { saveSalesOsSettings, defaultsSalesOs } from "../src/adminSettings/salesOs.js";
-import { SalesOsError, type DialerCallPush, type SalesOsAssignment, type SalesOsClient, type SalesOsLeadDetail, type SalesOsRep } from "../src/salesos/client.js";
+import { SalesOsError, type DialerCallPush, type SalesOsAssignment, type SalesOsClient, type SalesOsLeadDetail } from "../src/salesos/client.js";
 import { SALES_OS_SOURCE, SalesOsLoop, researchNote } from "../src/salesos/sync.js";
 import type { Deps } from "../src/context.js";
 import { setupTestApp, uniqueEmail } from "./helpers.js";
@@ -24,19 +24,27 @@ const deps = () => ({ db: t.db, config: t.config }) as unknown as Deps;
 const randomMobile = () => `9${String(Math.floor(Math.random() * 1e9)).padStart(9, "0")}`;
 
 class FakeSalesOs {
-  reps: SalesOsRep[] = [];
+  /** email (lower case) -> rep key; anyone else is not a rep. Emails in `refused` get a 403 (null). */
+  reps = new Map<string, string>();
+  refused = new Set<string>();
   open: SalesOsAssignment[] = [];
   leads = new Map<string, SalesOsLeadDetail>();
   leadCalls = 0;
+  actAs: string[] = [];
   broken = new Set<string>();
   pushed: DialerCallPush[] = [];
   asClient(): SalesOsClient {
     return {
-      me: async () => ({ id: "api:k", role: "manager" }),
-      reps: async () => this.reps,
-      openLeads: async () => this.open,
-      lead: async (id: string) => {
+      me: async (email: string) => ({ id: "u", role: "salesperson", email }),
+      mine: async (email: string) => {
+        const e = email.toLowerCase();
+        if (this.refused.has(e)) return null;
+        const rep = this.reps.get(e) ?? null;
+        return { rep, open: rep ? this.open.filter((a) => a.rep === rep) : [] };
+      },
+      lead: async (id: string, actAs: string) => {
         this.leadCalls++;
+        this.actAs.push(actAs);
         if (this.broken.has(id)) throw new SalesOsError("Sales OS answered 404", 404, "not_found");
         return this.leads.get(id)!;
       },
@@ -106,10 +114,10 @@ describe("Sales OS sync", () => {
     await saveSalesOsSettings(t.db, { ...defaultsSalesOs(), enabled: true, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234" });
     const rep = await t.db.user.create({ data: { email: uniqueEmail("sosrep"), name: "Rep One" } });
     const fake = new FakeSalesOs();
-    fake.reps = [
-      { key: "rep1", name: "Rep One", email: rep.email.toUpperCase() },
-      { key: "ghost", name: "Not in dialer", email: "ghost@nowhere.test" },
-    ];
+    const refused = await t.db.user.create({ data: { email: uniqueEmail("sosgone") } });
+    fake.reps.set(rep.email.toLowerCase(), "rep1");
+    fake.reps.set(refused.email.toLowerCase(), "gone");
+    fake.refused.add(refused.email.toLowerCase());
     const mobile = randomMobile();
     const leadId = `zl_${randomUUID().slice(0, 8)}`;
     const noPhoneId = `zl_${randomUUID().slice(0, 8)}`;
@@ -127,9 +135,11 @@ describe("Sales OS sync", () => {
     const s1 = await loop.runOnce();
     expect(s1.lastError).toBeNull();
     // The lead Sales OS can't return is skipped; the others still go through.
-    expect(s1.lastRun).toMatchObject({ openLeads: 4, imported: 1, noPhone: 1, failed: 1 });
+    // Only rep1's leads come back: the ghost rep isn't a dialer user and the refused (403) user is skipped.
+    expect(s1.lastRun).toMatchObject({ openLeads: 3, imported: 1, noPhone: 1, failed: 1 });
     expect(s1.reps.find((r) => r.key === "rep1")?.userId).toBe(rep.id);
-    expect(s1.reps.find((r) => r.key === "ghost")?.userId).toBeNull();
+    expect(s1.reps.some((r) => r.key === "gone" || r.key === "ghost")).toBe(false);
+    expect(new Set(fake.actAs)).toEqual(new Set([rep.email]));
 
     const contact = await t.db.contact.findUniqueOrThrow({ where: { phoneE164: `+91${mobile}` } });
     expect(contact).toMatchObject({ ownerId: rep.id, name: "Raj Mehta", company: "Acme Pvt Ltd", source: SALES_OS_SOURCE });

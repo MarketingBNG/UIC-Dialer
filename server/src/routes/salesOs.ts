@@ -1,12 +1,12 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireSession } from "../auth/guards.js";
-import { HttpError, type Deps } from "../context.js";
+import { HttpError, currentUser, type Deps } from "../context.js";
 import { audit } from "../audit.js";
 import { applyPatch, saveGroup, storedGroup } from "../adminSettings/index.js";
 import { SalesOsSettings, getSalesOsSettings, maskSalesOs } from "../adminSettings/salesOs.js";
 import { SalesOsClient, SalesOsError } from "../salesos/client.js";
-import { SALES_OS_SOURCE, SalesOsLoop, matchReps } from "../salesos/sync.js";
+import { SALES_OS_SOURCE, SalesOsLoop, repsAndOpenLeads } from "../salesos/sync.js";
 
 /** Settings > Sales OS (ADMIN): the link, a connection test, the sync status and "Sync now". */
 export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
@@ -53,17 +53,22 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /** Checks the address and key (and the key's role), and lists how Sales OS reps match dialer users. Spends nothing. */
-  app.post("/api/settings/salesos/test", admins, async () => {
+  app.post("/api/settings/salesos/test", admins, async (req) => {
     const s = await getSalesOsSettings(deps.db, { fresh: true });
     if (!s.baseUrl || !s.apiKey) throw new HttpError(400, "Add the Sales OS address and API key first");
     const client = new SalesOsClient({ baseUrl: s.baseUrl, apiKey: s.apiKey });
     try {
-      const me = await client.me();
-      if (me.role !== "manager" && me.role !== "ops_admin") {
-        return { ok: false, message: `This key has the ${me.role} role. Create a manager key in Sales OS (Admin > API keys).`, reps: [] };
+      // As the admin. A 400 act_as_required also shows the key is valid.
+      const email = currentUser(req).email;
+      let as = "";
+      try {
+        const me = await client.me(email);
+        as = ` as ${me.email ?? email}`;
+      } catch (e) {
+        if (!(e instanceof SalesOsError && e.status === 400 && e.code === "act_as_required")) throw e;
       }
-      const reps = await matchReps(deps, await client.reps());
-      return { ok: true, message: `Connected (${me.role} key).`, reps };
+      const { reps } = await repsAndOpenLeads(deps, client);
+      return { ok: true, message: `Connected${as}. ${reps.length} rep${reps.length === 1 ? "" : "s"} found.`, reps };
     } catch (e) {
       if (e instanceof SalesOsError) return { ok: false, message: e.message, reps: [] };
       throw e;

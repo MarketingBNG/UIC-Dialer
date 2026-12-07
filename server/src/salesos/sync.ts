@@ -4,11 +4,11 @@ import { Prisma, type LeadSource } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
 import { assignLead, leadTokenHash } from "../leads/assign.js";
 import { getSalesOsSettings, type SalesOsSettings } from "../adminSettings/salesOs.js";
-import { SalesOsClient, SalesOsError, type SalesOsAssignment, type SalesOsLeadDetail, type SalesOsRep } from "./client.js";
+import { SalesOsClient, SalesOsError, type SalesOsAssignment, type SalesOsLeadDetail } from "./client.js";
 
 /** The dialer lead source that Sales OS leads are filed under (Settings > Lead sources lists it). */
 export const SALES_OS_SOURCE = "Sales OS";
-/** Sales OS allows 60 key calls a minute: stay well under it (board + reps + these). */
+/** The key allows 300 calls a minute (one /mine per active user + these); webhook pushes don't count. */
 const LEADS_PER_PASS = 25;
 const PUSHES_PER_PASS = 25;
 /** Calls older than this are not sent (the first run after switching on doesn't replay months of calls). */
@@ -59,20 +59,21 @@ export function researchNote(a: Pick<SalesOsAssignment, "tier" | "tierReason">, 
   return lines.join("\n").slice(0, 2000);
 }
 
-/** Sales OS reps matched to active dialer users by email (case-insensitive). */
-export async function matchReps(deps: Deps, reps: SalesOsRep[]): Promise<RepMatch[]> {
-  const emails = reps.map((r) => r.email?.trim().toLowerCase()).filter((e): e is string => !!e);
-  const users = emails.length
-    ? await deps.db.user.findMany({
-        where: { email: { in: emails, mode: "insensitive" }, active: true },
-        select: { id: true, email: true, name: true },
-      })
-    : [];
-  const byEmail = new Map(users.map((u) => [u.email.toLowerCase(), u]));
-  return reps.map((r) => {
-    const u = r.email ? byEmail.get(r.email.trim().toLowerCase()) : undefined;
-    return { key: r.key, name: r.name, email: r.email ?? null, userId: u?.id ?? null, userName: u?.name ?? null };
-  });
+/**
+ * Each active dialer user is asked for as themselves (GET /api/allocation/mine with x-act-as). Users Sales OS doesn't
+ * know as a rep (rep null) or refuses (403) are skipped; anything else (bad key, rate limit, outage) stops the pass.
+ */
+export async function repsAndOpenLeads(deps: Deps, client: SalesOsClient): Promise<{ reps: RepMatch[]; open: SalesOsAssignment[] }> {
+  const users = await deps.db.user.findMany({ where: { active: true }, select: { id: true, email: true, name: true }, orderBy: { email: "asc" } });
+  const reps: RepMatch[] = [];
+  const open: SalesOsAssignment[] = [];
+  for (const u of users) {
+    const m = await client.mine(u.email);
+    if (!m?.rep) continue;
+    reps.push({ key: m.rep, name: u.name ?? u.email, email: u.email, userId: u.id, userName: u.name });
+    for (const a of m.open ?? []) open.push({ ...a, rep: a.rep ?? m.rep });
+  }
+  return { reps, open };
 }
 
 /** The "Sales OS" lead source, created (inactive: it never takes webhook posts) on first use. */
@@ -96,6 +97,7 @@ export async function salesOsSource(deps: Deps): Promise<LeadSource> {
 async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssignment[], reps: RepMatch[], now: Date) {
   const out = { imported: 0, skipped: 0, noPhone: 0, failed: 0 };
   const repUser = new Map(reps.filter((r) => r.userId).map((r) => [r.key, r.userId!]));
+  const repEmail = new Map(reps.filter((r) => r.email).map((r) => [r.key, r.email!]));
   const mine = open.filter((a) => a.rep && repUser.has(a.rep));
   if (mine.length === 0) return out;
   const source = await salesOsSource(deps);
@@ -115,7 +117,7 @@ async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssig
     fetched++;
     let d: SalesOsLeadDetail;
     try {
-      d = await client.lead(a.leadId);
+      d = await client.lead(a.leadId, repEmail.get(a.rep!)!);
     } catch (e) {
       // Key or rate-limit trouble stops the pass; one bad lead (404, 5xx) is skipped and tried again next pass.
       if (!(e instanceof SalesOsError) || e.status === 401 || e.status === 403 || e.status === 429) throw e;
@@ -264,7 +266,7 @@ export class SalesOsLoop {
     };
     try {
       const client = this.client(s);
-      const reps = await matchReps(this.deps, await client.reps());
+      const { reps, open: allOpen } = await repsAndOpenLeads(this.deps, client);
       this.status.reps = reps;
       let open: SalesOsAssignment[] = [];
       let imp = { imported: 0, skipped: 0, noPhone: 0, failed: 0 };
@@ -272,7 +274,7 @@ export class SalesOsLoop {
       // Leads in and calls out fail separately: one never stops the other.
       if (s.importLeads) {
         try {
-          open = await client.openLeads();
+          open = allOpen;
           imp = await importLeads(this.deps, client, open, reps, now);
         } catch (e) {
           fail("Adding leads", e);

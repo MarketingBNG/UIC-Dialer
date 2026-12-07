@@ -1,7 +1,7 @@
 /**
- * Sales OS HTTP API (Lead-Enrichment repo, docs/api-contract.md), with a manager-role API key (x-api-key). The same
- * key signs calls sent back to its dialer webhook (a manager key is accepted there instead of the shared secret).
- * Only the fields the dialer uses are typed.
+ * Sales OS HTTP API (Lead-Enrichment repo, docs/api-contract.md "Connecting a dialer"). One Salesperson key with
+ * "Can act for any person" (x-api-key) acts for each rep by sending their email in x-act-as. The dialer webhook takes
+ * the same key with no x-act-as. The key allows 300 calls a minute; webhook calls don't count. Only used fields are typed.
  */
 
 const TIMEOUT_MS = 15_000;
@@ -63,6 +63,14 @@ export interface SalesOsLeadDetail {
   research?: { lastDone?: { data?: SalesOsResearch | null } | null } | null;
 }
 
+/** GET /api/allocation/mine for one person. rep is null when they aren't a Sales OS rep. */
+export interface SalesOsMine {
+  rep: string | null;
+  open?: SalesOsAssignment[];
+  callbacks?: unknown[];
+  outcomePending?: unknown[];
+}
+
 export interface DialerCallPush {
   callId: string;
   /** Sales OS lead id when the dialer knows it; else Sales OS matches the phone to an allocated lead. */
@@ -105,9 +113,10 @@ export class SalesOsClient {
       const code = typeof j.error === "string" ? j.error : typeof j.code === "string" ? j.code : null;
       const plain =
         res.status === 401 ? "Sales OS refused the API key (wrong, revoked or expired)" :
-        res.status === 403 ? "The Sales OS key is not allowed to do this (it needs the manager role)" :
         res.status === 429 ? "Sales OS rate limit reached; trying again later" :
-        typeof j.message === "string" ? j.message : `Sales OS answered ${res.status}`;
+        typeof j.message === "string" ? j.message :
+        res.status === 403 ? `Sales OS refused this (${code ?? "forbidden"})` :
+        `Sales OS answered ${res.status}`;
       throw new SalesOsError(plain, res.status, code);
     }
     return json as T;
@@ -117,24 +126,28 @@ export class SalesOsClient {
     return { "x-api-key": this.o.apiKey };
   }
 
-  me() {
-    return this.call<{ id: string; role: string; email?: string | null }>("GET", "/api/me", this.keyHeader);
+  /** Key header plus x-act-as: the call is made as that person. */
+  private as(email: string) {
+    return { ...this.keyHeader, "x-act-as": email };
   }
 
-  /** Reps with their emails (manager key). */
-  async reps(): Promise<SalesOsRep[]> {
-    const cfg = await this.call<{ reps?: SalesOsRep[] }>("GET", "/api/allocation/config", this.keyHeader);
-    return cfg.reps ?? [];
+  me(actAs: string) {
+    return this.call<{ id: string; role: string; email?: string | null }>("GET", "/api/me", this.as(actAs));
   }
 
-  /** Every rep's open (not yet called) leads (manager key). */
-  async openLeads(): Promise<SalesOsAssignment[]> {
-    const b = await this.call<{ open?: SalesOsAssignment[] }>("GET", "/api/allocation/board", this.keyHeader);
-    return b.open ?? [];
+  /** One person's Sales OS rep key and open leads; null when Sales OS refuses them (403: removed, other domain). */
+  async mine(email: string): Promise<SalesOsMine | null> {
+    try {
+      return await this.call<SalesOsMine>("GET", "/api/allocation/mine", this.as(email));
+    } catch (e) {
+      if (e instanceof SalesOsError && e.status === 403) return null;
+      throw e;
+    }
   }
 
-  lead(id: string) {
-    return this.call<SalesOsLeadDetail>("GET", `/api/leads/${encodeURIComponent(id)}`, this.keyHeader);
+  /** A lead, read as the rep it belongs to. */
+  lead(id: string, actAs: string) {
+    return this.call<SalesOsLeadDetail>("GET", `/api/leads/${encodeURIComponent(id)}`, this.as(actAs));
   }
 
   /** A dialer call; resolves to the Sales OS lead id, or null when Sales OS has no allocated lead with that number. */
