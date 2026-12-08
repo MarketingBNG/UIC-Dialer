@@ -21,4 +21,11 @@ class NetworkErrorTest {
         assertFalse(isNetworkError(IOException("Failed to instantiate extractor.")))
         assertFalse(isNetworkError(IOException("read failed: EIO (I/O error)")))
     }
+
+    @Test fun wrongFileSizeIsNotNetwork() {
+        // A file longer than the size stored for it: retried as "network trouble" it blocked every later file.
+        assertFalse(isNetworkError(java.net.ProtocolException("expected 17449 bytes but received 24576")))
+        assertFalse(isNetworkError(IOException("wrapped", java.net.ProtocolException("expected 17449 bytes but received 24576"))))
+        assertTrue(isNetworkError(java.net.ProtocolException("unexpected end of stream")))
+    }
 }

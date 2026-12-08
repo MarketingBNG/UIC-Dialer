@@ -114,14 +114,16 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
     }
 
     /** Hash and store it; files that vanished are marked SKIPPED. */
-    /** False (and the row SKIPPED) when the file was deleted or can no longer be read. */
-    private suspend fun stillReadable(r: RecordingEntity, uri: Uri): Boolean = try {
-        context.contentResolver.openFileDescriptor(uri, "r")?.close() ?: throw FileNotFoundException()
-        true
+    /**
+     * The file's size on disk now (-1 when Android can't tell); null (and the row SKIPPED) when the file was
+     * deleted or can no longer be read.
+     */
+    private suspend fun sizeNow(r: RecordingEntity, uri: Uri): Long? = try {
+        (context.contentResolver.openFileDescriptor(uri, "r") ?: throw FileNotFoundException()).use { it.statSize }
     } catch (e: FileNotFoundException) {
-        dao.setStatus(r.id, RecordingStatus.SKIPPED, "File missing"); false
+        dao.setStatus(r.id, RecordingStatus.SKIPPED, "File missing"); null
     } catch (e: SecurityException) {
-        dao.setStatus(r.id, RecordingStatus.SKIPPED, "No access"); false
+        dao.setStatus(r.id, RecordingStatus.SKIPPED, "No access"); null
     }
 
     private suspend fun hash(r: RecordingEntity): String? = try {
@@ -178,11 +180,16 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
         }
         // No hash: the file was skipped (missing, no access) or failed to read (attempt counted). FILE_FAILED keeps a
         // failed one out of the rest of this run instead of burning all its attempts in a few seconds.
-        val sha = r.sha256 ?: hash(r) ?: return UploadOutcome.FILE_FAILED
         val uri = Uri.parse(r.uri)
-        // The hash may be from an earlier run: check the file is still there before registering the call, or a
-        // deleted recording leaves an empty "waiting for upload" call on the server.
-        if (!stillReadable(r, uri)) return UploadOutcome.DONE
+        // Check the file is still there before registering the call, or a deleted recording leaves an empty
+        // "waiting for upload" call on the server.
+        val onDisk = sizeNow(r, uri) ?: return UploadOutcome.DONE
+        // The size stored at scan time (from Android's media index) can be wrong or out of date. Sending it as the
+        // upload's length failed every time ("expected 17449 bytes but received 24576"), so use the real size, and
+        // hash again because a stored hash may be of the shorter file.
+        val resized = onDisk > 0 && onDisk != r.size
+        val size = if (resized) onDisk.also { dao.setSize(r.id, it) } else r.size
+        val sha = (if (resized) null else r.sha256) ?: hash(r) ?: return UploadOutcome.FILE_FAILED
         val mime = AudioMime.normalize(r.mimeType, r.displayName)
         val dir = File(context.cacheDir, "upload").apply { mkdirs() }
         val tmp = dir.resolve("${r.id}.m4a")
@@ -209,15 +216,15 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
                 if (!reused) { tmp.delete(); tmpSha.delete() } // leftovers of an interrupted encode
                 val compressed = reused || (
                     (cfg.compressAudio || mime == null) &&
-                        (mime == null || Compressor.worthCompressing(r.size, r.durationS)) &&
-                        Compressor(context).compress(uri, tmp) && tmp.length() < r.size
+                        (mime == null || Compressor.worthCompressing(size, r.durationS)) &&
+                        Compressor(context).compress(uri, tmp) && tmp.length() < size
                     ).also { ok -> if (ok) tmpSha.writeText(Hasher.sha256(tmp)) }
                 when {
                     compressed -> sendResumable(created.callId, tmpSha.readText(), tmp.length()) { off ->
                         ApiClient.fileBody(tmp, Compressor.OUTPUT_MIME, off)
                     }
-                    mime != null -> sendResumable(created.callId, sha, r.size) { off ->
-                        ApiClient.contentUriBody(context.contentResolver, uri, mime, r.size, off)
+                    mime != null -> sendResumable(created.callId, sha, size) { off ->
+                        ApiClient.contentUriBody(context.contentResolver, uri, mime, size, off)
                     }
                     else -> { dao.setStatus(r.id, RecordingStatus.SKIPPED, "Unsupported audio format"); return UploadOutcome.DONE }
                 }
@@ -296,10 +303,17 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
     }
 }
 
+/** OkHttp's error for a request body longer than its declared length. */
+internal fun isSizeMismatch(message: String?): Boolean =
+    message != null && Regex("^expected [0-9]+ bytes but received [0-9]+").containsMatchIn(message)
+
 /** True for connection-level failures (no network, timeout, TLS, dropped connection), not for file read errors. */
 internal fun isNetworkError(e: Throwable): Boolean {
     var t: Throwable? = e
     while (t != null) {
+        // The file is not the size we said we would send: this file's problem. Counted as network trouble it was
+        // retried first on every run and ended the run each time, so nothing behind it ever uploaded.
+        if (t is java.net.ProtocolException && isSizeMismatch(t.message)) return false
         if (t is java.net.SocketException || t is java.net.SocketTimeoutException || t is java.net.UnknownHostException ||
             t is java.net.ConnectException || t is java.net.NoRouteToHostException || t is javax.net.ssl.SSLException ||
             t is java.net.ProtocolException || t is java.io.InterruptedIOException ||

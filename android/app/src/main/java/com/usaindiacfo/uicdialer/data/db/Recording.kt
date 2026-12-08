@@ -91,6 +91,10 @@ interface RecordingDao {
     @Query("UPDATE recordings SET sha256 = :sha256, updatedAt = :now WHERE id = :id")
     suspend fun setHash(id: Long, sha256: String, now: Long = System.currentTimeMillis())
 
+    /** The file is not the size recorded at scan time: store the real size and drop the hash (it is hashed again). */
+    @Query("UPDATE recordings SET size = :size, sha256 = NULL, updatedAt = :now WHERE id = :id")
+    suspend fun setSize(id: Long, size: Long, now: Long = System.currentTimeMillis())
+
     @Query("UPDATE recordings SET status = :status, lastError = :error, updatedAt = :now WHERE id = :id")
     suspend fun setStatus(id: Long, status: RecordingStatus, error: String? = null, now: Long = System.currentTimeMillis())
 
