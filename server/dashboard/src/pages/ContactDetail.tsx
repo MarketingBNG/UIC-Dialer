@@ -8,6 +8,7 @@ import { CallButton } from "../dialer";
 import { MessageCard } from "../components/MessageCard";
 import { OutcomeChip } from "../components/Outcomes";
 import { NextCallBrief } from "../components/NextCallBrief";
+import { SalesOsResearchPanel } from "../components/SalesOsResearch";
 import { CrmSyncLine, LeadFields, sameTags } from "../components/LeadFields";
 import { ArrowLeft, Ban, CalendarClock, MessageCircle, Pencil, Save, StickyNote, Undo2 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -89,6 +90,7 @@ export function ContactDetailPage() {
         </div>
         <div id="message-card" className="space-y-2">
           <NextCallBrief contactId={contact.id} />
+          {detail.data?.salesOs?.text && <SalesOsResearchPanel research={detail.data.salesOs} />}
           <LeadCard key={JSON.stringify([contact.leadStatus, contact.tags])} contact={contact} />
           <MessageCard contact={contact} />
           {contact.source && (

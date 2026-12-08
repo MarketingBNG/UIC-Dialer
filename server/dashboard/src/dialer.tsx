@@ -6,6 +6,7 @@ import { LeadFields, sameTags } from "./components/LeadFields";
 import { dialOnPhone } from "./remoteDial";
 import { RING_EVENT } from "./components/IncomingCall";
 import { NextCallBrief } from "./components/NextCallBrief";
+import { ContactSalesOsResearch } from "./components/SalesOsResearch";
 import { fromLocalInput } from "./format";
 import { OutcomeButtons, datePrompt, quickPicks, useOutcomes } from "./components/Outcomes";
 import { AlertTriangle, CalendarClock, Check, ClipboardCheck, Phone, PhoneCall, ShieldAlert } from "lucide-react";
@@ -358,8 +359,9 @@ function CallBarBrief({ phone }: { phone: string }) {
         {open ? "Hide plan" : "Show next call plan"}
       </button>
       {open && (
-        <div className="mt-1 max-h-[40vh] overflow-y-auto">
+        <div className="mt-1 max-h-[40vh] space-y-2 overflow-y-auto">
           <NextCallBrief contactId={contact.data.id} compact />
+          <ContactSalesOsResearch contactId={contact.data.id} />
         </div>
       )}
     </div>

@@ -492,7 +492,18 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
         }),
     ];
     items.sort((a, b) => b.at.getTime() - a.at.getTime());
-    return { contact: await contactDtoOf(deps.db, contact), timeline: items.slice(0, TIMELINE_MAX).map(({ at: _at, ...rest }) => rest) };
+    return {
+      contact: await contactDtoOf(deps.db, contact),
+      timeline: items.slice(0, TIMELINE_MAX).map(({ at: _at, ...rest }) => rest),
+      // Sales OS research filed with the lead (the desktop shows it in full).
+      salesOs: (await salesOsResearch(deps.db, [contact.id])).get(contact.id) ?? null,
+    };
+  });
+
+  /** Sales OS research for one contact the viewer may see (desktop caller card and call bar); null when none. */
+  app.get("/api/contacts/:id/sales-os", anyone, async (req) => {
+    const contact = await findContact({ AND: [{ id: idParam(req) }, contactScope(currentUser(req))] });
+    return { salesOs: (await salesOsResearch(deps.db, [contact.id])).get(contact.id) ?? null };
   });
 
   app.patch("/api/contacts/:id", anyone, async (req) => {

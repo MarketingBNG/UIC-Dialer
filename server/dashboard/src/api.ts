@@ -507,9 +507,17 @@ export type TimelineItem =
       hasAudio: boolean;
       summary: string | null;
     };
+/** Research Sales OS filed with a lead (server/src/salesos/research.ts). */
+export interface SalesOsResearch {
+  leadId: string | null;
+  tier: string | null;
+  text: string;
+}
 export interface ContactDetail {
   contact: Contact;
   timeline: TimelineItem[];
+  /** Missing on older servers; null when the contact is not a Sales OS lead. */
+  salesOs?: SalesOsResearch | null;
 }
 export interface ContactPatch {
   name?: string | null;

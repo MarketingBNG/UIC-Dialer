@@ -396,3 +396,31 @@ describe("Sales OS research on the phone", () => {
     expect(byPhone.salesOs.text).toContain("Say: Saw your US launch.");
   });
 });
+
+describe("Sales OS research on the desktop", () => {
+  it("contact page and /sales-os return the research to the owner, not to another rep", async () => {
+    await saveSalesOsSettings(t.db, { ...defaultsSalesOs(), enabled: true, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234" });
+    const email = uniqueEmail("sosdesk");
+    await t.db.user.create({ data: { email, name: "Desk Rep" } });
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "rdk", name: "Desk", email }];
+    const mobile = randomMobile();
+    const leadId = `zl_${randomUUID().slice(0, 8)}`;
+    fake.leads.set(leadId, { lead: { id: leadId, lastName: "Desk", phone: `+91${mobile}` }, research: { lastDone: { data: { outreach: { openingLine: "Hello Texas." } } } } });
+    fake.open = [{ leadId, tier: "B", rep: "rdk", assignedAt: new Date().toISOString() }];
+    await new SalesOsLoop(deps(), { clientFor: () => fake.asClient() }).runOnce();
+    const contact = await t.db.contact.findUniqueOrThrow({ where: { phoneE164: `+91${mobile}` } });
+
+    const mine = await t.sessionFor(email);
+    const page = (await t.app.inject({ method: "GET", url: `/api/contacts/${contact.id}`, headers: mine })).json();
+    expect(page.salesOs).toMatchObject({ leadId, tier: "B" });
+    expect(page.salesOs.text).toContain("Say: Hello Texas.");
+    const one = (await t.app.inject({ method: "GET", url: `/api/contacts/${contact.id}/sales-os`, headers: mine })).json();
+    expect(one.salesOs.text).toBe(page.salesOs.text);
+
+    const otherEmail = uniqueEmail("sosother");
+    await t.db.user.create({ data: { email: otherEmail } });
+    const other = await t.app.inject({ method: "GET", url: `/api/contacts/${contact.id}/sales-os`, headers: await t.sessionFor(otherEmail) });
+    expect(other.statusCode).toBe(404);
+  });
+});

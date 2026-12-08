@@ -7,6 +7,7 @@ import { useNavigate } from "react-router";
 import { BASE } from "@/lib/motion";
 import { api, type ContactPage } from "../api";
 import { CONTACT_STATUS_LABEL } from "../format";
+import { ContactSalesOsResearch } from "./SalesOsResearch";
 import { Button } from "@/components/ui/button";
 
 /** What the rep's phone reports (see server/src/realtime.ts, POST /v1/ringing). */
@@ -69,7 +70,7 @@ export function IncomingCall() {
           transition={BASE}
           role="status"
           aria-live="polite"
-          className="fixed right-4 top-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-lg border bg-background p-4 shadow-lg"
+          className="fixed right-4 top-4 z-50 flex max-h-[calc(100vh-2rem)] w-[30rem] max-w-[calc(100vw-2rem)] flex-col rounded-lg border bg-background p-4 shadow-lg"
         >
           <div className="flex items-start gap-3">
             <PhoneIncoming className={`mt-0.5 size-5 shrink-0 ${ring.state === "ringing" ? "animate-pulse text-success-text" : "text-muted-foreground"}`} />
@@ -90,11 +91,13 @@ export function IncomingCall() {
               <X className="size-4" />
             </Button>
           </div>
+          {/* The desktop has room: the full Sales OS research (scrolls when long). */}
+          {contact && <ContactSalesOsResearch contactId={contact.id} className="mt-3 min-h-0 overflow-y-auto" />}
           {contact && (
             <Button
               size="sm"
               variant="outline"
-              className="mt-3 w-full"
+              className="mt-3 w-full shrink-0"
               onClick={() => {
                 navigate(`/activity/contacts/${contact.id}`);
                 if (ring.state === "ended") setRing(null);
