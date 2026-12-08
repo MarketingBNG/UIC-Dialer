@@ -39,7 +39,7 @@ class AuthRepository(
             // Outcomes queued before a server-side session end are kept; send them only as the rep who logged them.
             val prefs = appContext.getSharedPreferences("activity_queue", Context.MODE_PRIVATE)
             val owner = prefs.getString(KEY_QUEUE_OWNER, null)
-            if (owner != null && owner != auth.user.id) {
+            if (owner != auth.user.id) { // also when no owner is on record: never send a queue as someone else
                 db.pendingActivities().deleteAll()
                 com.usaindiacfo.uicdialer.dialer.ContactCache(appContext).clear()
             }

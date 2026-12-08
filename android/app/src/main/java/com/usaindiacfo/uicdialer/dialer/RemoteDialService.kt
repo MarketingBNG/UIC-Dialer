@@ -166,10 +166,10 @@ class RemoteDialService : Service() {
                 seen.addLast(req.id)
                 while (seen.size > 20) seen.removeFirst()
             }
+            // Off on this phone, or the request waited too long (the phone was offline): no answer at all, so the
+            // laptop times out and dials through Phone Link. An error answer would stop it from doing that.
+            if (!isEnabled(app) || System.currentTimeMillis() - req.at > MAX_AGE_MS) return
             val error = when {
-                !isEnabled(app) -> "Calls from PC is turned off on the phone"
-                // Waited too long (the phone was offline): the laptop has fallen back to Phone Link.
-                System.currentTimeMillis() - req.at > MAX_AGE_MS -> "the request reached the phone too late"
                 onCall(app) -> "the phone is already on a call"
                 else -> placeCall(app, req.phone)
             }

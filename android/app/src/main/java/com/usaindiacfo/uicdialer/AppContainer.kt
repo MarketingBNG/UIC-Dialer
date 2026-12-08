@@ -62,7 +62,12 @@ class AppContainer(private val context: Context) {
             val now = u != null
             if (now == signedIn) return@collect
             signedIn = now
-            if (now) com.usaindiacfo.uicdialer.reminders.Reminders.init(context)
+            if (now) {
+                com.usaindiacfo.uicdialer.reminders.Reminders.init(context)
+                com.usaindiacfo.uicdialer.reminders.Notifications.cancel(context, com.usaindiacfo.uicdialer.reminders.Notifications.SIGNED_OUT_ID)
+                // Sign-out stops "Calls from PC"; without this it stayed off until the app was opened again.
+                com.usaindiacfo.uicdialer.dialer.RemoteDialService.startIfEnabled(context)
+            }
             else {
                 com.usaindiacfo.uicdialer.reminders.Reminders.clearSession(context)
                 // "Ready for calls from your PC" must not stay up while nobody is signed in.

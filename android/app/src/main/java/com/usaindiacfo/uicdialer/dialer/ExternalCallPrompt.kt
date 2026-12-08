@@ -16,6 +16,7 @@ import java.util.UUID
 object ExternalCallPrompt {
     private const val RECENT_MS = 15 * 60_000L
     private const val NOTIF_ID = 9103
+    private const val PENDING_BLOCKS_MS = 10 * 60_000L
 
     /** The newest connected call (incoming or outgoing) in the last 15 minutes that wasn't dialled from the app. */
     fun pick(entries: List<CallLogEntry>, appDials: List<Pair<String, Long>>, lastAskedMs: Long, now: Long): CallLogEntry? =
@@ -29,9 +30,11 @@ object ExternalCallPrompt {
     fun run(context: Context) {
         if (!CallLogMatcher.hasPermission(context)) return
         val prefs = DialPrefs(context)
-        if (prefs.pending != null) return // an app dial is still waiting to be asked about
         val sp = context.getSharedPreferences("external_prompt", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
+        // An app dial is still waiting to be asked about. Only a recent one counts: an old one (the call never
+        // happened, or its outcome sheet was swiped away) used to switch these prompts off for up to 12 hours.
+        prefs.pending?.let { if (now - it.dialedAtMs in 0..PENDING_BLOCKS_MS) return }
         val entries = runCatching { CallLogMatcher.query(context, now - RECENT_MS, now) }.getOrNull() ?: return
         val call = pick(entries, prefs.recentAppDials, sp.getLong("last", 0), now) ?: return
         sp.edit().putLong("last", call.dateMs).apply()

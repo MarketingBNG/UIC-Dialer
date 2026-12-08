@@ -133,8 +133,12 @@ object AutoUpdate {
     }
 
     /** "Update ready - tap to install", opening [tap] (the system installer). */
-    fun notifyReady(context: Context, tap: Intent) {
+    fun notifyReady(context: Context, tap: Intent, versionCode: Int? = null) {
         val required = UpdateStatus.isRequired(context)
+        // Every check posts this again. Ring for a version once: alert-once alone rang again after a swipe.
+        val sp = context.getSharedPreferences("update_notify", Context.MODE_PRIVATE)
+        val quiet = versionCode != null && sp.getInt("rang", 0) == versionCode
+        if (versionCode != null) sp.edit().putInt("rang", versionCode).apply()
         if (Build.VERSION.SDK_INT >= 26) {
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CHANNEL, "App updates", NotificationManager.IMPORTANCE_DEFAULT)
@@ -150,7 +154,8 @@ object AutoUpdate {
             .setContentTitle(if (required) "Update required" else "Update ready")
             .setContentText("Tap to install the new version of UIC Dialer.")
             .setAutoCancel(true)
-            .setOnlyAlertOnce(true) // every check posts it again; ring once, not every few hours
+            .setOnlyAlertOnce(true)
+            .setSilent(quiet)
             .setOngoing(required)
             .setContentIntent(pending)
             .build()
@@ -198,14 +203,14 @@ class AutoUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWo
         when {
             !updater.canInstall() -> {
                 UpdateStatus.record(ctx, "$v ready, allow installs from this app")
-                AutoUpdate.notifyReady(ctx, ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return Result.success())
+                AutoUpdate.notifyReady(ctx, ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return Result.success(), latest.versionCode)
             }
             // Never installed in the background: every new build makes Play Protect ask anyway, and its box then
             // appeared out of nowhere (and came back on each try). The update is downloaded and waits for a tap on
             // the notification or the in-app banner, so the person sees what is being installed.
             else -> {
                 UpdateStatus.record(ctx, waiting)
-                AutoUpdate.notifyReady(ctx, AutoUpdate.viewIntent(ctx, apk))
+                AutoUpdate.notifyReady(ctx, AutoUpdate.viewIntent(ctx, apk), latest.versionCode)
             }
         }
         return Result.success()

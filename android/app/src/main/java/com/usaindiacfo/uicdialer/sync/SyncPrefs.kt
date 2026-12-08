@@ -42,13 +42,13 @@ class SyncPrefs(context: Context) {
         get() = prefs.getString(KEY_BACKLOG_FGS, null)
         set(v) = prefs.edit().apply { if (v == null) remove(KEY_BACKLOG_FGS) else putString(KEY_BACKLOG_FGS, v) }.apply()
 
-    /** Recording that last stopped an upload run with a server/network failure, and how many runs in a row. */
-    var blockerId: Long
-        get() = prefs.getLong("blocker_id", -1)
-        set(v) = prefs.edit().putLong("blocker_id", v).apply()
-    var blockerCount: Int
-        get() = prefs.getInt("blocker_count", 0)
-        set(v) = prefs.edit().putInt("blocker_count", v).apply()
+    /** Recording id to how many runs in a row it stopped with a server/network failure (newest last). */
+    var blockers: Map<Long, Int>
+        get() = prefs.getString("blockers", "").orEmpty().split(';').mapNotNull {
+            val (id, n) = it.split(':').takeIf { p -> p.size == 2 } ?: return@mapNotNull null
+            (id.toLongOrNull() ?: return@mapNotNull null) to (n.toIntOrNull() ?: return@mapNotNull null)
+        }.toMap()
+        set(v) = prefs.edit().putString("blockers", v.entries.joinToString(";") { "${it.key}:${it.value}" }).apply()
 
     /** App versionCode that last gave failed uploads a fresh set of attempts; 0 = never. */
     var failedRetriedForVersion: Int
