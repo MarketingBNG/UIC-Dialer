@@ -35,7 +35,8 @@ internal fun requiredOnLabel(iso: String?, zone: java.time.ZoneId = java.time.Zo
         ?.let { java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH).format(it.atZone(zone)) }
 
 internal const val PLAY_PROTECT_HINT =
-    "If Google Play Protect asks: tap Scan app (Try again if it fails), then Install. Do not tap \"Don't install\"."
+    "If Google Play Protect appears: tap \"Install anyway\", or \"Scan app\" (Try again if it fails) then Install. " +
+        "Do not tap OK or \"Don't install\"."
 
 /** Renders nothing unless a newer APK is published. Changing [checkKey] re-checks. */
 @Composable
