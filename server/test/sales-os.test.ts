@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { DEFAULT_SALES_OS_URL, saveSalesOsSettings, defaultsSalesOs } from "../src/adminSettings/salesOs.js";
+import { DEFAULT_SALES_OS_URL, saveSalesOsSettings, defaultsSalesOs, getSalesOsSettings } from "../src/adminSettings/salesOs.js";
 import { SalesOsError, type DialerCallPush, type SalesOsAssignment, type SalesOsClient, type SalesOsLeadDetail, type SalesOsRep } from "../src/salesos/client.js";
 import { SALES_OS_SOURCE, SalesOsLoop, researchNote } from "../src/salesos/sync.js";
 import type { Deps } from "../src/context.js";
@@ -344,5 +344,29 @@ describe("Sales OS event webhook", () => {
     const res = await post(token, { event: "closed", leadId });
     expect(res.statusCode).toBe(202);
     expect(await t.db.followUpTask.count({ where: { contactId: contact.id, state: "OPEN" } })).toBe(0);
+  });
+});
+
+describe("Sales OS leads switched off", () => {
+  it("hides Sales OS leads already on a rep's Today list, and shows them again when switched back on", async () => {
+    const { followUpsToday } = await import("../src/activity/followups.js");
+    await saveSalesOsSettings(t.db, { ...defaultsSalesOs(), enabled: true, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234" });
+    const rep = await t.db.user.create({ data: { email: uniqueEmail("soshide"), name: "Rep Hide" } });
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "rh", name: "Rep Hide", email: rep.email }];
+    const leadId = `zl_${randomUUID().slice(0, 8)}`;
+    fake.open = [{ leadId, tier: "A", rep: "rh", assignedAt: new Date().toISOString() }];
+    fake.leads.set(leadId, { lead: { id: leadId, firstName: "Hidden", lastName: "Lead", phone: `+91 ${randomMobile()}` }, research: null });
+    await new SalesOsLoop(deps(), { clientFor: () => fake.asClient() }).runOnce();
+    const names = async () => (await followUpsToday(deps(), rep.id, new Date(), { v2: true })).items.map((i) => i.name);
+    try {
+      expect(await names()).toContain("Hidden Lead");
+      await saveSalesOsSettings(t.db, { ...(await getSalesOsSettings(t.db, { fresh: true })), importLeads: false });
+      expect(await names()).not.toContain("Hidden Lead");
+      await saveSalesOsSettings(t.db, { ...(await getSalesOsSettings(t.db, { fresh: true })), importLeads: true });
+      expect(await names()).toContain("Hidden Lead");
+    } finally {
+      await saveSalesOsSettings(t.db, defaultsSalesOs());
+    }
   });
 });
