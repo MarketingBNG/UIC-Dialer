@@ -9,6 +9,8 @@ export const CrmSettings = z.object({
   dialerSettleMin: z.number().int().min(0).max(1440),
   // A transcribed call waits up to this long for its AI summary before the Note is sent.
   summaryWaitMin: z.number().int().min(0).max(240),
+  // Once a day, dialer contacts without a name take the name of the Zoho Contact / Lead with the same number.
+  fillNamesFromZoho: z.boolean(),
 });
 export type CrmSettings = z.infer<typeof CrmSettings>;
 
@@ -16,6 +18,7 @@ export const defaultsCrm = (env: Pick<Config, "ZOHO_CREATE_UNKNOWN_LEADS">): Crm
   createUnknownLeads: env.ZOHO_CREATE_UNKNOWN_LEADS,
   dialerSettleMin: 120,
   summaryWaitMin: 30,
+  fillNamesFromZoho: true,
 });
 
 export const getCrmSettings = (db: Tx, env: Pick<Config, "ZOHO_CREATE_UNKNOWN_LEADS">, opts?: GetOpts) =>

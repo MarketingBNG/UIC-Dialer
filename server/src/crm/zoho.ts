@@ -208,6 +208,18 @@ export class ZohoClient {
     return r?.data ?? [];
   }
 
+  /** Every record of a module, 200 at a time (page_token after the first 2,000), with only the given fields. */
+  async *allRecords(module: ZohoModule, fields: string[]): AsyncGenerator<ZohoRecord[]> {
+    let token: string | undefined;
+    for (let page = 0; page < 2000; page++) {
+      const q = `fields=${fields.join(",")}&per_page=200${token ? `&page_token=${encodeURIComponent(token)}` : `&page=1`}`;
+      const r = await this.request<{ data?: ZohoRecord[]; info?: { more_records?: boolean; next_page_token?: string | null } }>("GET", `${module}?${q}`);
+      yield r?.data ?? [];
+      token = r?.info?.next_page_token ?? undefined;
+      if (!r?.info?.more_records || !token) return;
+    }
+  }
+
   async activeUsers(): Promise<ZohoUser[]> {
     const users: ZohoUser[] = [];
     for (let page = 1; page <= 10; page++) {
