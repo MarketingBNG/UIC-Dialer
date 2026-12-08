@@ -309,6 +309,24 @@ export async function failJob(db: Db, jobId: string, workerId: string, error: st
   });
 }
 
+/**
+ * "Transcribe again" for a call whose transcription gave up (FAILED). There was no way back: one bad hour at the
+ * transcription service left those calls without a transcript for good. False when the call is not FAILED or its
+ * audio is gone.
+ */
+export async function retryTranscription(db: Db, callId: string): Promise<boolean> {
+  return db.$transaction(async (tx) => {
+    const call = await tx.call.findUnique({ where: { id: callId }, select: { status: true, filePath: true, audioDeletedAt: true, source: true } });
+    if (!call || call.status !== "FAILED" || !call.filePath || call.audioDeletedAt) return false;
+    const fresh = { status: "QUEUED" as const, attempts: 0, lastError: null, externalRef: null, lockedAt: null, lockedBy: null, runAfter: new Date(), finishedAt: null };
+    const old = await tx.job.findFirst({ where: { callId, kind: "transcribe" }, orderBy: { createdAt: "desc" }, select: { id: true } });
+    if (old) await tx.job.update({ where: { id: old.id }, data: fresh });
+    else await tx.job.create({ data: { callId } });
+    await tx.call.update({ where: { id: callId }, data: { status: "UPLOADED" } });
+    return true;
+  });
+}
+
 // ---- Compression (Milestone 2b) ------------------------------------------
 
 type Tx = Parameters<Parameters<Db["$transaction"]>[0]>[0];

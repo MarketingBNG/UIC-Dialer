@@ -109,6 +109,14 @@ export function CallDetailPage() {
     },
   });
 
+  const again = useMutation({
+    mutationFn: () => api<{ ok: boolean }>(`/api/calls/${id}/retranscribe`, { method: "POST" }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["call", id] });
+      void qc.invalidateQueries({ queryKey: ["calls"] });
+    },
+  });
+
   /** Seek and play. Before metadata loads (iOS Safari), seek once it arrives. */
   const playFrom = (ms: number) => {
     const a = audioRef.current;
@@ -199,6 +207,11 @@ export function CallDetailPage() {
                     <a href={`/api/calls/${c.id}/audio?download=1`} download>
                       <Download /> Download recording
                     </a>
+                  </DropdownMenuItem>
+                )}
+                {canDelete && hasAudio && c.status === "FAILED" && (
+                  <DropdownMenuItem disabled={again.isPending} onSelect={() => again.mutate()}>
+                    <RefreshCw /> Transcribe again
                   </DropdownMenuItem>
                 )}
                 {canDelete && (

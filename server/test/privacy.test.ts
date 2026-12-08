@@ -7,7 +7,7 @@ import { hashKey, numberKey, parseClientCsv } from "../src/privacy/clientNumbers
 import { claimRetentionRun, retentionCutoff, runRetention } from "../src/privacy/retention.js";
 import { DEFAULT_PRIVACY_SETTINGS, getPrivacySettings, savePrivacySettings } from "../src/privacy/settings.js";
 import { WindowLimiter } from "../src/privacy/uploadLimit.js";
-import { failJob } from "../src/jobs/queue.js";
+import { failJob, retryTranscription } from "../src/jobs/queue.js";
 import { setupTestApp, sha256, uniqueEmail } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof setupTestApp>>;
@@ -209,6 +209,22 @@ describe("retention", () => {
     expect(await failJob(t.db, job.id, "w1", "No audio", true)).toBe(true);
     expect((await t.db.job.findUniqueOrThrow({ where: { id: job.id } })).status).toBe("FAILED");
     expect((await t.db.call.findUniqueOrThrow({ where: { id: call.id } })).status).toBe("TRANSCRIBED");
+  });
+
+  it("a call whose transcription gave up can be transcribed again, but only with its audio", async () => {
+    const { call } = await storedCall(new Date());
+    await t.db.job.deleteMany({ where: { callId: call.id } });
+    expect(await retryTranscription(t.db, call.id)).toBe(false); // not FAILED
+    const job = await t.db.job.create({ data: { callId: call.id, kind: "transcribe", status: "RUNNING", lockedBy: "w1", attempts: 5 } });
+    expect(await failJob(t.db, job.id, "w1", "service down", true)).toBe(true);
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: call.id } })).status).toBe("FAILED");
+    expect(await retryTranscription(t.db, call.id)).toBe(true);
+    const again = await t.db.job.findUniqueOrThrow({ where: { id: job.id } });
+    expect([again.status, again.attempts, again.lastError]).toEqual(["QUEUED", 0, null]);
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: call.id } })).status).toBe("UPLOADED");
+    expect(await retryTranscription(t.db, call.id)).toBe(false); // already queued
+    await t.db.call.update({ where: { id: call.id }, data: { status: "FAILED", audioDeletedAt: new Date() } });
+    expect(await retryTranscription(t.db, call.id)).toBe(false); // audio gone
   });
 });
 

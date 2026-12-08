@@ -9,7 +9,7 @@ import { bucketName, callsWithoutRecordings, fewRecordings, isThrottled } from "
 import { callArrivals, countBefore, phoneProblems, readDiag, shownToday } from "../devices/problems.js";
 import { fromNumbers, isNewSim, setSimNumber } from "../devices/sims.js";
 import { firefliesUsage } from "../fireflies/budget.js";
-import { compressionStats, queueCompressionBackfill, queueSummaryBackfill, queueTranslationBackfill } from "../jobs/queue.js";
+import { compressionStats, queueCompressionBackfill, queueSummaryBackfill, queueTranslationBackfill, retryTranscription } from "../jobs/queue.js";
 import { BOM, CSV_HEADER, csvLines } from "../calls/export.js";
 import { activeCliqUrl, getAlertSettings } from "../adminSettings/alerts.js";
 import { getCallingSettings } from "../adminSettings/calling.js";
@@ -425,6 +425,14 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     await deps.db.call.delete({ where: { id: call.id } });
     await audit(req, "DELETE", undefined, { callId: call.id, userId: call.userId, startedAt: call.startedAt });
     return reply.code(204).send();
+  });
+
+  /** Transcribe again: for a call whose transcription gave up after its retries. */
+  app.post("/api/calls/:id/retranscribe", admins, async (req) => {
+    const id = idParam(req);
+    if (!(await retryTranscription(deps.db, id))) throw new HttpError(409, "Only a failed call that still has its recording can be transcribed again");
+    await audit(req, "SETTINGS_CHANGE", id, { retranscribe: true });
+    return { ok: true };
   });
 
   // ---- Users & devices --------------------------------------------------
