@@ -72,6 +72,8 @@ object Dialer {
         if (n.isEmpty()) return null
         val prefs = DialPrefs(context)
         val now = System.currentTimeMillis()
+        // A second tap on Call before the call screen covers the app: the call is already on its way.
+        prefs.pending?.let { if (it.number == n && now - it.dialedAtMs in 0..3_000) return it.clientId }
         val clientId = UUID.randomUUID().toString()
         prefs.pending = PendingDial(n, now, clientId, callListItemId)
         prefs.addAppDial(n, now)

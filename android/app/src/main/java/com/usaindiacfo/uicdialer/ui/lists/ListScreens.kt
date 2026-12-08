@@ -47,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -231,12 +232,19 @@ private fun NextUpCard(
     val ct = item.contact
     // 5 s countdown before auto-dialling the next contact; restarts per contact, stops on Cancel/Skip.
     var secondsLeft by remember(item.id, autoDial) { mutableIntStateOf(AUTO_DIAL_SECONDS) }
-    LaunchedEffect(item.id, autoDial, waiting) {
-        if (!autoDial || waiting) return@LaunchedEffect
-        while (secondsLeft > 0) { delay(1000); secondsLeft-- }
-        // Clear the flag first so a blocked dial (DNC prompt, no permission) doesn't leave "in 0s" on screen.
-        onCancelAutoDial()
-        onCall()
+    // Counts down only while this screen is in front and no outcome or message sheet is open: it used to dial the
+    // next contact while the rep was still writing the follow-up message, or after they had left the app.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val sheetOpen by com.usaindiacfo.uicdialer.ui.dialer.OutcomeUi.open.collectAsStateWithLifecycle()
+    LaunchedEffect(item.id, autoDial, waiting, sheetOpen) {
+        if (!autoDial || waiting || sheetOpen) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            secondsLeft = AUTO_DIAL_SECONDS // leaving and coming back starts the count again
+            while (secondsLeft > 0) { delay(1000); secondsLeft-- }
+            // Clear the flag first so a blocked dial (DNC prompt, no permission) doesn't leave "in 0s" on screen.
+            onCancelAutoDial()
+            onCall()
+        }
     }
     Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {

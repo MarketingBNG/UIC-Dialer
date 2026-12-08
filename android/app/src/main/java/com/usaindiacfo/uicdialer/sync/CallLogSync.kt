@@ -163,7 +163,13 @@ class CallLogWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         val ctx = applicationContext
         if (inputData.getBoolean(KEY_TRIGGER, false)) {
             SyncScheduler.enqueueCallLogTrigger(ctx, ExistingWorkPolicy.APPEND_OR_REPLACE)
-            if (ctx.container.tokenStore.user.value != null) SyncScheduler.enqueueCallLogSync(ctx)
+            if (ctx.container.tokenStore.user.value != null) {
+                SyncScheduler.enqueueCallLogSync(ctx)
+                // A recorder folder the rep picked by hand is not in Android's media index, so a new file there
+                // triggers nothing: those recordings waited for the 12-hourly sweep. The call log changing means a
+                // call just ended, so look for its recording shortly.
+                if (SyncPrefs(ctx).safTreeUri != null) SyncScheduler.scheduleRecheck(ctx)
+            }
             return Result.success()
         }
         if (ctx.container.tokenStore.user.value == null) return Result.success()

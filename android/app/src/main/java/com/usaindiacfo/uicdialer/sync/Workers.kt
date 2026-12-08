@@ -261,6 +261,8 @@ class ResumeWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val ctx = applicationContext
         if (!ctx.signedIn) return Result.success()
         val c = ctx.container
+        // "Calls from PC" killed by a battery saver used to stay off until the app was opened again.
+        runCatching { com.usaindiacfo.uicdialer.dialer.RemoteDialService.startIfEnabled(ctx) }
         if (c.db.recordings().nextPending(RecordingSource.LIVE, 1).isNotEmpty()) {
             val cfg = c.deviceConfigRepository.current()
             SyncScheduler.restartIfWaiting(ctx, SyncScheduler.UPLOAD) { SyncScheduler.enqueueUpload(ctx, cfg, it) }

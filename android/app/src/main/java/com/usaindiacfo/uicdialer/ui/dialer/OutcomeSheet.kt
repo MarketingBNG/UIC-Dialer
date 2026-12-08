@@ -70,6 +70,11 @@ private data class OutcomeAsk(
     val contactKnown: Boolean = true,
 )
 
+/** True while the outcome sheet (or the message picker after it) is on screen; the call-list auto-dial waits for it. */
+object OutcomeUi {
+    val open = kotlinx.coroutines.flow.MutableStateFlow(false)
+}
+
 /**
  * Lives in AppNavigation, above every screen: when the app resumes with a pending dial, reads the call log
  * and asks for the outcome. Saving queues a CALL activity (idempotent by the dial's clientId).
@@ -113,6 +118,7 @@ fun PendingDialHost() {
         ask = OutcomeAsk(dial, entry?.durationS, entry?.dateMs, lookup?.contact, contactKnown = lookup != null)
     }
 
+    androidx.compose.runtime.SideEffect { OutcomeUi.open.value = ask != null }
     ask?.let { a ->
         OutcomeSheet(a, onDone = { ask = null })
     }

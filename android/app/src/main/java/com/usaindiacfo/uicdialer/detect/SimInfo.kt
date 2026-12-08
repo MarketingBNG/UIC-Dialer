@@ -97,5 +97,7 @@ object SimInfo {
     }
 
     fun reports(context: Context): List<SimReport> =
-        active(context).map { SimReport(key = it.key, slot = it.slot, carrier = it.carrier, number = it.number) }
+        // Kept within what the server accepts: one value outside it (slot -1 for a remote SIM, a very long carrier
+        // name) got every heartbeat refused, and the phone then looked offline on the Health page.
+        active(context).map { SimReport(key = it.key.take(100), slot = it.slot.takeIf { s -> s in 0..8 }, carrier = it.carrier?.take(100), number = it.number?.take(40)) }
 }

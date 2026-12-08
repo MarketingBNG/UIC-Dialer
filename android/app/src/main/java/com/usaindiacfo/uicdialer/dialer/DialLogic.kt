@@ -73,7 +73,11 @@ object DialLogic {
 
     /** What a typed or pasted number keeps: digits, plus a leading + if it had one. */
     fun cleanNumber(raw: String): String {
-        val t = raw.trim()
+        var t = raw.trim()
+        // "022 1234 5678,,101" or "98765 43210 ext 12": stop at the pause/extension. Gluing those digits on dialled
+        // a different number (and the do-not-call check looked at the wrong last 10 digits).
+        val cut = t.indexOfFirst { it == ',' || it == ';' || it.isLetter() }
+        if (cut > 0 && t.take(cut).count { it.isDigit() } >= 6) t = t.take(cut)
         val digits = t.filter { it.isDigit() }
         return if (t.startsWith("+") && digits.isNotEmpty()) "+$digits" else digits
     }

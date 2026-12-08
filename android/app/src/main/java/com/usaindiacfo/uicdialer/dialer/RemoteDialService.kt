@@ -197,7 +197,20 @@ class RemoteDialService : Service() {
             return try {
                 // Telecom places the call itself (no screen of ours), so this works with the phone locked in a pocket.
                 // The phone's own dialer runs the call, so its recorder and our upload keep working.
-                context.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", n, null), android.os.Bundle())
+                val telecom = context.getSystemService(TelecomManager::class.java)
+                val extras = android.os.Bundle()
+                // Two SIMs and no default for calls: Android would show a "Call with" chooser on a phone nobody is
+                // looking at, while the laptop is told the call was placed. Use the SIM last used for this number
+                // in the app, else the first one.
+                runCatching {
+                    if (telecom.getDefaultOutgoingPhoneAccount("tel") == null) {
+                        val sims = com.usaindiacfo.uicdialer.detect.SimInfo.callSims(context)
+                        val last = DialPrefs(context).lastSim(n)
+                        (sims.firstOrNull { it.handle.id == last } ?: sims.firstOrNull())
+                            ?.let { extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, it.handle) }
+                    }
+                }
+                telecom.placeCall(Uri.fromParts("tel", n, null), extras)
                 DialPrefs(context).addAppDial(n, System.currentTimeMillis())
                 null
             } catch (e: SecurityException) {
