@@ -68,6 +68,7 @@ export function SalesOsTab() {
 function useSave() {
   const qc = useQueryClient();
   return useMutation({
+    onError: (e: Error) => toast.error(e.message || "Something went wrong. Reload the page and try again."),
     mutationFn: (patch: Patch) => api<SalesOsView>("/api/settings/salesos", { method: "PUT", body: patch }),
     onSuccess: (data) => {
       qc.setQueryData(KEY, data);
@@ -90,6 +91,7 @@ function Form({ view }: { view: SalesOsView }) {
   const ready = !!s.baseUrl && s.apiKey.set;
 
   const test = useMutation({
+    onError: (e: Error) => toast.error(e.message || "Something went wrong. Reload the page and try again."),
     mutationFn: () => api<{ ok: boolean; message: string; reps: RepMatch[] }>("/api/settings/salesos/test", { method: "POST" }),
     onSuccess: (r) => {
       if (r.ok) toast.success(r.message);
@@ -189,6 +191,7 @@ function Form({ view }: { view: SalesOsView }) {
 function StatusCard({ view }: { view: SalesOsView }) {
   const qc = useQueryClient();
   const sync = useMutation({
+    onError: (e: Error) => toast.error(e.message || "Something went wrong. Reload the page and try again."),
     mutationFn: () => api<SalesOsView>("/api/settings/salesos/sync", { method: "POST" }),
     onSuccess: (data) => {
       qc.setQueryData(KEY, data);
@@ -262,6 +265,7 @@ function WebhookCard({ view }: { view: SalesOsView }) {
   const qc = useQueryClient();
   const [token, setToken] = useState<string | null>(null);
   const make = useMutation({
+    onError: (e: Error) => toast.error(e.message || "Something went wrong. Reload the page and try again."),
     mutationFn: () => api<{ token: string }>("/api/settings/salesos/webhook-token", { method: "POST" }),
     onSuccess: (r) => {
       setToken(r.token);
