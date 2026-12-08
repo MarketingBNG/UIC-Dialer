@@ -73,7 +73,10 @@ describe("refresh tokens", () => {
     const s = await t.loginDevice(email);
     const r1 = await t.app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: s.refreshToken } });
     expect(r1.statusCode).toBe(200);
-    const next = r1.json();
+    // The phone used the new token too, so both the old and the new one have moved on.
+    const used = await t.app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: r1.json().refreshToken } });
+    expect(used.statusCode).toBe(200);
+    const next = used.json();
 
     // Replaying the first token after the grace window = theft signal.
     await t.db.refreshToken.updateMany({
@@ -98,6 +101,33 @@ describe("refresh tokens", () => {
     expect(retry.statusCode).toBe(200);
     const r2 = await t.app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: retry.json().refreshToken } });
     expect(r2.statusCode).toBe(200);
+  });
+
+  it("a late retry of a rotated token whose replacement was never used (reply lost) keeps the rep signed in", async () => {
+    const email = uniqueEmail();
+    const s = await t.loginDevice(email);
+    const lost = await t.app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: s.refreshToken } });
+    expect(lost.statusCode).toBe(200); // the phone never saw this reply
+    const longAgo = () =>
+      t.db.refreshToken.updateMany({
+        where: { revokedAt: { not: null }, device: { user: { email } } },
+        data: { revokedAt: new Date(Date.now() - 60 * 60_000) },
+      });
+    await longAgo();
+    const retry = await t.app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: s.refreshToken } });
+    expect(retry.statusCode).toBe(200);
+    // That reply can be lost as well: the same old token still works.
+    await longAgo();
+    const again = await t.app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: s.refreshToken } });
+    expect(again.statusCode).toBe(200);
+    const cfg = await t.app.inject({ method: "GET", url: "/v1/device/config", headers: { authorization: `Bearer ${again.json().accessToken}` } });
+    expect(cfg.statusCode).toBe(200);
+    // The token from the lost reply was retired: whoever presents it is not the phone, and the device is revoked.
+    await longAgo();
+    const stolen = await t.app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: lost.json().refreshToken } });
+    expect(stolen.statusCode).toBe(401);
+    const after = await t.app.inject({ method: "POST", url: "/v1/auth/refresh", payload: { refreshToken: again.json().refreshToken } });
+    expect(after.statusCode).toBe(401);
   });
 
   it("revoking an unknown device is a 404", async () => {

@@ -57,8 +57,11 @@ export class TokenService {
 
   /**
    * Rotates a refresh token. Reusing an already-rotated token is treated as theft (the device is revoked and
-   * all its tokens are invalidated), except within REUSE_GRACE_MS of its rotation: a retry after a lost
-   * response, or two refreshes racing, then gets a fresh pair instead of signing the rep out.
+   * all its tokens are invalidated), with two exceptions that get a fresh pair instead of signing the rep out:
+   * - within REUSE_GRACE_MS of its rotation: a retry after a lost response, or two refreshes racing;
+   * - later, when the token that replaced it was never used: the phone never received it (the reply was lost
+   *   and the retry came after the grace window, e.g. a background job an hour later). That unused token is
+   *   retired, so if someone else does hold it, their next refresh still revokes the device.
    */
   async rotate(refreshToken: string) {
     const row = await this.db.refreshToken.findUnique({
@@ -70,12 +73,28 @@ export class TokenService {
     if (row.revokedAt) {
       // Only a token that was rotated (replacedBy set) gets the grace window; a logged-out token never does.
       const inGrace = row.replacedBy != null && Date.now() - row.revokedAt.getTime() <= REUSE_GRACE_MS;
-      if (!inGrace) {
+      if (row.expiresAt < new Date() || device.revokedAt || !device.user.active) {
+        if (!inGrace) await this.revokeDevice(row.deviceId);
+        return null;
+      }
+      if (inGrace) return { ...(await this.issueForDevice(device.userId, device.id)), user: device.user };
+      const successor = row.replacedBy ? await this.db.refreshToken.findUnique({ where: { id: row.replacedBy } }) : null;
+      if (!successor || successor.revokedAt) {
         await this.revokeDevice(row.deviceId);
         return null;
       }
-      if (row.expiresAt < new Date() || device.revokedAt || !device.user.active) return null;
-      return { ...(await this.issueForDevice(device.userId, device.id)), user: device.user };
+      // Retire the token the phone never got; only then hand out a new one in its place.
+      const { count } = await this.db.refreshToken.updateMany({
+        where: { id: successor.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      if (count === 0) {
+        await this.revokeDevice(row.deviceId);
+        return null;
+      }
+      const next = await this.issueForDevice(device.userId, device.id);
+      await this.db.refreshToken.update({ where: { id: row.id }, data: { replacedBy: next.refreshTokenId } });
+      return { ...next, user: device.user };
     }
     if (row.expiresAt < new Date() || device.revokedAt || !device.user.active) return null;
 

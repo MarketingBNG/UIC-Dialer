@@ -112,7 +112,9 @@ export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(204).send();
   });
 
-  app.get("/v1/app/latest", auth, async (req) => {
+  // No sign-in needed (like /app.apk below): a phone that got signed out must still be able to update, or a
+  // fix for a sign-in problem can never reach it. The reply holds nothing private.
+  app.get("/v1/app/latest", async (req) => {
     const { latestApp, deviceConfig } = await getSettings(deps.db);
     if (!latestApp) return { available: false, required: false };
     // Phones send their own versionCode (?versionCode=N) so the server can say "you must update".
@@ -138,7 +140,7 @@ export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
     reply.header("content-disposition", `attachment; filename="${latestApp.fileName}"`);
     return reply.send(createReadStream(file));
   };
-  app.get("/v1/app/download", auth, sendApk);
+  app.get("/v1/app/download", sendApk);
   app.get("/app.apk", sendApk);
 
   // Public downloads page (/download): latest Android and Windows versions, no sign-in.

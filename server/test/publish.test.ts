@@ -43,6 +43,9 @@ describe("POST /internal/app/publish", () => {
     const dl = await t.app.inject({ url: "/v1/app/download", headers: phone.headers });
     expect(dl.statusCode).toBe(200);
     expect(sha256(dl.rawPayload)).toBe(sha256(apk));
+    // A signed-out phone can still see and download the update.
+    expect((await t.app.inject({ url: "/v1/app/latest?versionCode=100" })).json()).toMatchObject({ available: true });
+    expect((await t.app.inject({ url: "/v1/app/download" })).statusCode).toBe(200);
   });
 
   it("is idempotent for the same build, refuses older or equal versions, and keeps only two APKs", async () => {
