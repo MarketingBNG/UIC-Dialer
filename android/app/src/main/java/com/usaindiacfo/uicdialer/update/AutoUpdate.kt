@@ -27,9 +27,8 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * Background auto-update. Every few hours: check -> download -> install.
- * Android 12+: installs silently (after the first update, once this app is the installer of record).
- * Android 8-11, or when Android still wants a tap: a notification "Update ready - tap to install".
+ * Background auto-update. Every few hours: check -> download -> notification "Update ready - tap to install".
+ * It never installs by itself: Play Protect asks about every new build anyway, so the person should see it start.
  */
 object AutoUpdate {
     private const val WORK = "uic-auto-update"
@@ -196,18 +195,9 @@ class AutoUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 UpdateStatus.record(ctx, "$v ready, allow installs from this app")
                 AutoUpdate.notifyReady(ctx, ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return Result.success())
             }
-            // Android (or Play Protect) already refused a silent install of this version: don't try it again every
-            // hour, each try put the protection popup back on screen. The notification opens the normal installer.
-            UpdateStatus.silentBlocked(ctx) || UpdateStatus.silentRefused(ctx) == latest.versionCode -> {
-                UpdateStatus.record(ctx, waiting)
-                AutoUpdate.notifyReady(ctx, AutoUpdate.viewIntent(ctx, apk))
-            }
-            Build.VERSION.SDK_INT >= 31 -> runCatching { AutoUpdate.installSession(ctx, apk, silent = true) }
-                .onSuccess { started -> UpdateStatus.record(ctx, if (started) "Installing $v" else "$v: an install is already running") }
-                .onFailure {
-                    UpdateStatus.record(ctx, "$v: could not start the install (${it.message ?: it.javaClass.simpleName}); $waiting")
-                    AutoUpdate.notifyReady(ctx, AutoUpdate.viewIntent(ctx, apk))
-                }
+            // Never installed in the background: every new build makes Play Protect ask anyway, and its box then
+            // appeared out of nowhere (and came back on each try). The update is downloaded and waits for a tap on
+            // the notification or the in-app banner, so the person sees what is being installed.
             else -> {
                 UpdateStatus.record(ctx, waiting)
                 AutoUpdate.notifyReady(ctx, AutoUpdate.viewIntent(ctx, apk))
