@@ -17,7 +17,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Release runs (nightly or by hand) wait in their own queue. GitHub keeps only one waiting run per group and
+  # cancels it when a newer one arrives: a hand-started urgent release waiting behind a push was dropped that way
+  # as soon as the next push came in.
+  group: ci-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'release' || 'push' }}
   # Never cancel on main: a cancelled run could drop or cut off an app publish.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
