@@ -36,6 +36,9 @@ class AppUpdater(private val context: Context, private val api: ApiClient) {
     /** Downloads and verifies the APK; throws IOException on network error or hash mismatch. */
     suspend fun download(latest: LatestApp): File = withContext(Dispatchers.IO) {
         val expected = requireNotNull(latest.sha256).lowercase()
+        // Already downloaded and intact: keep it. Downloading again deleted the file an open installer screen was reading.
+        val ready = File(dir, "uic-recorder-${latest.versionCode}.apk")
+        if (ready.exists() && sha256(ready) == expected) return@withContext ready
         dir.listFiles()?.forEach { it.delete() }
         val tmp = File(dir, "download.tmp")
         api.downloadApk(tmp)
@@ -65,7 +68,8 @@ class AppUpdater(private val context: Context, private val api: ApiClient) {
     fun install(activity: Context, apk: File) {
         // Android 12+: install through our own session so this app becomes the installer of record; later updates
         // then install silently in the background (AutoUpdate). Falls back to the system installer screen.
-        if (Build.VERSION.SDK_INT >= 31 && runCatching { AutoUpdate.installSession(context, apk) }.isSuccess) return
+        // Not silent here: the person tapped the button, so they get Android's Install prompt (see installSession).
+        if (Build.VERSION.SDK_INT >= 31 && runCatching { AutoUpdate.installSession(context, apk, silent = false) }.isSuccess) return
         val uri = FileProvider.getUriForFile(context, authority(context), apk)
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")
@@ -81,6 +85,9 @@ class AppUpdater(private val context: Context, private val api: ApiClient) {
         const val UPDATE_DIR = "updates"
         private val APK_RE = Regex("""uic-recorder-(\d+)\.apk""")
         fun authority(context: Context) = "${context.packageName}.updates"
+
+        /** The version code in a downloaded update's file name, or null. */
+        fun versionCodeOf(apk: File): Int? = APK_RE.matchEntire(apk.name)?.groupValues?.get(1)?.toIntOrNull()
 
         /** A published build newer than [current] that can be verified. */
         fun isNewer(latest: LatestApp, current: Int): Boolean =

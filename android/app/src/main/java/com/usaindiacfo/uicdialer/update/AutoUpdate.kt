@@ -88,18 +88,34 @@ object AutoUpdate {
 
     internal fun requiredOnly(params: WorkerParameters) = params.inputData.getBoolean(REQUIRED_ONLY, false)
 
-    /** Silent install through a PackageInstaller session; the result arrives at [UpdateStatusReceiver]. */
-    fun installSession(context: Context, apk: File) {
+    const val EXTRA_SILENT = "silent"
+    const val EXTRA_VERSION_CODE = "versionCode"
+
+    /**
+     * Install through a PackageInstaller session; the result arrives at [UpdateStatusReceiver].
+     * [silent] (background worker): no prompt once this app is the installer of record. From the Update button the
+     * person is there, so Android's own Install prompt is shown: a phone protection check (Play Protect, Auto
+     * Blocker) can then ask them and carry on, where a silent install is simply cancelled and asked again forever.
+     */
+    fun installSession(context: Context, apk: File, silent: Boolean) {
         val pi = context.packageManager.packageInstaller
+        // One install at a time. The background check and the Update button each used to start their own, and every
+        // one put its own Play Protect box on screen, so the box came back after "Install anyway".
+        if (installInProgress(pi.mySessions.map { Triple(it.isCommitted, it.isActive, it.updatedMillis) }, System.currentTimeMillis())) return
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(context.packageName)
-        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(
+            if (silent) PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED else PackageInstaller.SessionParams.USER_ACTION_REQUIRED,
+        )
         if (Build.VERSION.SDK_INT >= 34) params.setPackageSource(PackageInstaller.PACKAGE_SOURCE_OTHER)
         val id = pi.createSession(params)
         pi.openSession(id).use { s ->
             s.openWrite("app.apk", 0, apk.length()).use { out -> apk.inputStream().use { it.copyTo(out) }; s.fsync(out) }
             val status = PendingIntent.getBroadcast(
-                context, id, Intent(context, UpdateStatusReceiver::class.java).setAction(ACTION_STATUS),
+                context, id,
+                Intent(context, UpdateStatusReceiver::class.java).setAction(ACTION_STATUS)
+                    .putExtra(EXTRA_SILENT, silent)
+                    .putExtra(EXTRA_VERSION_CODE, AppUpdater.versionCodeOf(apk) ?: 0),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
             )
             s.commit(status.intentSender)
@@ -164,7 +180,13 @@ class AutoUpdateWorker(context: Context, private val params: WorkerParameters) :
                 UpdateStatus.record(ctx, "$v ready, allow installs from this app")
                 AutoUpdate.notifyReady(ctx, ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: return Result.success())
             }
-            Build.VERSION.SDK_INT >= 31 -> runCatching { AutoUpdate.installSession(ctx, apk) }
+            // Android (or Play Protect) already refused a silent install of this version: don't try it again every
+            // hour, each try put the protection popup back on screen. The notification opens the normal installer.
+            UpdateStatus.silentRefused(ctx) == latest.versionCode -> {
+                UpdateStatus.record(ctx, waiting)
+                AutoUpdate.notifyReady(ctx, AutoUpdate.viewIntent(ctx, apk))
+            }
+            Build.VERSION.SDK_INT >= 31 -> runCatching { AutoUpdate.installSession(ctx, apk, silent = true) }
                 .onSuccess { UpdateStatus.record(ctx, "Installing $v") }
                 .onFailure { UpdateStatus.record(ctx, waiting); AutoUpdate.notifyReady(ctx, AutoUpdate.viewIntent(ctx, apk)) }
             else -> {
@@ -182,17 +204,17 @@ class UpdateStatusReceiver : BroadcastReceiver() {
         val code = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999)
         if (code == PackageInstaller.STATUS_SUCCESS) return
         if (code != PackageInstaller.STATUS_PENDING_USER_ACTION) {
-            // Refused (e.g. Samsung Auto Blocker, not enough space, blocked by policy). This used to be ignored, so the
-            // Install button seemed to do nothing. Say why, and fall back to the system installer screen, which shows
-            // the phone's own reason and can still install.
+            // Refused (e.g. Play Protect, Samsung Auto Blocker, not enough space) or cancelled. Say why on the banner.
             val why = installFailureText(code, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
             UpdateStatus.record(context, "Install refused: $why")
             UpdateStatus.installError.value = why
-            val apk = File(context.cacheDir, AppUpdater.UPDATE_DIR).listFiles()?.filter { it.name.endsWith(".apk") }?.maxByOrNull { it.lastModified() }
-            if (apk != null) {
-                val view = AutoUpdate.viewIntent(context, apk)
-                runCatching { context.startActivity(Intent(view).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                AutoUpdate.notifyReady(context, view)
+            // Only a refused *silent* install falls back to a notification that opens the installer screen, and that
+            // version is never tried silently again. An install the person saw and that was refused or cancelled is
+            // not reopened: doing so brought the same protection popup back each time, with no way out.
+            if (intent.getBooleanExtra(AutoUpdate.EXTRA_SILENT, false)) {
+                UpdateStatus.setSilentRefused(context, intent.getIntExtra(AutoUpdate.EXTRA_VERSION_CODE, 0))
+                val apk = File(context.cacheDir, AppUpdater.UPDATE_DIR).listFiles()?.filter { it.name.endsWith(".apk") }?.maxByOrNull { it.lastModified() }
+                if (apk != null) AutoUpdate.notifyReady(context, AutoUpdate.viewIntent(context, apk))
             }
             return
         }
@@ -207,15 +229,23 @@ class UpdateStatusReceiver : BroadcastReceiver() {
     }
 }
 
+/**
+ * True when an install of ours was handed to Android in the last [withinMs] and hasn't finished: the phone is still
+ * checking it or waiting for the person. [sessions] = (committed, active, last-changed time) per session. The time
+ * limit keeps a session Android forgot about from blocking updates for good.
+ */
+internal fun installInProgress(sessions: List<Triple<Boolean, Boolean, Long>>, now: Long, withinMs: Long = 10 * 60_000L): Boolean =
+    sessions.any { (committed, active, updated) -> committed && active && now - updated in 0..withinMs }
+
 /** Plain words for a PackageInstaller failure status. */
 internal fun installFailureText(code: Int, message: String?): String {
     val base = when (code) {
-        PackageInstaller.STATUS_FAILURE_BLOCKED -> "The phone blocked the install (on Samsung: turn off Auto Blocker in Security settings)"
+        PackageInstaller.STATUS_FAILURE_BLOCKED -> "The phone blocked the install. Tap Install again; on the Play Protect box choose More details, then Install anyway (on Samsung: turn off Auto Blocker in Security settings)"
         PackageInstaller.STATUS_FAILURE_STORAGE -> "Not enough free space on the phone"
         PackageInstaller.STATUS_FAILURE_CONFLICT -> "Another copy of the app is in the way; uninstall it and install again"
         PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "This update doesn't fit this phone"
         PackageInstaller.STATUS_FAILURE_INVALID -> "The update file was not valid; try again"
-        PackageInstaller.STATUS_FAILURE_ABORTED -> "The install was cancelled"
+        PackageInstaller.STATUS_FAILURE_ABORTED -> "The install was cancelled. Tap Install again; if Play Protect stops it, choose More details, then Install anyway"
         else -> "The install did not finish"
     }
     return if (message.isNullOrBlank()) base else "$base ($message)"

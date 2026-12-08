@@ -43,6 +43,13 @@ object UpdateStatus {
 
     fun isRequired(context: Context): Boolean = prefs(context).getBoolean("required", false)
 
+    /** The version code whose silent install the phone refused (0 = none); that version is installed by a tap only. */
+    fun silentRefused(context: Context): Int = prefs(context).getInt("silentRefusedCode", 0)
+
+    fun setSilentRefused(context: Context, versionCode: Int) {
+        prefs(context).edit().putInt("silentRefusedCode", versionCode).apply()
+    }
+
     fun read(context: Context): Snapshot {
         noteCurrentVersion(context)
         val p = prefs(context)
