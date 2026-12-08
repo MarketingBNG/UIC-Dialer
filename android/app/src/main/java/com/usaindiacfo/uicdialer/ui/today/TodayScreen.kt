@@ -164,8 +164,11 @@ fun TodayScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // At most one banner: a setup problem (worst first) or recording off; "N more" counts the rest.
-            // Update and SIM banners only show when nothing needs fixing (they hide themselves when not needed).
+            // The update banner always shows when there is an update (it hides itself otherwise): updates install
+            // only on a tap, and with notifications off this banner is the only place to tap.
+            item(key = "update") { UpdateBanner(checkKey = resumeTick / 10) } // re-check occasionally
+            // Then at most one more: a setup problem (worst first) or recording off; "N more" counts the rest.
+            // The SIM banner only shows when nothing needs fixing (it hides itself when not needed).
             val problemCount = issues.size + (if (recordingOff) 1 else 0)
             val more = if (problemCount > 1) " (${problemCount - 1} more)" else ""
             val first = issues.firstOrNull()
@@ -179,10 +182,7 @@ fun TodayScreen(
                         "Call recording is off. " + com.usaindiacfo.uicdialer.sync.RecordingCheck.TEXT + more, "Fix", PillTone.DANGER,
                     ) { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_DIAL).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }
                 }
-                else -> {
-                    item(key = "update") { UpdateBanner(checkKey = resumeTick / 10) } // re-check occasionally
-                    item(key = "sim") { SimNumberBanner(checkKey = resumeTick / 10) }
-                }
+                else -> item(key = "sim") { SimNumberBanner(checkKey = resumeTick / 10) }
             }
             item(key = "head") {
                 // Greeting lives in the top bar (TodayGreeting); here only what's left to do.

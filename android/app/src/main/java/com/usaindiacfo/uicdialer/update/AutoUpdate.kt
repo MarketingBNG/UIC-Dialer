@@ -150,11 +150,15 @@ object AutoUpdate {
             .setContentTitle(if (required) "Update required" else "Update ready")
             .setContentText("Tap to install the new version of UIC Dialer.")
             .setAutoCancel(true)
+            .setOnlyAlertOnce(true) // every check posts it again; ring once, not every few hours
             .setOngoing(required)
             .setContentIntent(pending)
             .build()
         Notifications.notify(context, NOTIF_ID, n)
     }
+
+    /** Nothing left to install: take the "Update ready" notification away. */
+    fun clearReady(context: Context) = Notifications.cancel(context, NOTIF_ID)
 
     fun viewIntent(context: Context, apk: File): Intent =
         Intent(Intent.ACTION_VIEW)
@@ -181,6 +185,7 @@ class AutoUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWo
         AutoUpdate.keepRetryingRequired(ctx, required)
         if (latest == null) {
             UpdateStatus.record(ctx, "Up to date")
+            AutoUpdate.clearReady(ctx)
             return Result.success()
         }
         val v = "v${latest.versionName ?: latest.versionCode}"

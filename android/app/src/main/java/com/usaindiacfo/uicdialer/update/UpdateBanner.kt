@@ -50,7 +50,8 @@ fun UpdateBanner(modifier: Modifier = Modifier, checkKey: Any = Unit) {
     var apk by remember { mutableStateOf<File?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(checkKey) { latest = runCatching { updater.check() }.getOrNull() }
+    // A check that fails (no signal) keeps what the last one found: the banner used to vanish on one bad request.
+    LaunchedEffect(checkKey) { runCatching { updater.check() }.onSuccess { latest = it } }
     val l = latest ?: return
 
     val required = l.required
