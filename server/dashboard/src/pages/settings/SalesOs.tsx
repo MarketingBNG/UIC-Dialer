@@ -65,7 +65,15 @@ export function SalesOsTab() {
         </p>
         {q.isPending ? <Spinner label="Loading Sales OS" /> : q.isError ? <ErrorBox error={q.error} onRetry={() => void q.refetch()} /> : <Form view={q.data} />}
       </Card>
-      {q.data && <WebhookCard view={q.data} />}
+      {q.data && (
+        <details className="rounded-xl border bg-card p-4 text-sm sm:p-6">
+          <summary className="cursor-pointer font-medium">Optional: instant updates from Sales OS</summary>
+          <p className="mt-2 text-muted-foreground">
+            Not needed: the dialer already checks Sales OS for new leads every minute. Only set this up once Sales OS can send events to the dialer.
+          </p>
+          <WebhookCard view={q.data} />
+        </details>
+      )}
       {q.data && <StatusCard view={q.data} />}
     </div>
   );
