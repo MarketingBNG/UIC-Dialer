@@ -13,7 +13,7 @@ export function DataStorageSections() {
       </section>
       <section id="maintenance" className="mb-4 scroll-mt-20">
         <GroupCard group="data" title="Maintenance">
-          {(data) => <DataForm initial={data} keys={["nightlyRepair"]} />}
+          {(data) => <DataForm initial={data} keys={["repairEveryMin", "nightlyRepair"]} />}
         </GroupCard>
       </section>
       <section id="data" className="mb-4 scroll-mt-20">
@@ -34,6 +34,7 @@ function DataForm({ initial, keys }: { initial: DataGroup; keys: (keyof DataGrou
   const { value: v, set, dirty } = useDraft<Partial<DataGroup>>(pick(initial, keys));
   const save = useSaveGroup("data");
   const ranges: Parameters<typeof rangeError>[0] = [];
+  if (v.repairEveryMin !== undefined) ranges.push(["Fix recordings every", v.repairEveryMin, 5, 1440]);
   if (v.exportMaxRows !== undefined) ranges.push(["Maximum rows in one export", v.exportMaxRows, 1000, 100000]);
   if (v.uploadsPerHour !== undefined) ranges.push(["Uploads per phone per hour", v.uploadsPerHour, 1, 100000]);
   if (v.firefliesMaxInFlight !== undefined) ranges.push(["Recordings at Fireflies at once", v.firefliesMaxInFlight, 1, 500]);
@@ -56,10 +57,21 @@ function DataForm({ initial, keys }: { initial: DataGroup; keys: (keyof DataGrou
             onChange={(x) => set("autoCompress", x)}
           />
         )}
+        {v.repairEveryMin !== undefined && (
+          <NumberField
+            label="Fix recordings every"
+            hint="Joins recordings that arrived apart from their call (shown as No recording) and removes empty copies. Runs by itself."
+            suffix="minutes"
+            min={5}
+            max={1440}
+            value={v.repairEveryMin}
+            onChange={(x) => set("repairEveryMin", x)}
+          />
+        )}
         {v.nightlyRepair !== undefined && (
           <SwitchRow
-            label="Nightly fix of recordings attached to the wrong call (also updates Zoho)"
-            hint="Turn off to pause it."
+            label="Also fix recordings attached to the wrong call (also updates Zoho)"
+            hint="Runs with the fix above. Turn off to pause it."
             checked={v.nightlyRepair}
             onChange={(x) => set("nightlyRepair", x)}
           />

@@ -99,11 +99,10 @@ const stopAlerts = startAlertLoop(db, storage, {
     const [a, c] = await Promise.all([getAlertSettings(db, config), getCallingSettings(db)]);
     return { ...a, recording: c.recording };
   },
-  repair: async () => ({
-    enabled: (await getDataSettings(db, config)).nightlyRepair,
-    region: config.DEFAULT_PHONE_REGION,
-    zoho,
-  }),
+  repair: async () => {
+    const d = await getDataSettings(db, config);
+    return { enabled: d.nightlyRepair, everyMin: d.repairEveryMin, region: config.DEFAULT_PHONE_REGION, zoho };
+  },
   onError: (err) => app.log.error({ err }, "alert checks / nightly repair failed"),
   log: (m) => app.log.info(m),
 });
