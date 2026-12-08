@@ -34,6 +34,9 @@ internal fun requiredOnLabel(iso: String?, zone: java.time.ZoneId = java.time.Zo
     iso?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
         ?.let { java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH).format(it.atZone(zone)) }
 
+internal const val PLAY_PROTECT_HINT =
+    "If Google Play Protect asks: tap Scan app (Try again if it fails), then Install. Do not tap \"Don't install\"."
+
 /** Renders nothing unless a newer APK is published. Changing [checkKey] re-checks. */
 @Composable
 fun UpdateBanner(modifier: Modifier = Modifier, checkKey: Any = Unit) {
@@ -60,6 +63,8 @@ fun UpdateBanner(modifier: Modifier = Modifier, checkKey: Any = Unit) {
             )
             if (required) Text("Calls and recordings keep working until you update.", style = MaterialTheme.typography.bodySmall)
             else requiredOnLabel(l.requiredAt)?.let { Text("Required from $it.", style = MaterialTheme.typography.bodySmall) }
+            // Every new build is unknown to Play Protect, which steps in with its own screen; say what to tap there.
+            Text(PLAY_PROTECT_HINT, style = MaterialTheme.typography.bodySmall)
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             val refused by UpdateStatus.installError.collectAsState()
             (error ?: refused)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
