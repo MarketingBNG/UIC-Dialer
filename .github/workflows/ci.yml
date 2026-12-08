@@ -10,6 +10,11 @@ on:
     branches: [main, dev]
   pull_request:
   workflow_dispatch:
+    inputs:
+      required:
+        description: 'Required update: older phones must update at once (not after the usual 3 days)'
+        type: boolean
+        default: false
   schedule:
     - cron: '30 18 * * *' # 00:00 India time: the daily app release
 
@@ -91,6 +96,9 @@ jobs:
       - run: chmod +x gradlew
       # Debug builds need no keystore or Google client ID (both come from optional gradle properties).
       - run: ./gradlew :app:assembleDebug :app:testDebugUnitTest --stacktrace
+      # The published app is the minified release build. Build it here too (unsigned, dummy server address) so a
+      # release-only failure shows on the push that caused it, not in the midnight release.
+      - run: ./gradlew :app:assembleRelease --stacktrace -Puic.apiUrl=https://ci.invalid
 
   desktop:
     name: Desktop app (Windows installer)
@@ -202,7 +210,9 @@ jobs:
 
   release:
     name: Publish app update
-    needs: [server, worker, android, secrets]
+    # Only the app's own checks hold back an app release. The server and worker jobs also run dependency audits,
+    # and a new advisory there used to block every app release, the urgent by-hand one included.
+    needs: [android, secrets]
     # main publishes UIC Dialer to prod, nightly or by hand (never on a push); dev publishes the separate
     # "UIC Dialer DEV" app to the dev server on every push.
     if: >-
@@ -227,17 +237,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then echo "app=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if [ "${{ github.event_name }}" = "schedule" ]; then
+          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             # Nightly: compare with the last successful nightly or by-hand run on main (the last time the app could
             # have been published). None found: publish.
             before=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?branch=main&status=success&per_page=100" --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")][0].head_sha // empty' 2>/dev/null || true)
           else
             # dev push: compare with the last successful push run, not just the previous push: if an earlier
             # release failed or was skipped, its android/ change still gets published now.
-            before=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || true)
+            before=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?branch=${{ github.ref_name }}&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty' 2>/dev/null || true)
           fi
           if [ -z "$before" ] || ! git cat-file -e "$before" 2>/dev/null; then echo "app=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # For the "[required update]" check below: the app commits this release brings.
+          echo "before=$before" >> "$GITHUB_OUTPUT"
+          # Started by hand: always publish.
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then echo "app=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           if git diff --quiet "$before" "${{ github.sha }}" -- android/; then echo "app=false" >> "$GITHUB_OUTPUT"; else echo "app=true" >> "$GITHUB_OUTPUT"; fi
       - name: Secrets present?
         id: ready
@@ -275,13 +288,18 @@ jobs:
         if: steps.ready.outputs.ok == 'true'
         env:
           # A commit message containing "[required update]" makes older phones update at once (otherwise after
-          # 3 days): use it when older phones would break with this release.
+          # 3 days): use it when older phones would break with this release. Read from every app commit since the
+          # last release: the push event's own commit list is empty on nightly and by-hand runs, so the flag never
+          # worked there. A by-hand run can also tick "Required update".
           COMMIT_MESSAGES: ${{ toJSON(github.event.commits.*.message) }}
+          BEFORE: ${{ steps.changed.outputs.before }}
+          REQUIRED_INPUT: ${{ inputs.required }}
         run: |
           apk=android/app/build/outputs/apk/release/app-release.apk
           sha=$(sha256sum "$apk" | cut -d' ' -f1)
           required=false
-          if printf '%s' "$COMMIT_MESSAGES" | grep -qi '\[required update\]'; then required=true; echo "Marked as a required update" >> "$GITHUB_STEP_SUMMARY"; fi
+          since=""; [ -n "$BEFORE" ] && since=$(git log --format=%B "$BEFORE..$GITHUB_SHA" -- android/ 2>/dev/null || true)
+          if [ "$REQUIRED_INPUT" = "true" ] || printf '%s %s' "$COMMIT_MESSAGES" "$since" | grep -qi '\[required update\]'; then required=true; echo "Marked as a required update" >> "$GITHUB_STEP_SUMMARY"; fi
           code=$(curl -sS -o "$RUNNER_TEMP/publish.json" -w '%{http_code}' -X POST "$API_URL/internal/app/publish"             -H "Authorization: Bearer $PUBLISH_TOKEN"             -H "Content-Type: application/vnd.android.package-archive"             -H "X-Version-Code: $VERSION_CODE" -H "X-Version-Name: $VERSION_NAME" -H "X-Content-SHA256: $sha" -H "X-Update-Required: $required"             --data-binary "@$apk")
           cat "$RUNNER_TEMP/publish.json"; echo
           [ "$code" = 201 ] || [ "$code" = 200 ] || { echo "::error::Publish failed with HTTP $code"; exit 1; }
