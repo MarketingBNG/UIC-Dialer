@@ -814,6 +814,9 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     const deviceConfig = withoutCallingKeys(
       DeviceConfig.parse({ ...withoutCallingKeys(req.body as object), minVersionCode: cur.minVersionCode }),
     );
+    // Blank lines dropped; an empty list would leave every phone without a folder to look in for recordings.
+    deviceConfig.recorderFolders = [...new Set(deviceConfig.recorderFolders.map((f) => f.trim()).filter(Boolean))];
+    if (deviceConfig.recorderFolders.length === 0) throw new HttpError(400, "Add at least one recorder folder");
     await deps.db.setting.upsert({ where: { id: 1 }, create: { id: 1, deviceConfig }, update: { deviceConfig } });
     await audit(req, "SETTINGS_CHANGE", undefined, { deviceConfig });
     return (await getSettings(deps.db)).deviceConfig;
