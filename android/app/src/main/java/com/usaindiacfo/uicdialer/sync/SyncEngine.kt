@@ -62,7 +62,15 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
     suspend fun scan(cfg: DeviceConfig, sinceMs: Long): ScanResult = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val found = RecorderScanner(context).scan(cfg.recorderFolders, sinceMs, prefs.safTreeUri, prefs.discoveredFolders, prefs.excludedFolders)
-        val (fresh, ready) = found.partition { now - it.dateModified < SETTLE_MS }
+        // A recording is still being written while its call goes on, and on some phones (Samsung) the media index
+        // keeps the file's first time, so it looked settled mid-call: it was sent before its call-log entry existed
+        // and again with a new hash once finished (two rows, the call shown as "No recording"). Recent files wait
+        // until no call is in progress; the file's own modified time counts too. The 45 s recheck picks them up.
+        val inCall = runCatching { context.getSystemService(android.telecom.TelecomManager::class.java)?.isInCall == true }.getOrDefault(false)
+        val (fresh, ready) = found.partition { f ->
+            val changed = maxOf(f.dateModified, f.path?.let { p -> runCatching { java.io.File(p).lastModified() }.getOrNull() } ?: 0L)
+            now - changed < SETTLE_MS || (inCall && now - f.dateModified < IN_CALL_HOLD_MS)
+        }
         var inserted = 0
         for (chunk in ready.chunked(200)) {
             val known = dao.knownUris(chunk.map { it.uri }).toHashSet()
@@ -297,6 +305,8 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
 
         /** Files modified this recently may still be recording. */
         const val SETTLE_MS = 30_000L
+        /** While a call is in progress, files changed this recently wait for it to end. */
+        const val IN_CALL_HOLD_MS = 2 * 60 * 60_000L
         /** Files newer than this are LIVE, older BACKLOG. */
         const val LIVE_WINDOW_MS = 48 * 3600_000L
         const val CHECK_BATCH = 500

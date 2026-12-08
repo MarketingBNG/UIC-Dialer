@@ -1,5 +1,5 @@
 import type { Db } from "../db.js";
-import type { Prisma } from "../generated/prisma/client.js";
+import { Prisma } from "../generated/prisma/client.js";
 import { type RepairOptions, repairMisattached } from "./misattached.js";
 
 /**
@@ -105,6 +105,67 @@ export async function repairDuplicateRecordings(db: Db, now = new Date()) {
   return { found: pairs.length, fixed, skipped };
 }
 
+/**
+ * Recordings picked up mid-call (before their call-log entry existed) were left as a stray recording row beside the
+ * call's "No recording" row, often with extra never-uploaded rows of the same file (re-hashed as it grew).
+ * The uploaded recording takes over the call-log row (moveOnto); the empty copies of the same file go. Only when
+ * exactly one call-log row fits and the recording starts inside that call. Bounded, idempotent.
+ */
+export async function repairStrayRecordings(db: Db, now = new Date()) {
+  const since = new Date(now.getTime() - 30 * 24 * 3600_000);
+  const num = (col: string) => Prisma.raw(`right(regexp_replace(coalesce(${col}, ''), '[^0-9]', '', 'g'), 10)`);
+  const pairs = await db.$queryRaw<{ b: string; n: string }[]>`
+    WITH m AS (
+      SELECT b.id AS b, n.id AS n
+      FROM calls n
+      JOIN calls b ON b.user_id = n.user_id AND b.id <> n.id AND b.log_type IS NULL AND b.file_path IS NOT NULL
+        AND b.status <> 'PENDING_UPLOAD' AND b.status <> 'NO_RECORDING' AND b.original_name IS NOT NULL
+        AND length(${num("b.phone_raw")}) = 10 AND ${num("b.phone_raw")} = ${num("n.phone_raw")}
+        AND b.started_at BETWEEN n.started_at - interval '30 seconds' AND n.started_at + (n.duration_s + 30) * interval '1 second'
+      WHERE n.status = 'NO_RECORDING' AND n.duration_s > 0 AND n.started_at > ${since}
+    )
+    SELECT b, n FROM m
+    WHERE b IN (SELECT b FROM m GROUP BY b HAVING count(*) = 1) AND n IN (SELECT n FROM m GROUP BY n HAVING count(*) = 1)
+    LIMIT ${MAX_PER_RUN}`;
+  let fixed = 0;
+  for (const p of pairs) {
+    const ok = await db.$transaction(async (tx) => {
+      const still = await tx.$queryRaw<{ ok: number }[]>`
+        SELECT 1 AS ok FROM calls bb JOIN calls nn ON nn.id = ${p.n}::uuid
+        WHERE bb.id = ${p.b}::uuid AND bb.log_type IS NULL AND bb.file_path IS NOT NULL AND nn.status = 'NO_RECORDING'
+        FOR UPDATE`;
+      if (!still.length) return false;
+      // The recording row may hold a key of its own (from its file time); the call-log row's key replaces it.
+      await tx.$executeRaw`UPDATE calls SET call_log_key = NULL WHERE id = ${p.b}::uuid`;
+      await moveOnto(tx, p.b, p.n);
+      return true;
+    });
+    if (ok) fixed++;
+  }
+  // Empty copies of a file that has since been uploaded on another row (never uploaded; nothing hangs off them).
+  const cutoff = new Date(now.getTime() - 2 * 3600_000);
+  const stale = await db.$queryRaw<{ id: string; keep: string }[]>`
+    SELECT s.id, (SELECT k.id FROM calls k WHERE k.user_id = s.user_id AND k.original_name = s.original_name AND k.file_path IS NOT NULL
+                  AND k.started_at BETWEEN s.started_at - interval '6 hours' AND s.started_at + interval '6 hours' ORDER BY k.created_at LIMIT 1) AS keep
+    FROM calls s
+    WHERE s.status = 'PENDING_UPLOAD' AND s.file_path IS NULL AND s.original_name ~ '[0-9]{6}' AND s.created_at < ${cutoff} AND s.started_at > ${since}
+      AND EXISTS (SELECT 1 FROM calls k WHERE k.user_id = s.user_id AND k.original_name = s.original_name AND k.file_path IS NOT NULL
+                  AND k.started_at BETWEEN s.started_at - interval '6 hours' AND s.started_at + interval '6 hours')
+    LIMIT ${MAX_PER_RUN * 4}`;
+  let removed = 0;
+  for (const r of stale) {
+    removed += await db.$transaction(async (tx) => {
+      await tx.$executeRaw`UPDATE activities SET call_id = ${r.keep}::uuid WHERE call_id = ${r.id}::uuid`;
+      await tx.$executeRaw`UPDATE dial_intents SET call_id = CASE WHEN EXISTS (SELECT 1 FROM dial_intents WHERE call_id = ${r.keep}::uuid) THEN NULL ELSE ${r.keep}::uuid END WHERE call_id = ${r.id}::uuid`;
+      await tx.$executeRaw`DELETE FROM jobs WHERE call_id = ${r.id}::uuid`;
+      await tx.$executeRaw`DELETE FROM call_scores WHERE call_id = ${r.id}::uuid`;
+      await tx.$executeRaw`DELETE FROM fireflies_reservations WHERE call_id = ${r.id}::uuid`;
+      return tx.$executeRaw`DELETE FROM calls WHERE id = ${r.id}::uuid AND status = 'PENDING_UPLOAD' AND file_path IS NULL`;
+    });
+  }
+  return { found: pairs.length, fixed, emptyCopiesRemoved: removed };
+}
+
 /** Runs the repair once per IST day after 02:00. Safe to call every few minutes. */
 export async function nightlyDedupe(
   db: Db,
@@ -119,6 +180,8 @@ export async function nightlyDedupe(
   if (!count) return null;
   const r = await repairDuplicateRecordings(db, now);
   log(`duplicate recordings repair: found ${r.found}, fixed ${r.fixed}, skipped ${r.skipped}`);
+  const stray = await repairStrayRecordings(db, now);
+  log(`stray recordings repair: ${JSON.stringify(stray)}`);
   if (misattached?.enabled) {
     const m = await repairMisattached(db, { ...misattached, now });
     log(`misattached recordings repair: ${JSON.stringify({ ...m, samples: undefined })}`);
