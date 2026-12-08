@@ -39,19 +39,27 @@ object CallLogMatcher {
     /** Clock skew allowed between a file name's start time and the call log. */
     const val NAME_SLACK_MS = 30_000L
     /**
-     * Incoming calls: CallLog DATE is when the phone started ringing but DURATION counts only talk time, while the
-     * recorder starts (and names the file) when the rep answers. So the file starts up to a ring later than DATE
-     * and ends a ring later than DATE + DURATION. Without this, a short answered call after a long ring was rejected.
+     * CallLog DATE is when the phone started ringing (incoming) or dialling (outgoing), but DURATION counts only talk
+     * time, while the recorder starts (and names the file) when the call is answered. So the file starts up to a ring
+     * later than DATE and ends a ring later than DATE + DURATION. Prod (Samsung, 854 outgoing calls): the file name is
+     * a median 13 s and up to 44 s after DATE for outgoing calls too. Without this, a short answered call after a long
+     * ring was rejected, and an outgoing call's file looked like it belonged to the next number dialled.
      */
     const val RING_MS = 90_000L
 
     /**
      * Pure matching. Recorders name files with the call start and write the file until the call ends,
      * so [nameStartMs] is compared with the call start and [fileModifiedMs] with the call end.
+     * [namePhone]: the number in the file name, when it has one. A call to another number is never this file's call:
+     * the file then waits for its own call (or the server links it by number).
+     * Answered calls win over unanswered ones (0 s): a call nobody picked up has no recording, but it often starts
+     * right as the previous call's file is last written, so by time alone it looked like the better match.
      */
-    fun bestMatch(entries: List<CallLogEntry>, fileModifiedMs: Long, nameStartMs: Long?): CallLogEntry? =
-        entries.asSequence()
+    fun bestMatch(entries: List<CallLogEntry>, fileModifiedMs: Long, nameStartMs: Long?, namePhone: String? = null): CallLogEntry? {
+        val want = last10(namePhone).takeIf { it.length >= 7 }
+        val scored = entries.asSequence()
             .filter { it.type != CallLog.Calls.MISSED_TYPE && it.type != CallLog.Calls.REJECTED_TYPE }
+            .filter { e -> want == null || last10(e.number).let { it.isEmpty() || it == want } }
             // A recording can't start well before its call or after it ended: without this, the previous call's
             // file (finished just as this call started) matched this call and became a duplicate row.
             .filter { e -> nameStartMs == null || nameStartMs in (e.dateMs - NAME_SLACK_MS)..(e.endMs + ring(e) + NAME_SLACK_MS) }
@@ -66,9 +74,13 @@ object CallLogMatcher {
                 e to gaps.min()
             }
             .filter { it.second <= TOLERANCE_MS }
-            .minByOrNull { it.second }?.first
+            .toList()
+        return (scored.filter { it.first.durationS > 0 }.ifEmpty { scored }).minByOrNull { it.second }?.first
+    }
 
-    private fun ring(e: CallLogEntry) = if (e.direction == Direction.INCOMING) RING_MS else 0L
+    private fun ring(e: CallLogEntry) = if (e.direction == Direction.INCOMING || e.direction == Direction.OUTGOING) RING_MS else 0L
+
+    private fun last10(n: String?) = n.orEmpty().filter(Char::isDigit).takeLast(10)
 
     /** Distance from [t] to the range [from]..[to] (0 inside it). */
     private fun gap(t: Long, from: Long, to: Long) = if (t in from..to) 0L else minOf(abs(t - from), abs(t - to))

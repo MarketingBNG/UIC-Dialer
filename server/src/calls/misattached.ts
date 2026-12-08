@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Db } from "../db.js";
 import type { Call } from "../generated/prisma/client.js";
 import { ZohoError, type ZohoClient } from "../crm/zoho.js";
@@ -471,6 +472,129 @@ export async function repairMisattached(db: Db, o: RepairOptions): Promise<Repai
         before: `${fmt(w)} file=${w.originalName}${lenNote}`,
         after: after ? fmt(after) : "(gone)",
       });
+    }
+  }
+  return rep;
+}
+
+export interface WrongNumberReport {
+  found: number;
+  fixed: number;
+  skipped: Record<string, number>;
+  zohoCallsDeleted: number;
+  zohoNotesDeleted: number;
+  samples: { id: string; before: string; after: string }[];
+}
+
+/** File time may sit this far after its call's start + talk time: the ring before the answer (prod p99 44 s). */
+const RING_AFTER_MS = 120_000;
+
+/**
+ * Recordings sitting on a call-log row for another number: apps before 1.0.20 matched by time alone, so a file went
+ * to the next (or previous) number dialled, nearly always an unanswered 0 s call, while its own call showed
+ * "No recording". The file name names the number. When exactly one answered "No recording" row of that number fits
+ * the file time (and it fits no other file), the recording takes that row over (moveOnto) and the call it was on
+ * gets back a "No recording" row of its own. Zoho Calls/Notes logged on the wrong lead are deleted first, then the
+ * recording is re-queued for sync. Bounded, idempotent, last 30 days.
+ */
+export async function repairWrongNumberFiles(db: Db, o: RepairOptions): Promise<WrongNumberReport> {
+  const now = o.now ?? new Date();
+  const since = new Date(now.getTime() - 30 * 24 * 3600_000);
+  const rep: WrongNumberReport = { found: 0, fixed: 0, skipped: {}, zohoCallsDeleted: 0, zohoNotesDeleted: 0, samples: [] };
+  const skip = (reason: string) => (rep.skipped[reason] = (rep.skipped[reason] ?? 0) + 1);
+  // Cheap pre-filter: the row's own 10 digits are nowhere in the file name's digits.
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    SELECT id FROM calls
+    WHERE call_log_key IS NOT NULL AND file_path IS NOT NULL AND status <> 'PENDING_UPLOAD' AND started_at > ${since}
+      AND original_name ~ '[0-9]{7}'
+      AND length(right(regexp_replace(coalesce(phone_e164, phone_raw, ''), '[^0-9]', '', 'g'), 10)) = 10
+      AND strpos(regexp_replace(original_name, '[^0-9]', '', 'g'), right(regexp_replace(coalesce(phone_e164, phone_raw, ''), '[^0-9]', '', 'g'), 10)) = 0
+    ORDER BY started_at LIMIT ${MAX_PAIRS}`;
+  const plans: { w: FullRow; n: string; info: NameInfo }[] = [];
+  const claims = new Map<string, number>();
+  for (const { id } of rows) {
+    const w = (await loadRows(db, [id])).get(id);
+    if (!w) continue;
+    const info = parseCallName(w.originalName, o.region);
+    if (!info?.e164 || last10(info.e164) === last10(w.phoneE164 ?? w.phoneRaw)) continue;
+    rep.found++;
+    const at = info.at.getTime();
+    const targets = await db.$queryRaw<{ id: string }[]>`
+      SELECT id FROM calls
+      WHERE user_id = ${w.userId}::uuid AND id <> ${w.id}::uuid AND status = 'NO_RECORDING' AND file_path IS NULL
+        AND call_log_key IS NOT NULL AND duration_s > 0
+        AND right(regexp_replace(coalesce(phone_e164, phone_raw, ''), '[^0-9]', '', 'g'), 10) = ${last10(info.e164)}
+        AND started_at BETWEEN ${new Date(at - RING_AFTER_MS - 6 * 3600_000)} AND ${new Date(at + SLACK_MS)}
+        AND ${info.at} <= started_at + duration_s * interval '1 second' + ${RING_AFTER_MS / 1000} * interval '1 second'`;
+    if (targets.length !== 1) { skip(targets.length ? "ambiguous" : "no_target"); continue; }
+    const n = targets[0]!.id;
+    claims.set(n, (claims.get(n) ?? 0) + 1);
+    plans.push({ w, n, info });
+  }
+  for (const { w, n, info } of plans) {
+    if (rep.fixed >= MAX_FIXES) break;
+    // Two files both pointing at one call: leave both alone.
+    if (claims.get(n)! > 1) { skip("target_claimed_twice"); continue; }
+    const t = await db.call.findUnique({ where: { id: n } });
+    if (!t) { skip("changed"); continue; }
+    // Zoho: remove what w logged on the wrong lead (ids no other row shares).
+    if (w.crmCallId || w.crmNoteId) {
+      if (!o.zoho) { skip("needs_zoho"); continue; }
+      let ok = true;
+      for (const [module, id] of [["Calls", w.crmCallId], ["Notes", w.crmNoteId]] as const) {
+        if (!id) continue;
+        const shared = await db.call.count({ where: { id: { not: w.id }, OR: [{ crmCallId: id }, { crmNoteId: id }] } });
+        if (shared) continue;
+        if (await zohoDelete(o.zoho, module, id)) {
+          if (module === "Calls") rep.zohoCallsDeleted++;
+          else rep.zohoNotesDeleted++;
+          await db.call.update({ where: { id: w.id }, data: module === "Calls" ? { crmCallId: null } : { crmNoteId: null } });
+        } else ok = false;
+      }
+      if (!ok) { skip("zoho_delete_failed"); continue; }
+    }
+    const done = await db.$transaction(async (tx) => {
+      const lock = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM calls WHERE (id = ${w.id}::uuid AND call_log_key = ${w.callLogKey} AND file_path IS NOT NULL)
+          OR (id = ${n}::uuid AND status = 'NO_RECORDING' AND file_path IS NULL)
+        FOR UPDATE`;
+      if (lock.length !== 2) return false;
+      // The call the file was wrongly on keeps its own call-log entry, as "No recording", with what was logged
+      // against that call (outcome, dial); then the recording takes over its own call's row.
+      await tx.call.update({ where: { id: w.id }, data: { callLogKey: null } });
+      const back = await tx.call.create({
+        data: {
+          userId: w.userId, deviceId: w.deviceId, source: w.source, phoneRaw: w.phoneRaw, phoneE164: w.phoneE164,
+          contactName: null, direction: w.direction, startedAt: w.startedAt, durationS: w.durationS, via: w.via,
+          simKey: w.simKey, simSlot: w.simSlot, simCarrier: w.simCarrier, status: "NO_RECORDING",
+          originalSha256: createHash("sha256").update(`calllog:${w.callLogKey}`).digest("hex"),
+          callLogKey: w.callLogKey, logType: w.logType,
+        },
+      });
+      await tx.$executeRaw`UPDATE activities SET call_id = ${back.id}::uuid WHERE call_id = ${w.id}::uuid`;
+      await tx.$executeRaw`UPDATE dial_intents SET call_id = ${back.id}::uuid WHERE call_id = ${w.id}::uuid`;
+      await moveOnto(tx, w.id, n);
+      // The recording's own call may already be in Zoho (logged as "no recording"): keep that record, else re-sync.
+      await tx.call.update({
+        where: { id: w.id },
+        data: t.crmCallId
+          ? {
+              crmStatus: t.crmStatus, crmCallId: t.crmCallId, crmNoteId: t.crmNoteId, crmRecordModule: t.crmRecordModule,
+              crmRecordId: t.crmRecordId, crmSyncedAt: t.crmSyncedAt, crmSyncError: null, crmAttempts: 0,
+              crmNextAttemptAt: null, crmLockedUntil: null, crmQueuedAt: now,
+            }
+          : {
+              crmStatus: null, crmCallId: null, crmNoteId: null, crmRecordModule: null, crmRecordId: null, crmSyncedAt: null,
+              crmSyncError: null, crmAttempts: 0, crmNextAttemptAt: null, crmLockedUntil: null, crmQueuedAt: now,
+            },
+      });
+      return true;
+    });
+    if (!done) { skip("changed"); continue; }
+    rep.fixed++;
+    if (rep.samples.length < 20) {
+      const after = await db.call.findUnique({ where: { id: w.id } });
+      rep.samples.push({ id: w.id, before: `${fmt(w)} file=${w.originalName}`, after: after ? fmt(after) : "(gone)" });
     }
   }
   return rep;

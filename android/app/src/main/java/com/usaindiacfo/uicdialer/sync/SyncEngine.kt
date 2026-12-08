@@ -93,7 +93,7 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
     private fun toEntity(f: ScannedFile, log: List<CallLogEntry>, sims: List<Sim>, accounts: Map<String, Int>, cfg: DeviceConfig, now: Long): RecordingEntity {
         val tz = TimeZone.getDefault().getOffset(f.dateModified) / 60_000
         val parsed = RecordingNameParser.parse(f.displayName, tz)
-        val match = CallLogMatcher.resolve(CallLogMatcher.bestMatch(log, f.dateModified, parsed.startedAt), parsed, f.dateModified)
+        val match = CallLogMatcher.resolve(CallLogMatcher.bestMatch(log, f.dateModified, parsed.startedAt, parsed.phone), parsed, f.dateModified)
         val skip = PrivacyFilter.skipReason(match.phone, cfg)
         val sim = SimInfo.match(match.accountId, sims, accounts)
         return RecordingEntity(

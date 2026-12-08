@@ -1,6 +1,6 @@
 import type { Db } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
-import { type RepairOptions, repairMisattached } from "./misattached.js";
+import { type RepairOptions, repairMisattached, repairWrongNumberFiles } from "./misattached.js";
 
 /**
  * Nightly repair of "recording attached to the next call" duplicates (old Android app bug).
@@ -196,6 +196,8 @@ export async function nightlyDedupe(
   if (misattached?.enabled) {
     const m = await repairMisattached(db, { ...misattached, now });
     log(`misattached recordings repair: ${JSON.stringify({ ...m, samples: undefined })}`);
+    const wn = await repairWrongNumberFiles(db, { ...misattached, now });
+    if (wn.found) log(`wrong-number recordings repair: ${JSON.stringify(wn)}`);
   }
   return r;
 }
