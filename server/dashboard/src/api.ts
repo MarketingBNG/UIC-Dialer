@@ -163,7 +163,7 @@ export interface Device {
   fewRecordings?: boolean;
   sims?: DeviceSim[];
   /** What the phone reports about itself (newer apps): the Today tiles it last loaded, and when. */
-  diag?: { shownCalls?: number | null; shownTalkS?: number | null; shownAt?: string | null } | null;
+  diag?: { shownCalls?: number | null; shownTalkS?: number | null; shownAt?: string | null; updateLog?: string[] | null } | null;
   /** Plain-words problems worked out by the server; "info" lines only explain the numbers. */
   problems?: { level: "danger" | "warning" | "info"; text: string }[];
 }

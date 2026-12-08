@@ -25,6 +25,8 @@ export const Diag = z.object({
   /** The rep tapped "Send report" in the app: when, and what they wrote (may be empty). Sent for 24 hours. */
   reportAt: z.iso.datetime().nullish(),
   reportNote: z.string().max(300).nullish(),
+  /** Every step the phone's updater took, oldest first: "2026-12-08T10:03:13Z Installing v1.0.19". */
+  updateLog: z.array(z.string().max(260)).max(40).nullish(),
 });
 export type Diag = z.infer<typeof Diag>;
 

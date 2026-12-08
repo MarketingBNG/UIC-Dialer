@@ -200,6 +200,21 @@ export function HealthPage() {
                     </>
                   )}
                 </dl>
+                {!!d.diag?.updateLog?.length && (
+                  <details className="mt-3 text-sm">
+                    <summary className="cursor-pointer text-muted-foreground">App update log ({d.diag.updateLog.length})</summary>
+                    <ol className="mt-1 space-y-0.5">
+                      {[...d.diag.updateLog].reverse().map((line, i) => {
+                        const cut = line.indexOf(" ");
+                        return (
+                          <li key={i} className="break-words">
+                            <span className="text-muted-foreground">{formatWhen(line.slice(0, cut))}</span> {line.slice(cut + 1)}
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </details>
+                )}
                 <DeviceSims deviceId={d.id} sims={d.sims ?? []} isAdmin={isAdmin} />
                 {isAdmin && !d.revokedAt && (
                   <Button variant="ghost" className="mt-3 -ml-3 px-3 text-destructive hover:text-destructive" onClick={() => setConfirm(d)}>

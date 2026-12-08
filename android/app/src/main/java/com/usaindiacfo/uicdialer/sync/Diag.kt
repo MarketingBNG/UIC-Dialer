@@ -70,6 +70,7 @@ object Diag {
             skipped7d = dao.skippedSince(now - SKIP_WINDOW_MS).associate { it.reason.take(120) to it.count }.takeIf { it.isNotEmpty() },
             updateResult = update.lastResult?.take(200),
             updateCheckAt = iso(update.lastCheckAt),
+            updateLog = UpdateStatus.logLines(context).takeIf { it.isNotEmpty() },
             apiError = err?.first,
             apiErrorAt = err?.let { iso(it.second) },
         )

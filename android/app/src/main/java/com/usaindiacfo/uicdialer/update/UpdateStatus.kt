@@ -23,6 +23,34 @@ object UpdateStatus {
     /** Called from every branch of the worker, including failures. */
     fun record(context: Context, result: String) {
         prefs(context).edit().putLong("lastCheckAt", System.currentTimeMillis()).putString("lastResult", result).apply()
+        log(context, result)
+    }
+
+    /**
+     * The update log: every step the updater took, newest last, sent with the heartbeat and shown on the Health
+     * page. Only the last result used to be kept, so nobody could see where an update had stopped.
+     */
+    fun log(context: Context, text: String, now: Long = System.currentTimeMillis()) = synchronized(this) {
+        val p = prefs(context)
+        p.edit().putString("log", appendLog(p.getString("log", null), text, now)).apply()
+    }
+
+    /** "2026-12-08T10:03:13Z Installing v1.0.19", oldest first. */
+    fun logLines(context: Context): List<String> =
+        prefs(context).getString("log", null).orEmpty().lines().mapNotNull { line ->
+            val ms = line.substringBefore('\t').toLongOrNull() ?: return@mapNotNull null
+            "${java.time.Instant.ofEpochMilli(ms / 1000 * 1000)} ${line.substringAfter('\t')}"
+        }
+
+    internal const val LOG_LINES = 30
+
+    /** Adds a line to the stored log ("millis<TAB>text" per line). A repeat of the last line only moves its time. */
+    internal fun appendLog(stored: String?, text: String, now: Long): String {
+        val lines = stored.orEmpty().lines().filter { it.isNotBlank() }.toMutableList()
+        val clean = text.replace('\n', ' ').replace('\t', ' ').take(200)
+        if (lines.lastOrNull()?.substringAfter('\t') == clean) lines.removeAt(lines.lastIndex)
+        lines += "$now\t$clean"
+        return lines.takeLast(LOG_LINES).joinToString("\n")
     }
 
     /** First run of a newer build: remember when this phone got it. */
@@ -34,6 +62,8 @@ object UpdateStatus {
         // The very first install isn't an update, so only stamp a date once we had an older version on record.
         if (seen > 0) e.putString("updatedTo", BuildConfig.VERSION_NAME).putLong("updatedAt", System.currentTimeMillis())
         e.apply()
+        // Also replaces a left-over "Installing v..." as the last result.
+        if (seen > 0) record(context, "Updated to v${BuildConfig.VERSION_NAME}")
     }
 
     /** Admin requires a newer version than this one (from the last check). */

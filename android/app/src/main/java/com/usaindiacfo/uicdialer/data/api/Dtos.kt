@@ -173,6 +173,7 @@ data class DiagReport(
     val apiErrorAt: String? = null,
     val reportAt: String? = null,
     val reportNote: String? = null,
+    val updateLog: List<String>? = null,
 )
 
 @Serializable data class SimReport(val key: String, val slot: Int? = null, val carrier: String? = null, val number: String? = null)

@@ -69,7 +69,11 @@ class AppUpdater(private val context: Context, private val api: ApiClient) {
         // Android 12+: install through our own session so this app becomes the installer of record; later updates
         // then install silently in the background (AutoUpdate). Falls back to the system installer screen.
         // Not silent here: the person tapped the button, so they get Android's Install prompt (see installSession).
-        if (Build.VERSION.SDK_INT >= 31 && runCatching { AutoUpdate.installSession(context, apk, silent = false) }.isSuccess) return
+        if (Build.VERSION.SDK_INT >= 31) {
+            val session = runCatching { AutoUpdate.installSession(context, apk, silent = false) }
+            if (session.isSuccess) { UpdateStatus.log(context, "Install tapped: asked Android to install"); return }
+            UpdateStatus.log(context, "Install tapped: session failed (${session.exceptionOrNull()?.message}); opening the installer screen")
+        } else UpdateStatus.log(context, "Install tapped: opening the installer screen")
         val uri = FileProvider.getUriForFile(context, authority(context), apk)
         val intent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/vnd.android.package-archive")

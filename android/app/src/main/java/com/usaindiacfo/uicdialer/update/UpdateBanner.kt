@@ -26,6 +26,7 @@ import com.usaindiacfo.uicdialer.appContainer
 import com.usaindiacfo.uicdialer.data.api.LatestApp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 
 /** "7 Dec" for the date an optional update becomes required, in the phone's time zone; null if unknown. */
@@ -74,12 +75,16 @@ fun UpdateBanner(modifier: Modifier = Modifier, checkKey: Any = Unit) {
                     scope.launch {
                         busy = true
                         try {
-                            val file = apk?.takeIf { it.exists() } ?: updater.download(l).also { apk = it }
-                            updater.install(context, file)
+                            // Waits for a background check that is downloading right now, then reuses its file.
+                            AutoUpdate.lock.withLock {
+                                val file = updater.download(l).also { apk = it }
+                                updater.install(context, file)
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
                             error = e.message ?: "Update failed"
+                            UpdateStatus.log(context, "Install tapped: ${error}")
                         } finally {
                             busy = false
                         }

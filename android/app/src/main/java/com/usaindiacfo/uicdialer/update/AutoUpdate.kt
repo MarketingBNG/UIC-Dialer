@@ -39,12 +39,21 @@ object AutoUpdate {
 
     private const val REQUIRED_ONLY = "requiredOnly"
 
+    /**
+     * One update run at a time in this app. Two runs used to start together on every app start (the start-up check
+     * and the hourly one it switches on); both downloaded to the same file and deleted each other's copy, so both
+     * failed and retried together, and the Install button hung on "Downloading..." behind them.
+     */
+    val lock = kotlinx.coroutines.sync.Mutex()
+
     fun schedule(context: Context) {
-        checkRequired(context, ExistingWorkPolicy.KEEP) // app start: a required update shouldn't wait for Wi-Fi
+        checkRequired(context, ExistingWorkPolicy.KEEP) // app start: don't wait for the next 4-hourly run
+        // Any network: the update is about 4 MB, and phones that are never on Wi-Fi never updated. UPDATE (not KEEP)
+        // so phones that already have the old Wi-Fi-only job get the new rule.
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-            WORK, ExistingPeriodicWorkPolicy.KEEP,
+            WORK, ExistingPeriodicWorkPolicy.UPDATE,
             PeriodicWorkRequestBuilder<AutoUpdateWorker>(4, TimeUnit.HOURS)
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).setRequiresBatteryNotLow(true).build())
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).setRequiresBatteryNotLow(true).build())
                 .build(),
         )
     }
@@ -59,10 +68,7 @@ object AutoUpdate {
         )
     }
 
-    /**
-     * Required update: check on any network, and only download if the server says this phone must update
-     * (a normal update still waits for Wi-Fi).
-     */
+    /** A check right now (app start, or the server said an update is required). */
     fun checkRequired(context: Context, policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE) {
         WorkManager.getInstance(context).enqueueUniqueWork(
             "$WORK-required", policy,
@@ -86,8 +92,6 @@ object AutoUpdate {
         )
     }
 
-    internal fun requiredOnly(params: WorkerParameters) = params.inputData.getBoolean(REQUIRED_ONLY, false)
-
     const val EXTRA_SILENT = "silent"
     const val EXTRA_VERSION_CODE = "versionCode"
 
@@ -97,11 +101,17 @@ object AutoUpdate {
      * person is there, so Android's own Install prompt is shown: a phone protection check (Play Protect, Auto
      * Blocker) can then ask them and carry on, where a silent install is simply cancelled and asked again forever.
      */
-    fun installSession(context: Context, apk: File, silent: Boolean) {
+    fun installSession(context: Context, apk: File, silent: Boolean): Boolean {
         val pi = context.packageManager.packageInstaller
         // One install at a time. The background check and the Update button each used to start their own, and every
         // one put its own Play Protect box on screen, so the box came back after "Install anyway".
-        if (installInProgress(pi.mySessions.map { Triple(it.isCommitted, it.isActive, it.updatedMillis) }, System.currentTimeMillis())) return
+        if (installInProgress(pi.mySessions.map { Triple(it.isCommitted, it.isActive, it.updatedMillis) }, System.currentTimeMillis())) {
+            // In the background: leave the running install alone. From the button: the person is asking now, and the
+            // earlier install may be waiting on a prompt they never saw (the button then did nothing for 10 minutes),
+            // so drop it and start again with the prompt in front of them.
+            if (silent) return false
+            pi.mySessions.forEach { runCatching { pi.abandonSession(it.sessionId) } }
+        }
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setAppPackageName(context.packageName)
         if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(
@@ -120,6 +130,7 @@ object AutoUpdate {
             )
             s.commit(status.intentSender)
         }
+        return true
     }
 
     /** "Update ready - tap to install", opening [tap] (the system installer). */
@@ -152,8 +163,14 @@ object AutoUpdate {
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 }
 
-class AutoUpdateWorker(context: Context, private val params: WorkerParameters) : CoroutineWorker(context, params) {
+class AutoUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        // Another run (or the Install button) is already checking and downloading: it will do the job.
+        if (!AutoUpdate.lock.tryLock()) return Result.success()
+        return try { run() } finally { AutoUpdate.lock.unlock() }
+    }
+
+    private suspend fun run(): Result {
         val ctx = applicationContext
         UpdateStatus.noteCurrentVersion(ctx)
         val updater = AppUpdater(ctx, ctx.container.apiClient)
@@ -167,9 +184,8 @@ class AutoUpdateWorker(context: Context, private val params: WorkerParameters) :
             UpdateStatus.record(ctx, "Up to date")
             return Result.success()
         }
-        if (AutoUpdate.requiredOnly(params) && !required) return Result.success() // normal update: waits for Wi-Fi
         val v = "v${latest.versionName ?: latest.versionCode}"
-        UpdateStatus.record(ctx, "Downloading $v")
+        UpdateStatus.record(ctx, "Downloading $v" + if (required) " (required)" else "")
         val apk = runCatching { updater.download(latest) }.getOrElse {
             UpdateStatus.record(ctx, "Download of $v failed: ${it.message ?: "error"}")
             return Result.retry()
@@ -187,8 +203,11 @@ class AutoUpdateWorker(context: Context, private val params: WorkerParameters) :
                 AutoUpdate.notifyReady(ctx, AutoUpdate.viewIntent(ctx, apk))
             }
             Build.VERSION.SDK_INT >= 31 -> runCatching { AutoUpdate.installSession(ctx, apk, silent = true) }
-                .onSuccess { UpdateStatus.record(ctx, "Installing $v") }
-                .onFailure { UpdateStatus.record(ctx, waiting); AutoUpdate.notifyReady(ctx, AutoUpdate.viewIntent(ctx, apk)) }
+                .onSuccess { started -> UpdateStatus.record(ctx, if (started) "Installing $v" else "$v: an install is already running") }
+                .onFailure {
+                    UpdateStatus.record(ctx, "$v: could not start the install (${it.message ?: it.javaClass.simpleName}); $waiting")
+                    AutoUpdate.notifyReady(ctx, AutoUpdate.viewIntent(ctx, apk))
+                }
             else -> {
                 UpdateStatus.record(ctx, waiting)
                 AutoUpdate.notifyReady(ctx, AutoUpdate.viewIntent(ctx, apk))
@@ -223,7 +242,7 @@ class UpdateStatusReceiver : BroadcastReceiver() {
         else intent.getParcelableExtra(Intent.EXTRA_INTENT)) ?: return
         // From the Update button the app is on screen, so the install prompt opens right away; in the background
         // Android blocks that, and the notification is the way in.
-        UpdateStatus.record(context, "Update ready, waiting for you to tap Install")
+        UpdateStatus.record(context, "Android is asking to confirm the install (prompt or notification)")
         runCatching { context.startActivity(Intent(confirm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
         AutoUpdate.notifyReady(context, confirm)
     }
