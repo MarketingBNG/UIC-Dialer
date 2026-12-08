@@ -64,7 +64,9 @@ class AuthRepository(
     suspend fun signOut() = withContext(NonCancellable + Dispatchers.IO) {
         tokens.refreshToken?.let { runCatching { api.logout(it) } }
         tokens.clear()
-        db.clearAllTables()
+        // Outcomes saved but not sent yet are kept (sign-out used to delete them); they are sent after the same rep
+        // signs in again and dropped if a different rep does (see signIn).
+        db.clearExceptQueuedActivities()
         com.usaindiacfo.uicdialer.dialer.ContactCache(appContext).clear() // the next rep must not see these contacts
         DialPrefs(appContext).pending = null // a dial from this session must not be logged as the next rep
         google.clear(appContext)

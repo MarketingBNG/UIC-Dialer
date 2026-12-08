@@ -48,6 +48,9 @@ class LiveEvents(
     private var job: Job? = null
     private var started = 0
 
+    /** A laptop "dial" request that arrived on this connection (set by AppContainer); see RemoteDialService.handleDial. */
+    var onDial: ((String) -> Unit)? = null
+
     /** Connects while at least one activity is started. */
     fun attach(app: Application) {
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
@@ -96,6 +99,7 @@ class LiveEvents(
                             connectedOnce = true
                         }
                         "change" -> TOPIC.find(data)?.groupValues?.get(1)?.let { _changes.tryEmit(it) }
+                        "dial" -> onDial?.invoke(data)
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {

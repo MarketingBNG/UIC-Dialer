@@ -419,6 +419,12 @@ class ApiClient(
     private fun Response.toApiException(): ApiException {
         val parsed = runCatching { json.decodeFromString<ErrorBody>(body.string()) }.getOrNull()
         val msg = parsed?.error
+        // A real end of session wipes the tokens (onRefreshFailed). A 401 with the tokens still here means the
+        // refresh could not be done right now (no signal, server busy): callers must retry, not act as signed out,
+        // which stopped every upload until the next hour.
+        if (code == 401 && tokens.refreshToken != null && !request.url.encodedPath.startsWith("/v1/auth/")) {
+            return ApiException(503, "Could not renew the sign-in just now; will retry", fromServer = false)
+        }
         return ApiException(code, msg ?: message.ifBlank { "HTTP $code" }, fromServer = msg != null, errorCode = parsed?.code)
     }
 

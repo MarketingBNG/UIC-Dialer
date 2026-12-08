@@ -39,17 +39,20 @@ import java.util.concurrent.TimeUnit
  */
 class RemoteDialService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val json = Json { ignoreUnknownKeys = true }
-    /** Requests already handled (a reconnect must never dial twice). */
-    private val seen = ArrayDeque<String>()
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         createChannel(this)
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(), type)
+        // Android can refuse this when it restarts the service in the background; that crashed the app. Stop
+        // quietly: the next app open starts the service again.
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(), type)
+        } catch (e: Exception) {
+            stopSelf()
+            return
+        }
         scope.launch { listen() }
     }
 
@@ -90,7 +93,7 @@ class RemoteDialService : Service() {
                         val line = source.readUtf8Line() ?: break
                         when {
                             line.isEmpty() -> {
-                                if (event == "dial") onDial(data.toString())
+                                if (event == "dial") handleDial(this@RemoteDialService, data.toString())
                                 event = "message"
                                 data.setLength(0)
                             }
@@ -108,37 +111,6 @@ class RemoteDialService : Service() {
             }
             delay(backoffMs)
             backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
-        }
-    }
-
-    private fun onDial(raw: String) {
-        val req = runCatching { json.decodeFromString(RemoteDialRequest.serializer(), raw) }.getOrNull() ?: return
-        if (req.id in seen) return
-        seen.addLast(req.id)
-        while (seen.size > 20) seen.removeFirst()
-        // A request that waited (the phone was offline) is dropped: the laptop has fallen back to Phone Link.
-        if (System.currentTimeMillis() - req.at > MAX_AGE_MS) return
-        val error = placeCall(req.phone)
-        scope.launch { runCatching { container.apiClient.postDialAck(req.id, error == null, error) } }
-    }
-
-    /** Null when the call was handed to the phone; otherwise why not. */
-    private fun placeCall(phone: String): String? {
-        val n = DialLogic.cleanNumber(phone)
-        if (n.isEmpty()) return "bad number"
-        if (checkSelfPermission(android.Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
-            return "phone permission is off in UIC Dialer"
-        }
-        return try {
-            // Telecom places the call itself (no screen of ours), so this works with the phone locked in a pocket.
-            // The phone's own dialer runs the call, so its recorder and our upload keep working.
-            getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", n, null), android.os.Bundle())
-            DialPrefs(this).addAppDial(n, System.currentTimeMillis())
-            null
-        } catch (e: SecurityException) {
-            "phone permission is off in UIC Dialer"
-        } catch (e: Exception) {
-            e.message?.take(100) ?: "could not dial"
         }
     }
 
@@ -171,8 +143,69 @@ class RemoteDialService : Service() {
         private const val ACTION_STOP = "com.usaindiacfo.uicdialer.REMOTE_DIAL_STOP"
         private const val PREFS = "remote_dial"
         private const val KEY_ON = "on"
-        /** The laptop waits 6 s for an answer, then uses Phone Link's dialer instead. */
-        private const val MAX_AGE_MS = 15_000L
+        /**
+         * The laptop waits 6 s for an answer, then uses Phone Link's dialer instead. A request older than this is
+         * refused, or both would dial the same call (it was 15 s).
+         */
+        private const val MAX_AGE_MS = 5_000L
+        private val json = Json { ignoreUnknownKeys = true }
+        private val ackScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        /** Requests already handled (a reconnect, or the app's second connection, must never dial twice). */
+        private val seen = ArrayDeque<String>()
+
+        /**
+         * A "dial" event from the server. The server sends it to the phone's newest connection, which is either
+         * this service's or the one the app keeps while it is on screen (LiveEvents); that one used to ignore it,
+         * so a Call click on the laptop did nothing while the app was open on the phone.
+         */
+        fun handleDial(context: Context, raw: String) {
+            val app = context.applicationContext
+            val req = runCatching { json.decodeFromString(RemoteDialRequest.serializer(), raw) }.getOrNull() ?: return
+            synchronized(seen) {
+                if (req.id in seen) return
+                seen.addLast(req.id)
+                while (seen.size > 20) seen.removeFirst()
+            }
+            val error = when {
+                !isEnabled(app) -> "Calls from PC is turned off on the phone"
+                // Waited too long (the phone was offline): the laptop has fallen back to Phone Link.
+                System.currentTimeMillis() - req.at > MAX_AGE_MS -> "the request reached the phone too late"
+                onCall(app) -> "the phone is already on a call"
+                else -> placeCall(app, req.phone)
+            }
+            // The laptop dials through Phone Link when it hears nothing, so a lost answer means a second call.
+            ackScope.launch {
+                repeat(3) { i ->
+                    if (i > 0) delay(1500)
+                    if (runCatching { app.container.apiClient.postDialAck(req.id, error == null, error) }.isSuccess) return@launch
+                }
+            }
+        }
+
+        private fun onCall(context: Context): Boolean = runCatching {
+            context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED &&
+                context.getSystemService(TelecomManager::class.java).isInCall
+        }.getOrDefault(false)
+
+        /** Null when the call was handed to the phone; otherwise why not. */
+        private fun placeCall(context: Context, phone: String): String? {
+            val n = DialLogic.cleanNumber(phone)
+            if (n.isEmpty()) return "bad number"
+            if (context.checkSelfPermission(android.Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+                return "phone permission is off in UIC Dialer"
+            }
+            return try {
+                // Telecom places the call itself (no screen of ours), so this works with the phone locked in a pocket.
+                // The phone's own dialer runs the call, so its recorder and our upload keep working.
+                context.getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", n, null), android.os.Bundle())
+                DialPrefs(context).addAppDial(n, System.currentTimeMillis())
+                null
+            } catch (e: SecurityException) {
+                "phone permission is off in UIC Dialer"
+            } catch (e: Exception) {
+                e.message?.take(100) ?: "could not dial"
+            }
+        }
 
         fun isEnabled(context: Context): Boolean =
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ON, true) // on by default: the laptop's Call dials this phone

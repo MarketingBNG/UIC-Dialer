@@ -24,6 +24,7 @@ object Notifications {
     const val SUMMARY_ID = 9001
     const val CALLER_ID = 9002
     const val MISSED_SUMMARY_ID = 9003
+    const val SIGNED_OUT_ID = 9006
 
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < 26) return
@@ -51,6 +52,25 @@ object Notifications {
     }
 
     fun cancel(context: Context, id: Int) = NotificationManagerCompat.from(context).cancel(id)
+
+    /** The server ended this phone's sign-in (not the rep's own Sign out): nothing uploads until they sign in again. */
+    fun showSignedOut(context: Context) {
+        createChannels(context)
+        val open = PendingIntent.getActivity(
+            context, SIGNED_OUT_ID, context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        notify(
+            context, SIGNED_OUT_ID,
+            androidx.core.app.NotificationCompat.Builder(context, CH_FOLLOWUPS)
+                .setSmallIcon(com.usaindiacfo.uicdialer.R.drawable.ic_stat_call)
+                .setContentTitle("You were signed out of UIC Dialer")
+                .setContentText("Open the app and sign in again. Calls are not uploaded until you do.")
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .build(),
+        )
+    }
 
     /** PendingIntents are told apart by their data Uri (extras don't count), so each gets its own. */
     private fun uri(vararg parts: String) = Uri.parse("uic://" + parts.joinToString("/") { Uri.encode(it) })

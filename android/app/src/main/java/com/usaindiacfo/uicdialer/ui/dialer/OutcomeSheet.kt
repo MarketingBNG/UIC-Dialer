@@ -245,7 +245,9 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
         )
     }
 
-    ModalBottomSheet(onDismissRequest = ::skip, sheetState = sheet) {
+    // Swipe, Back or a tap outside only hides the sheet: it used to count as "Don't log" and the outcome was
+    // never asked again. The dial stays pending, so the sheet returns the next time the app is opened.
+    ModalBottomSheet(onDismissRequest = onDone, sheetState = sheet) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),

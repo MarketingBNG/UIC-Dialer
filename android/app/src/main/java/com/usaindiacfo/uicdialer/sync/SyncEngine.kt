@@ -132,6 +132,10 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
         dao.setStatus(r.id, RecordingStatus.SKIPPED, "File missing"); null
     } catch (e: SecurityException) {
         dao.setStatus(r.id, RecordingStatus.SKIPPED, "No access"); null
+    } catch (e: IllegalArgumentException) { // a deleted file in a picked folder is reported this way
+        dao.setStatus(r.id, RecordingStatus.SKIPPED, "File missing"); null
+    } catch (e: Exception) { // storage not ready: size unknown, the upload below decides
+        -1L
     }
 
     private suspend fun hash(r: RecordingEntity): String? = try {
@@ -140,8 +144,25 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
         dao.setStatus(r.id, RecordingStatus.SKIPPED, "File missing"); null
     } catch (e: SecurityException) {
         dao.setStatus(r.id, RecordingStatus.SKIPPED, "No access"); null
-    } catch (e: IOException) {
-        dao.markFailed(r.id, e.message); null
+    } catch (e: IllegalArgumentException) {
+        dao.setStatus(r.id, RecordingStatus.SKIPPED, "File missing"); null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) { // anything else used to end the whole run with this file first in line again
+        dao.markFailed(r.id, e.message ?: e.javaClass.simpleName); null
+    }
+
+    /**
+     * [id] stopped the run with a "server/network" failure. When the same file does that [BLOCKER_SKIP_AFTER] runs
+     * in a row it goes last, so the files behind it upload. If it then still fails in a run where other files
+     * went through, the network is fine and the fault is this file's: an attempt is counted (5 = given up).
+     * A server outage never counts attempts: nothing uploads then.
+     */
+    private suspend fun noteBlocker(id: Long, message: String?) {
+        val count = if (prefs.blockerId == id) (prefs.blockerCount + 1).coerceAtMost(1000) else 1
+        prefs.blockerId = id
+        prefs.blockerCount = count
+        if (count >= BLOCKER_SKIP_AFTER && uploadedCount.get() > 0) dao.markFailed(id, message ?: "Upload kept failing")
     }
 
     /** Uploads pending files for [source], newest first; one at a time on low-RAM phones. */
@@ -159,8 +180,17 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
         var outcome = UploadOutcome.DONE
         stopRun = false
         uploadedCount.set(0)
+        // A file that stopped the last few runs goes last, so it no longer blocks everything behind it.
+        var last: Long? = prefs.blockerId.takeIf { prefs.blockerCount >= BLOCKER_SKIP_AFTER }
+        last?.let { tried += it }
         while (!isStopped() && !stopRun) {
-            val batch = dao.nextPending(source, parallel + tried.size).filter { it.id !in tried }.take(parallel)
+            var batch = dao.nextPending(source, parallel + tried.size).filter { it.id !in tried }.take(parallel)
+            if (batch.isEmpty() && last != null) {
+                val id = last
+                last = null
+                tried -= id
+                batch = dao.nextPending(source, 1 + tried.size).filter { it.id == id }
+            }
             if (batch.isEmpty()) break
             val results = coroutineScope { batch.map { async { uploadOne(it, cfg) } }.awaitAll() }
             batch.zip(results).forEach { (r, res) -> if (res != UploadOutcome.DONE) tried += r.id }
@@ -247,7 +277,7 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
                 // Server down, redeploying, rate-limited, or a proxy error page: not this file's fault. Keep it
                 // pending without burning an attempt (5 burns = FAILED for good), and end the run so the other
                 // files don't each wait out the same failure; WorkManager backs off and retries.
-                e.isTransient -> { keepTmp = true; dao.setStatus(r.id, RecordingStatus.PENDING, e.message); stopRun = true; UploadOutcome.RETRY }
+                e.isTransient -> { keepTmp = true; dao.setStatus(r.id, RecordingStatus.PENDING, e.message); noteBlocker(r.id, e.message); stopRun = true; UploadOutcome.RETRY }
                 // Resume offset out of step (e.g. two runs raced): the next run asks the server again.
                 e.code == 409 -> { keepTmp = true; dao.setStatus(r.id, RecordingStatus.PENDING, e.message); UploadOutcome.RETRY }
                 else -> { dao.markFailed(r.id, e.message); UploadOutcome.FILE_FAILED }
@@ -260,7 +290,7 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
             if (e.cause is SecurityException) { dao.setStatus(r.id, RecordingStatus.SKIPPED, "No access"); UploadOutcome.DONE }
             // Network trouble: don't burn an attempt, and stop the run (the next file would hit the same timeout);
             // WorkManager backs off and retries.
-            else if (isNetworkError(e)) { keepTmp = true; dao.setStatus(r.id, RecordingStatus.PENDING, e.message); stopRun = true; UploadOutcome.RETRY }
+            else if (isNetworkError(e)) { keepTmp = true; dao.setStatus(r.id, RecordingStatus.PENDING, e.message); noteBlocker(r.id, e.message); stopRun = true; UploadOutcome.RETRY }
             // Anything else (unreadable or corrupt file, encoder error) is this file's problem. Treating it as network
             // trouble kept one bad file pending forever and ended every run before the others were tried.
             else { dao.markFailed(r.id, e.message ?: e.javaClass.simpleName); UploadOutcome.FILE_FAILED }
@@ -300,6 +330,9 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
     }
 
     companion object {
+        /** Runs in a row one file may stop before it is moved to the back of the queue. */
+        const val BLOCKER_SKIP_AFTER = 3
+
         /** Below this a dropped upload is cheap to repeat, so skip the extra progress request. */
         const val RESUME_MIN_BYTES = 256 * 1024L
 

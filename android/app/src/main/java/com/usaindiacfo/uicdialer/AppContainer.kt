@@ -27,7 +27,15 @@ class AppContainer(private val context: Context) {
         TokenStore(context).apply {
             // Session ended server-side: stop sync and drop cached call data, but keep unsent dialer outcomes
             // (signOut() is the explicit "wipe everything").
-            onSessionEnded = { appScope.launch { SyncScheduler.cancelSyncWork(context); db.clearExceptQueuedActivities(); contactCache.clear(); DialPrefs(context).pending = null } }
+            onSessionEnded = {
+                appScope.launch {
+                    SyncScheduler.cancelSyncWork(context); db.clearExceptQueuedActivities(); contactCache.clear(); DialPrefs(context).pending = null
+                    // Say so: this used to be silent, and calls then went unuploaded for days until the rep happened
+                    // to open the app. Posted after watchSession has cleared the old notifications.
+                    kotlinx.coroutines.delay(2_000)
+                    if (user.value == null) com.usaindiacfo.uicdialer.reminders.Notifications.showSignedOut(context)
+                }
+            }
         }
     }
     val apiClient by lazy { ApiClient(BuildConfig.API_URL, tokenStore) }
@@ -38,7 +46,10 @@ class AppContainer(private val context: Context) {
     val contactCache by lazy { com.usaindiacfo.uicdialer.dialer.ContactCache(context) }
     val outcomeCatalog by lazy { com.usaindiacfo.uicdialer.dialer.OutcomeCatalog(context) { apiClient } }
     val dncCheck by lazy { com.usaindiacfo.uicdialer.dialer.DncCheck(db.dncHashes()) }
-    val liveEvents by lazy { com.usaindiacfo.uicdialer.dialer.LiveEvents(apiClient, appScope) { tokenStore.user.value != null } }
+    val liveEvents by lazy {
+        com.usaindiacfo.uicdialer.dialer.LiveEvents(apiClient, appScope) { tokenStore.user.value != null }
+            .apply { onDial = { com.usaindiacfo.uicdialer.dialer.RemoteDialService.handleDial(context, it) } }
+    }
     val activityRepository by lazy { ActivityRepository(context, db.pendingActivities()) { tokenStore.user.value?.id } }
 
     /**
@@ -54,6 +65,8 @@ class AppContainer(private val context: Context) {
             if (now) com.usaindiacfo.uicdialer.reminders.Reminders.init(context)
             else {
                 com.usaindiacfo.uicdialer.reminders.Reminders.clearSession(context)
+                // "Ready for calls from your PC" must not stay up while nobody is signed in.
+                runCatching { context.stopService(android.content.Intent(context, com.usaindiacfo.uicdialer.dialer.RemoteDialService::class.java)) }
                 runCatching { deviceConfigRepository.forgetUser() }
             }
         }

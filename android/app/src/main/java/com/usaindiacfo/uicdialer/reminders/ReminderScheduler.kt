@@ -120,7 +120,10 @@ object ReminderScheduler {
     fun snooze(context: Context, spec: ReminderSpec, atMs: Long) {
         val store = ReminderStore(context)
         store.snoozes = store.snoozes + (spec.key to atMs)
-        apply(context, store, store.scheduled.filter { it.key != spec.key } + spec.copy(atMs = atMs))
+        // Keep only alarms still to come: re-arming one that already fired made it ring again at once.
+        val now = System.currentTimeMillis()
+        val keep = store.scheduled.filter { it.key != spec.key && ReminderPlan.pending(it.key, it.atMs, store.fired, now) }
+        apply(context, store, keep + spec.copy(atMs = atMs))
     }
 
     @Synchronized
