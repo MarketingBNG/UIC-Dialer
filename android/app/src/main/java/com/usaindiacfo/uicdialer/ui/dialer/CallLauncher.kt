@@ -56,6 +56,7 @@ class Caller internal constructor(private val start: (DialRequest) -> Unit) {
 fun rememberCaller(): Caller {
     val context = LocalContext.current
     val dncCheck = appContainer().dncCheck
+    val container = appContainer()
     val api = appContainer().apiClient
     val scope = rememberCoroutineScope()
     var waiting by remember { mutableStateOf<DialRequest?>(null) }
@@ -63,6 +64,8 @@ fun rememberCaller(): Caller {
     var waitingNumber by rememberSaveable { mutableStateOf<String?>(null) }
     var waitingItemId by rememberSaveable { mutableStateOf<String?>(null) }
     var warn by remember { mutableStateOf<DialRequest?>(null) }
+    // No do-not-call list on the phone yet and the server could not be reached (just signed in, offline).
+    var unchecked by remember { mutableStateOf<DialRequest?>(null) }
     // Two SIMs: the rep picks which number to call from (like the phone's own dialer).
     var pick by remember { mutableStateOf<Pair<DialRequest, List<SimInfo.CallSim>>?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -135,10 +138,29 @@ fun rememberCaller(): Caller {
         )
     }
 
+    unchecked?.let { r ->
+        // Not the "Do not call" box: nothing says this number is on the list, so "Call" records no override.
+        AlertDialog(
+            onDismissRequest = { unchecked = null },
+            title = { Text("Do-not-call list not checked") },
+            text = { Text("The do-not-call list could not be downloaded (no connection), so this number was not checked against it.") },
+            confirmButton = { TextButton(onClick = { unchecked = null; placeNow(r) }) { Text("Call") } },
+            dismissButton = { TextButton(onClick = { unchecked = null }) { Text("Cancel") } },
+        )
+    }
+
     return remember {
         Caller { r ->
             if (r.dnc != null) warn = r
-            else scope.launch { if (dncCheck.isDnc(r.number)) warn = r else placeNow(r) }
+            else scope.launch {
+                // Any trouble in the freshness check falls back to the list already on the phone.
+                val haveList = runCatching { container.deviceConfigRepository.dncReadyForDial(container.appScope) }.getOrDefault(true)
+                when {
+                    dncCheck.isDnc(r.number) -> warn = r
+                    !haveList -> unchecked = r
+                    else -> placeNow(r)
+                }
+            }
         }
     }
 }

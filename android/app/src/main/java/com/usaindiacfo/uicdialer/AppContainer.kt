@@ -67,6 +67,8 @@ class AppContainer(private val context: Context) {
                 com.usaindiacfo.uicdialer.reminders.Notifications.cancel(context, com.usaindiacfo.uicdialer.reminders.Notifications.SIGNED_OUT_ID)
                 // Sign-out stops "Calls from PC"; without this it stayed off until the app was opened again.
                 com.usaindiacfo.uicdialer.dialer.RemoteDialService.startIfEnabled(context)
+                // The do-not-call list is wiped at sign-out: fetch it now, not at the first sync.
+                appScope.launch { runCatching { deviceConfigRepository.syncDnc() } }
             }
             else {
                 com.usaindiacfo.uicdialer.reminders.Reminders.clearSession(context)

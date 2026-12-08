@@ -13,6 +13,12 @@ import com.usaindiacfo.uicdialer.reminders.ReminderStore
 import com.usaindiacfo.uicdialer.reminders.Reminders
 import com.usaindiacfo.uicdialer.sync.SyncPrefs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -83,21 +89,44 @@ class DeviceConfigRepository(
      * Downloads the hashed do-not-call list (every rep, not only business-only mode). ETag only while the table
      * is loaded, so a list wiped at sign-out is fetched in full. Failures keep the old list. Returns false on error.
      */
-    suspend fun syncDnc(): Boolean {
-        val dao = dnc ?: return true
+    suspend fun syncDnc(): Boolean = dncLock.withLock {
+        val dao = dnc ?: return@withLock true
         val prefs = SyncPrefs(context)
-        return try {
+        try {
             val etag = if (dao.loaded()) prefs.dncEtag else null
             api.dncHashes(etag)?.let { (list, newEtag) ->
                 dao.replaceAll(list.hashes)
                 prefs.dncEtag = newEtag
             }
+            // Only a reply from the server counts as fresh (a 304 too); a failed fetch never does.
+            prefs.dncCheckedAt = System.currentTimeMillis()
             true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             false // includes a 404 from a server without DNC
         }
+    }
+
+    /** One download at a time: the dial check, the sign-in and the background sync could otherwise overlap. */
+    private val dncLock = Mutex()
+    private var dncJob: Deferred<Boolean>? = null
+
+    /**
+     * Right before a dial: makes sure the do-not-call list is fresh. The list used to be refreshed only with the
+     * 6-hourly config, so a number marked do-not-call that morning could be dialled all day, and on a new sign-in
+     * (the list is wiped at sign-out) nothing was checked until the first download. Waits at most [waitMs]; the
+     * download, started in [scope], carries on after that. Returns whether a list is on the phone afterwards.
+     */
+    suspend fun dncReadyForDial(scope: CoroutineScope, waitMs: Long = com.usaindiacfo.uicdialer.dialer.DncCheck.DIAL_WAIT_MS): Boolean {
+        val dao = dnc ?: return true
+        val due = com.usaindiacfo.uicdialer.dialer.DncCheck.needsSync(
+            dao.loaded(), SyncPrefs(context).dncCheckedAt, System.currentTimeMillis(), com.usaindiacfo.uicdialer.dialer.DncCheck.DIAL_MAX_AGE_MS,
+        )
+        if (!due) return true
+        val job = synchronized(this) { dncJob?.takeIf { it.isActive } ?: scope.async { syncDnc() }.also { dncJob = it } }
+        withTimeoutOrNull(waitMs) { job.await() }
+        return dao.loaded()
     }
 
     /**
@@ -118,7 +147,13 @@ class DeviceConfigRepository(
         val fetchedAt = context.configStore.data.first()[keyFetchedAt] ?: 0
         val fresh = System.currentTimeMillis() - fetchedAt < maxAgeMs
         // Business-only without a client list holds saved-contact calls, so don't wait out the cache age.
-        if (fresh && !(current().businessOnly && !clients.loaded()) && (dnc == null || dnc.loaded())) return current()
+        if (fresh && !(current().businessOnly && !clients.loaded()) && (dnc == null || dnc.loaded())) {
+            // The do-not-call list changes during the day: keep it within 30 min, not 6 h (cheap: 304 when unchanged).
+            if (dnc != null && com.usaindiacfo.uicdialer.dialer.DncCheck.needsSync(
+                    true, SyncPrefs(context).dncCheckedAt, System.currentTimeMillis(), com.usaindiacfo.uicdialer.dialer.DncCheck.BACKGROUND_MAX_AGE_MS,
+                )) syncDnc()
+            return current()
+        }
         return runCatching { refresh() }.getOrElse { current() }
     }
 }
