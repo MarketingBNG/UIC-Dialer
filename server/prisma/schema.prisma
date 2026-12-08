@@ -173,6 +173,9 @@ model Device {
   /// Recordings the phone gave up uploading (5 failures) and their most common error; null from older apps.
   gaveUpCount    Int?      @map("gave_up_count")
   uploadError    String?   @map("upload_error")
+  /// What the phone reports for troubleshooting (Diag in routes/device.ts): tile numbers shown, waiting split, skips, update, last failed request.
+  diag           Json?
+  diagAt         DateTime? @map("diag_at")
   revokedAt      DateTime? @map("revoked_at")
   /// First heartbeat that listed SIMs; never changes. SIMs reported later than this are "new".
   simsReportedAt DateTime? @map("sims_reported_at")

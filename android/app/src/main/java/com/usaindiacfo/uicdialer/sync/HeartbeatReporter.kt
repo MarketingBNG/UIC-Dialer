@@ -50,6 +50,7 @@ object HeartbeatReporter {
                     defaultDialer = DeviceHealth.defaultDialer(context),
                     sims = SimInfo.reports(context).takeIf { it.isNotEmpty() },
                     backlogFgsError = prefs.backlogForegroundError,
+                    diag = runCatching { Diag.report(context, now) }.getOrNull(),
                 ),
             )
         }.onFailure { lastSent.set(prev) }

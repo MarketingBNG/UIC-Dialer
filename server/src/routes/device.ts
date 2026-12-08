@@ -10,6 +10,7 @@ import { hashKey } from "../privacy/clientNumbers.js";
 import { getSettings, updateState } from "../settings.js";
 import { LEAD_STATUSES, getLeadSettings } from "../leads/tags.js";
 import { SimReport, setSimNumber, upsertSims } from "../devices/sims.js";
+import { Diag } from "../devices/problems.js";
 
 const Heartbeat = z.object({
   appVersion: z.string().max(40).optional(),
@@ -31,6 +32,8 @@ const Heartbeat = z.object({
   /** Recordings the phone gave up on (not in pendingCount) and their most common error; absent from older apps. */
   gaveUpCount: z.number().int().min(0).max(10_000_000).nullable().optional(),
   uploadError: z.string().max(200).nullable().optional(),
+  /** Troubleshooting facts (devices/problems.ts); absent from older apps. */
+  diag: Diag.optional(),
 });
 
 const SimNumber = z.object({ simKey: z.string().min(1).max(100), number: z.string().max(40).nullish() });
@@ -83,6 +86,7 @@ export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
         backlogFgsError: health(body.backlogFgsError),
         gaveUpCount: health(body.gaveUpCount),
         uploadError: health(body.uploadError),
+        ...(body.diag ? { diag: body.diag, diagAt: new Date() } : {}),
         lastSeenAt: new Date(),
       },
     });

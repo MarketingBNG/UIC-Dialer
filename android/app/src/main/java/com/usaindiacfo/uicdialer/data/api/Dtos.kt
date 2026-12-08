@@ -153,6 +153,24 @@ data class HeartbeatRequest(
     /** Recordings the uploader gave up on (not counted in [pendingCount]) and their most common error. */
     val gaveUpCount: Int? = null,
     val uploadError: String? = null,
+    /** Troubleshooting facts (sync/Diag.kt); older servers ignore it. */
+    val diag: DiagReport? = null,
+)
+
+/** See sync/Diag.kt. Times are ISO instants. */
+@Serializable
+data class DiagReport(
+    val versionCode: Int? = null,
+    val shownCalls: Int? = null,
+    val shownTalkS: Int? = null,
+    val shownAt: String? = null,
+    val pendingNew: Int? = null,
+    val pendingOld: Int? = null,
+    val skipped7d: Map<String, Int>? = null,
+    val updateResult: String? = null,
+    val updateCheckAt: String? = null,
+    val apiError: String? = null,
+    val apiErrorAt: String? = null,
 )
 
 @Serializable data class SimReport(val key: String, val slot: Int? = null, val carrier: String? = null, val number: String? = null)

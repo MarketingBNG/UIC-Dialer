@@ -6,6 +6,7 @@ import { Prisma, type AuditAction, type User } from "../generated/prisma/client.
 import { LEAD_STATUSES, LeadSettings, getLeadSettings, saveLeadSettings } from "../leads/tags.js";
 import { DeviceConfig, getSettings, withoutCallingKeys } from "../settings.js";
 import { bucketName, callsWithoutRecordings, fewRecordings, isThrottled } from "../devices/health.js";
+import { callArrivals, countBefore, phoneProblems, readDiag, shownToday } from "../devices/problems.js";
 import { fromNumbers, isNewSim, setSimNumber } from "../devices/sims.js";
 import { firefliesUsage } from "../fireflies/budget.js";
 import { compressionStats, queueCompressionBackfill, queueSummaryBackfill, queueTranslationBackfill } from "../jobs/queue.js";
@@ -547,13 +548,30 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get("/api/devices", managers, async () => {
     const now = new Date();
-    const { recording } = await getCallingSettings(deps.db);
+    const { recording, flagWaiting } = await getCallingSettings(deps.db);
     const devices = await deps.db.device.findMany({
       orderBy: { lastSeenAt: { sort: "desc", nulls: "last" } },
       include: { user: { select: { id: true, name: true, email: true } }, sims: { orderBy: { slot: "asc" } } },
     });
+    const { latestApp } = await getSettings(deps.db);
+    const latest = latestApp ? { versionCode: latestApp.versionCode, versionName: latestApp.versionName } : null;
+    // Phones that loaded their Today tiles today: what the server had for that user at that moment.
+    const shown = new Map<string, Date>();
+    for (const d of devices) {
+      const at = d.revokedAt ? null : shownToday(readDiag(d.diag), now);
+      if (at) shown.set(d.id, at);
+    }
+    const arrived = await callArrivals(deps.db, [...new Set(devices.filter((d) => shown.has(d.id)).map((d) => d.userId))], now);
     return devices.map(({ sims, ...d }) => ({
       ...d,
+      problems: d.revokedAt
+        ? []
+        : phoneProblems(d, {
+            now,
+            latest,
+            flagWaiting,
+            serverCallsAtShown: shown.has(d.id) ? countBefore(arrived.get(d.userId) ?? [], shown.get(d.id)!) : null,
+          }),
       sims: sims.map((x) => ({
         key: x.simKey, slot: x.slot, carrier: x.carrier, number: x.number, numberSetBy: x.numberSetBy,
         firstSeenAt: x.firstSeenAt, lastSeenAt: x.lastSeenAt, isNew: isNewSim(x, d.simsReportedAt),

@@ -53,7 +53,10 @@ export function HealthPage() {
 
   const now = Date.now();
   // Active devices first, revoked at the bottom; server order (last seen desc) otherwise.
-  const sorted = devices.data ? [...devices.data].sort((a, b) => Number(!!a.revokedAt) - Number(!!b.revokedAt)) : [];
+  // Phones with something to fix come first among the active ones.
+  const sorted = devices.data
+    ? [...devices.data].sort((a, b) => Number(!!a.revokedAt) - Number(!!b.revokedAt) || Number(toFix(b) > 0) - Number(toFix(a) > 0))
+    : [];
 
   return (
     <>
@@ -103,7 +106,7 @@ export function HealthPage() {
                     </div>
                   </div>
                   <div className="flex shrink-0 flex-wrap justify-end gap-1">
-                    {d.revokedAt ? <Badge variant="neutral">Signed out</Badge> : stale ? <Badge variant="warning">Offline over a day</Badge> : <Badge variant="success">OK</Badge>}
+                    {d.revokedAt ? <Badge variant="neutral">Signed out</Badge> : stale ? <Badge variant="warning">Offline over a day</Badge> : toFix(d) > 0 ? <Badge variant="warning">Needs attention</Badge> : <Badge variant="success">OK</Badge>}
                     {!d.revokedAt && !d.permissionsOk && <Badge variant="danger">Permissions missing</Badge>}
                     {!d.revokedAt && d.throttled && <Badge variant="warning">Phone is slowing the app</Badge>}
                     {!d.revokedAt && d.callsWithoutRecordings && <Badge variant="danger">Calls but no recordings</Badge>}
@@ -114,7 +117,26 @@ export function HealthPage() {
                     {!d.revokedAt && d.sims?.some((x) => x.isNew) && <Badge variant="warning">New SIM</Badge>}
                   </div>
                 </div>
+                {!!d.problems?.length && (
+                  <ul className="mt-3 space-y-1 text-sm">
+                    {d.problems.map((p) => (
+                      <li key={p.text} className={cn("break-words", p.level === "danger" ? "font-medium text-danger-text" : p.level === "warning" ? "text-warning-text" : "text-muted-foreground")}>
+                        {p.text}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+                  {d.diag?.shownAt && d.diag.shownCalls != null && (
+                    <>
+                      <dt className="text-muted-foreground">Today tiles on the phone</dt>
+                      <Tip content={`Loaded ${formatWhen(d.diag.shownAt)}`}>
+                        <dd>
+                          {d.diag.shownCalls} calls · {Math.floor((d.diag.shownTalkS ?? 0) / 60)} talk min ({ago(d.diag.shownAt, now)})
+                        </dd>
+                      </Tip>
+                    </>
+                  )}
                   <dt className="text-muted-foreground">Last seen</dt>
                   <Tip content={formatWhen(d.lastSeenAt)}><dd>{ago(d.lastSeenAt, now)}</dd></Tip>
                   <dt className="text-muted-foreground">Last sync</dt>
@@ -243,6 +265,11 @@ export function HealthPage() {
 }
 
 /** Phone not seen for a day (signed-out phones don't count). */
+/** How many of the phone's reported problems need fixing (not the "info" lines). */
+function toFix(d: Device): number {
+  return d.problems?.filter((p) => p.level !== "info").length ?? 0;
+}
+
 function isStale(d: Device, now: number): boolean {
   return !d.revokedAt && (!d.lastSeenAt || now - new Date(d.lastSeenAt).getTime() > STALE_MS);
 }

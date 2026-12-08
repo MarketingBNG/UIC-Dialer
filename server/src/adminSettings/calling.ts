@@ -38,6 +38,8 @@ export const CallingSettings = z.object({
   // Default morning summary reminder (reps can set their own).
   morningReminderHour: hour(),
   recording: RecordingRules,
+  // Health page: flag a phone with more than this many recordings waiting to upload.
+  flagWaiting: z.number().int().min(1).max(100_000),
 });
 export type CallingSettings = z.infer<typeof CallingSettings>;
 
@@ -53,6 +55,7 @@ export const DEFAULT_CALLING: CallingSettings = {
   listHoldMin: 15,
   morningReminderHour: 9,
   recording: DEFAULT_RECORDING_RULES,
+  flagWaiting: 200,
 };
 
 export const getCallingSettings = (db: Tx, opts?: GetOpts) =>

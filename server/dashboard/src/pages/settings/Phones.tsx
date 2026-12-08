@@ -19,6 +19,11 @@ export function PhonesTab() {
           {(data) => <RecordingForm initial={data.recording} />}
         </GroupCard>
       </section>
+      <section id="waiting" className="mb-4 scroll-mt-20">
+        <GroupCard group="calling" title="Upload queue" intro="When a phone is marked Needs attention on the Health page for recordings waiting to upload.">
+          {(data) => <WaitingForm initial={data} />}
+        </GroupCard>
+      </section>
     </>
   );
 }
@@ -41,6 +46,31 @@ function ReminderForm({ initial }: { initial: CallingGroup }) {
         onChange={(h) => set("morningReminderHour", h)}
       />
       <SaveBar dirty={dirty} pending={save.isPending} error={save.error} />
+    </form>
+  );
+}
+
+function WaitingForm({ initial }: { initial: CallingGroup }) {
+  const { value: v, set, dirty } = useDraft({ flagWaiting: initial.flagWaiting });
+  const save = useSaveGroup("calling");
+  const invalid = rangeError([["Recordings waiting", v.flagWaiting, 1, 100000]]);
+  return (
+    <form
+      className="mt-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (dirty && !invalid) save.mutate(v);
+      }}
+    >
+      <NumberField
+        label="Flag a phone with more than this many recordings waiting"
+        suffix="recordings"
+        min={1}
+        max={100000}
+        value={v.flagWaiting}
+        onChange={(x) => set("flagWaiting", x)}
+      />
+      <SaveBar dirty={dirty} pending={save.isPending} error={save.error} invalid={invalid} />
     </form>
   );
 }

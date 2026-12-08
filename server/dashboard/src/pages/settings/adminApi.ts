@@ -65,6 +65,7 @@ export interface CallingGroup {
   listHoldMin: number;
   morningReminderHour: number;
   recording: RecordingRules;
+  flagWaiting: number;
 }
 export interface SecurityGroup {
   sessionIdleDays: number;

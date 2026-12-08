@@ -149,6 +149,8 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
         }
         val (overdue, today) = splitToday(rows)
         val me = meAsync.await()
+        // What this phone shows goes to the Health page with the next heartbeat.
+        me?.let { com.usaindiacfo.uicdialer.sync.Diag.noteShown(c.appContext, it.calls, it.talkTimeS) }
         val lists = listsAsync.await() ?: _state.value.lists
         _state.update { TodayState(overdue = overdue, today = today, loading = false, error = error, me = me ?: it.me, lists = lists, called = it.called) }
     }

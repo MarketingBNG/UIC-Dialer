@@ -50,6 +50,7 @@ data class RecordingEntity(
 )
 
 data class StatusCount(val status: RecordingStatus, val count: Int)
+data class ReasonCount(val reason: String, val count: Int)
 
 @Dao
 interface RecordingDao {
@@ -142,6 +143,13 @@ interface RecordingDao {
 
     @Query("SELECT COUNT(*) FROM recordings WHERE source = :source")
     suspend fun totalCount(source: RecordingSource): Int
+
+    /** Files the phone decided not to upload since [sinceMs], by reason (for the Health page). */
+    @Query(
+        """SELECT COALESCE(lastError, 'No reason recorded') AS reason, COUNT(*) AS count FROM recordings
+           WHERE status = 'SKIPPED' AND updatedAt >= :sinceMs GROUP BY reason ORDER BY count DESC LIMIT 12""",
+    )
+    suspend fun skippedSince(sinceMs: Long): List<ReasonCount>
 
     /** Recordings found (any status) whose file is newer than [sinceMs]; for the heartbeat's "calls but no recordings" check. */
     @Query("SELECT COUNT(*) FROM recordings WHERE dateModified >= :sinceMs")

@@ -409,7 +409,10 @@ class ApiClient(
     private suspend fun <T> Call.read(block: (Response) -> T): T = withContext(Dispatchers.IO) { await().use(block) }
 
     private suspend fun Call.awaitBody(): String = read { res ->
-        if (!res.isSuccessful) throw res.toApiException()
+        if (!res.isSuccessful) {
+            com.usaindiacfo.uicdialer.sync.Diag.noteApiError(res.request.method, res.request.url.encodedPath, res.code)
+            throw res.toApiException()
+        }
         res.body.string()
     }
 
