@@ -9,6 +9,7 @@ import { decideCallVia } from "../activity/via.js";
 import { toE164 } from "../phone.js";
 import { upsertSims } from "../devices/sims.js";
 import { contactFromCall } from "../activity/callContacts.js";
+import { last10, parseCallName } from "./misattached.js";
 import { ChecksumMismatchError, UploadTooLargeError, mimeFromContentType } from "../storage/local.js";
 
 export const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/);
@@ -84,6 +85,7 @@ export async function registerCall(
     simSlot: body.simSlot ?? null,
     simCarrier: body.simCarrier ?? null,
   };
+  trustFileName(data, deps.config.DEFAULT_PHONE_REGION);
   const key = { userId_originalSha256: { userId, originalSha256: body.originalSha256 } };
   let existing = await deps.db.call.findUnique({ where: key });
   if (!existing) {
@@ -107,6 +109,26 @@ export async function registerCall(
   }
   await afterRegister(deps, existing, source, bodyVia);
   return { callId: existing.id, alreadyUploaded: false };
+}
+
+/**
+ * The recorder names the file after the number it recorded ("Call 9425012401_261208_163227.m4a"). Apps before
+ * 1.0.20 matched a file to its call-log entry by time alone, so a file could arrive carrying the number and time of
+ * the next (or previous) number dialled, usually a call nobody answered. When the file name has a number and it is
+ * not the one sent, the file name wins: its number and time are used, so the recording finds its own call
+ * (nearbyLogRow now, or adoptRecording when that call-log entry arrives later).
+ */
+export function trustFileName(data: Pick<CallData, "originalName" | "phoneRaw" | "phoneE164" | "contactName" | "startedAt" | "durationS">, region: string): boolean {
+  const named = parseCallName(data.originalName, region);
+  if (!named?.e164) return false;
+  const sent = last10(data.phoneE164 ?? data.phoneRaw);
+  if (!sent || sent === last10(named.e164)) return false;
+  data.phoneRaw = named.digits;
+  data.phoneE164 = named.e164;
+  data.contactName = named.contactName;
+  data.startedAt = named.at;
+  data.durationS = null;
+  return true;
 }
 
 type CallData = {

@@ -47,13 +47,47 @@ class CallLogMatcherTest {
         assertSame(inc, CallLogMatcher.bestMatch(listOf(inc), t0 + 55_000, t0 + 45_000))
     }
 
-    @Test fun outgoingGetsNoRingAllowance() {
+    @Test fun outgoingShortCallAfterLongRingMatches() {
+        // Outgoing calls ring too: the log starts at the dial, the recorder at the answer (prod median 13 s, up to 44 s).
         val out = CallLogEntry("+919811111111", OUTGOING, t0, 10, null)
-        assertNull(CallLogMatcher.bestMatch(listOf(out), t0 + 55_000, t0 + 45_000))
+        assertSame(out, CallLogMatcher.bestMatch(listOf(out), t0 + 55_000, t0 + 45_000))
+    }
+
+    @Test fun recordingDoesNotGoToTheNextNumberDialled() {
+        // Prod 8 Dec 16:32: dialled 9425012401 (rang 22 s, talked 13 s), then 8128669330 nobody answered.
+        // File "Call 9425012401_261208_163227.m4a" was last written as the second dial started, so by time alone
+        // it matched the unanswered call.
+        val real = CallLogEntry("9425012401", OUTGOING, t0, 13, null)
+        val next = CallLogEntry("8128669330", OUTGOING, t0 + 48_932, 0, null)
+        val nameAt = t0 + 21_722
+        val modified = t0 + 49_000
+        assertSame(real, CallLogMatcher.bestMatch(listOf(real, next), modified, nameAt, "9425012401"))
+        // Name-only file (no number): the answered call still wins over the unanswered one.
+        assertSame(real, CallLogMatcher.bestMatch(listOf(real, next), modified, nameAt, null))
+    }
+
+    @Test fun recordingDoesNotGoToThePreviousUnansweredCall() {
+        // Prod 5 Dec: unanswered 0 s call at 11:30:11, then the real 87 s call at 11:31:46, file named 11:31:54.
+        val prev = CallLogEntry("9811111111", OUTGOING, t0, 0, null)
+        val real = CallLogEntry("9822222222", OUTGOING, t0 + 95_000, 87, null)
+        assertSame(real, CallLogMatcher.bestMatch(listOf(prev, real), t0 + 95_000 + 8_000 + 87_000, t0 + 103_000, "9822222222"))
+    }
+
+    @Test fun fileWithAnotherNumberNeverMatches() {
+        // Its own call is not in the log yet: no match, so the file keeps its own number and time.
+        val other = CallLogEntry("+918128669330", OUTGOING, t0, 30, null)
+        assertNull(CallLogMatcher.bestMatch(listOf(other), t0 + 30_000, t0 + 5_000, "+919425012401"))
+        // The same number written differently still matches.
+        assertSame(other, CallLogMatcher.bestMatch(listOf(other), t0 + 30_000, t0 + 5_000, "08128669330"))
+    }
+
+    @Test fun unansweredCallStillMatchesWhenNothingElseFits() {
+        val only = CallLogEntry("9811111111", OUTGOING, t0, 0, null)
+        assertSame(only, CallLogMatcher.bestMatch(listOf(only), t0 + 5_000, t0 + 1_000, "9811111111"))
     }
 
     @Test fun noMatchOutsideTolerance() {
-        assertNull(CallLogMatcher.bestMatch(listOf(a), t0 + 300_000 + CallLogMatcher.TOLERANCE_MS + 1, null))
+        assertNull(CallLogMatcher.bestMatch(listOf(a), t0 + 300_000 + CallLogMatcher.RING_MS + CallLogMatcher.TOLERANCE_MS + 1, null))
     }
 
     @Test fun ignoresMissedCalls() {
