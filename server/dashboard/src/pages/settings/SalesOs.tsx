@@ -195,7 +195,7 @@ function Form({ view }: { view: SalesOsView }) {
         />
         <SwitchRow
           label="Add reps' open Sales OS leads to their Today list"
-          hint="With the research as a note. A number another rep already owns stays with that rep."
+          hint="With the research as a note. A number another rep already owns stays with that rep. Off: reps don't see Sales OS leads at all (ones already added are hidden until it is switched on again)."
           disabled={save.isPending}
           checked={s.importLeads}
           onChange={(v) => save.mutate({ importLeads: v })}

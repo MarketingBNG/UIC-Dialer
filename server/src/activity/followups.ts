@@ -3,6 +3,8 @@ import { HttpError, type Deps } from "../context.js";
 import { Prisma, type ContactStatus } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
 import { istDay, repContactScope } from "./service.js";
+import { getSalesOsSettings } from "../adminSettings/salesOs.js";
+import { SALES_OS_SOURCE } from "../salesos/sync.js";
 
 /** The dashboard calls the phone "online" when its last heartbeat is newer than this. */
 export const PHONE_ONLINE_MS = 75 * 60 * 1000;
@@ -115,6 +117,10 @@ function taskItem(t: TaskRow, notes: Map<string, string>, start: Date = istDay()
 export async function followUpsToday(deps: Deps, userId: string, now = new Date(), opts: { v2?: boolean } = {}) {
   const { start, end } = istDay(now);
   const horizon = new Date(Math.max(end.getTime(), now.getTime() + 24 * HOUR_MS));
+  // Settings > Sales OS "Add reps' open Sales OS leads to their Today list" off: Sales OS leads already filed are
+  // hidden too (not dismissed: they come back when it is switched on again).
+  const sos = await getSalesOsSettings(deps.db);
+  const hideSalesOs = !(sos.enabled && sos.importLeads);
   const [contacts, upcoming, tasks] = await Promise.all([
     deps.db.contact.findMany({
       where: { AND: [repContactScope(userId), { nextFollowUpAt: { lt: end } }] },
@@ -129,7 +135,13 @@ export async function followUpsToday(deps: Deps, userId: string, now = new Date(
       select: contactSelect,
     }),
     deps.db.followUpTask.findMany({
-      where: { userId, state: "OPEN", dueAt: { lt: end }, ...(opts.v2 ? {} : { kind: "MISSED_CALL" as const }) },
+      where: {
+        userId,
+        state: "OPEN",
+        dueAt: { lt: end },
+        ...(opts.v2 ? {} : { kind: "MISSED_CALL" as const }),
+        ...(hideSalesOs ? { NOT: { leadEvent: { is: { source: { is: { name: SALES_OS_SOURCE } } } } } } : {}),
+      },
       orderBy: [{ dueAt: "asc" }, { id: "asc" }],
       take: TODAY_MAX,
       include: taskInclude,
