@@ -32,6 +32,11 @@ function startUpdater({ log, onChange, isIdle }) {
     autoUpdater.channel = updateChannel;
     autoUpdater.allowPrerelease = true;
   }
+  // Install only what the company certificate signed (src/signature.js); electron-updater's own check is off.
+  if (typeof autoUpdater.verifySignature === "function") {
+    const { verifyInstaller } = require("./signature.js");
+    autoUpdater.verifySignature = (file) => verifyInstaller(file, log);
+  } else log("update signature check unavailable in this electron-updater");
   autoUpdater.logger = { info: () => {}, warn: (m) => log(`update: ${m}`), error: (m) => log(`update error: ${m}`), debug: () => {} };
 
   let timer = null;
