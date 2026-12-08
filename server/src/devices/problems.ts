@@ -22,6 +22,9 @@ export const Diag = z.object({
   /** The last request the server refused ("GET /v1/me/today: 500"), and when. */
   apiError: z.string().max(200).nullish(),
   apiErrorAt: z.iso.datetime().nullish(),
+  /** The rep tapped "Send report" in the app: when, and what they wrote (may be empty). Sent for 24 hours. */
+  reportAt: z.iso.datetime().nullish(),
+  reportNote: z.string().max(300).nullish(),
 });
 export type Diag = z.infer<typeof Diag>;
 
@@ -71,6 +74,17 @@ export function shownToday(diag: Diag, now: Date): Date | null {
 export function phoneProblems(d: ProblemInput, ctx: ProblemContext): Problem[] {
   const diag = readDiag(d.diag);
   const out: Problem[] = [];
+
+  // The rep asked for help from the app in the last 24 hours.
+  if (diag.reportAt) {
+    const sent = new Date(diag.reportAt);
+    const age = ctx.now.getTime() - sent.getTime();
+    if (age >= 0 && age < 86_400_000) {
+      const day = istDayKey(sent) === istDayKey(ctx.now) ? "" : " yesterday";
+      const note = diag.reportNote?.trim();
+      out.push({ level: "danger", text: `Report sent from the phone at ${istTime(sent)}${day}${note ? `: "${note}"` : " (no message)"}` });
+    }
+  }
 
   // Tiles: the phone showed fewer calls than the server already had at that moment.
   const at = shownToday(diag, ctx.now);

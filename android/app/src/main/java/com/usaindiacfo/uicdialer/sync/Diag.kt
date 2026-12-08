@@ -24,6 +24,18 @@ object Diag {
         prefs(context).edit().putInt("shownCalls", calls).putInt("shownTalkS", talkS).putLong("shownAt", now).apply()
     }
 
+    /** The rep tapped "Send report": kept and sent with every heartbeat for [REPORT_KEEP_MS], as each one replaces the last. */
+    fun noteReport(context: Context, note: String, now: Long = System.currentTimeMillis()) {
+        prefs(context).edit().putLong("reportAt", now).putString("reportNote", note.trim().take(300)).apply()
+    }
+
+    /** Undo [noteReport] when the report could not be sent, so it isn't delivered later as if just written. */
+    fun clearReport(context: Context) {
+        prefs(context).edit().remove("reportAt").remove("reportNote").apply()
+    }
+
+    private const val REPORT_KEEP_MS = 24 * 3600_000L
+
     /** The last request the server refused; kept in memory (a restart starts clean). */
     @Volatile private var apiError: Pair<String, Long>? = null
 
@@ -45,7 +57,10 @@ object Diag {
         val update = UpdateStatus.read(context)
         val shownAt = p.getLong("shownAt", 0)
         val err = apiError
+        val reportAt = p.getLong("reportAt", 0).takeIf { it > 0 && now - it < REPORT_KEEP_MS } ?: 0
         return DiagReport(
+            reportAt = iso(reportAt),
+            reportNote = if (reportAt > 0) p.getString("reportNote", null) else null,
             versionCode = BuildConfig.VERSION_CODE,
             shownCalls = if (shownAt > 0) p.getInt("shownCalls", 0) else null,
             shownTalkS = if (shownAt > 0) p.getInt("shownTalkS", 0) else null,

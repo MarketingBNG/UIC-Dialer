@@ -10,6 +10,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.rememberCoroutineScope
+import com.usaindiacfo.uicdialer.sync.Diag
+import com.usaindiacfo.uicdialer.sync.HeartbeatReporter
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -135,6 +141,59 @@ fun SyncStatus(onOpenSetup: () -> Unit) {
         ) { Text(if (syncing) "Syncing..." else "Sync now") }
         if (syncing) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        SendReport()
+    }
+}
+
+/**
+ * "Send report": the rep says something is wrong; the phone sends its facts (tiles, waiting, skips, updater) now,
+ * with their message, and the Health page shows it under this phone.
+ */
+@Composable
+private fun SendReport() {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+
+    TextButton(onClick = { open = true; result = null }, enabled = !sending, modifier = Modifier.fillMaxWidth()) {
+        Text(if (sending) "Sending report..." else "Something not working? Send report")
+    }
+    result?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text("Send report") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Your admin will see this phone's sync details. No call audio or contacts are sent.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it.take(300) },
+                        label = { Text("What is wrong? (optional)") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    open = false
+                    sending = true
+                    scope.launch {
+                        Diag.noteReport(context, note)
+                        val ok = HeartbeatReporter.report(context, force = true)
+                        if (ok) note = "" else Diag.clearReport(context)
+                        result = if (ok) "Report sent." else "Could not send. Check the internet and try again."
+                        sending = false
+                    }
+                }) { Text("Send") }
+            },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+        )
     }
 }
 

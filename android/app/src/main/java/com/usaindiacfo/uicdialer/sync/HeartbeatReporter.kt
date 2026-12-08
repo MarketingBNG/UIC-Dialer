@@ -20,14 +20,16 @@ object HeartbeatReporter {
     fun permissionsOk(context: Context) =
         RecorderScanner.hasAudioPermission(context) && CallLogMatcher.hasPermission(context)
 
-    suspend fun report(context: Context, force: Boolean = false) {
+    /** True when the server received it. */
+    suspend fun report(context: Context, force: Boolean = false): Boolean {
         val now = System.currentTimeMillis()
         val prev = lastSent.get()
-        if (!force && now - prev < MIN_INTERVAL_MS) return
-        if (!lastSent.compareAndSet(prev, now)) return
+        if (!force && now - prev < MIN_INTERVAL_MS) return false
+        if (!force && !lastSent.compareAndSet(prev, now)) return false
+        if (force) lastSent.set(now)
         val c = context.container
-        if (c.tokenStore.user.value == null) return
-        runCatching {
+        if (c.tokenStore.user.value == null) return false
+        return runCatching {
             val prefs = SyncPrefs(context)
             val last = prefs.lastSyncAt
             val minCallS = runCatching { c.deviceConfigRepository.current().recordingCheck.minCallSec }.getOrDefault(DeviceHealth.MIN_CALL_S)
@@ -53,6 +55,6 @@ object HeartbeatReporter {
                     diag = runCatching { Diag.report(context, now) }.getOrNull(),
                 ),
             )
-        }.onFailure { lastSent.set(prev) }
+        }.onFailure { lastSent.set(prev) }.isSuccess
     }
 }

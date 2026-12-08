@@ -71,6 +71,13 @@ describe("phone problems", () => {
     expect(phoneProblems({ ...base, appVersion: "0.3.136", pendingCount: 200 }, ctx).map((x) => x.text)).toEqual(["Old app version 0.3.136 (latest is 1.0.16)"]);
     // A refused request from yesterday is not shown.
     expect(phoneProblems({ ...base, diag: { apiError: "x", apiErrorAt: "2026-12-07T06:00:00Z" } }, ctx)).toEqual([]);
+    // "Send report" from the app: shown for 24 hours, with the rep's message.
+    const sent = (ms: number) => new Date(ctx.now.getTime() - ms).toISOString();
+    expect(phoneProblems({ ...base, diag: { reportAt: "2026-12-08T06:00:00Z", reportNote: " Calls show 0 " } }, { ...ctx, now: new Date("2026-12-08T07:00:00Z") })).toEqual([
+      { level: "danger", text: 'Report sent from the phone at 11:30: "Calls show 0"' },
+    ]);
+    expect(phoneProblems({ ...base, diag: { reportAt: sent(3600_000) } }, ctx)[0]!.text).toMatch(/^Report sent from the phone at \d\d:\d\d( yesterday)? \(no message\)$/);
+    expect(phoneProblems({ ...base, diag: { reportAt: sent(25 * 3600_000), reportNote: "old" } }, ctx)).toEqual([]);
   });
 
   it("heartbeat stores diag; /api/devices says the tile is behind", async () => {
