@@ -2,7 +2,7 @@ node_modules/
 dist/
 src/generated/
 .pgdata/
-.pgtest/
+.pgtest*/
 .env
 data/
 *.log
