@@ -43,6 +43,9 @@ class DeviceConfigRepository(
 
     suspend fun current(): DeviceConfig = config.first()
 
+    /** True once this rep's settings were downloaded (cleared at sign-out by [forgetUser]; unset on a new install). */
+    suspend fun settingsKnown(): Boolean = context.configStore.data.first()[keyFetchedAt] != null
+
     /** Fetches and caches. Throws IOException/ApiException like [ApiClient]. */
     suspend fun refresh(): DeviceConfig {
         val cfg = api.deviceConfig()

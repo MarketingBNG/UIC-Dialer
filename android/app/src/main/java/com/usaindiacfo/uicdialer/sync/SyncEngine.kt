@@ -214,6 +214,7 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
             prefs.failedRetriedForVersion = com.usaindiacfo.uicdialer.BuildConfig.VERSION_CODE
         }
         sweepUploadCache()
+        val settingsKnown = runCatching { c.deviceConfigRepository.settingsKnown() }.getOrDefault(true)
         val parallel = if (c.isLowRamDevice) 1 else cfg.maxParallelUploads.coerceIn(1, 4)
         val tried = HashSet<Long>()
         var outcome = UploadOutcome.DONE
@@ -230,7 +231,7 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
                 batch = dao.nextPending(source, 1 + tried.size).filter { it.id == id }
             }
             if (batch.isEmpty()) break
-            val results = coroutineScope { batch.map { async { uploadOne(it, cfg) } }.awaitAll() }
+            val results = coroutineScope { batch.map { async { uploadOne(it, cfg, settingsKnown) } }.awaitAll() }
             batch.zip(results).forEach { (r, res) -> if (res != UploadOutcome.DONE) tried += r.id }
             if (UploadOutcome.SIGNED_OUT in results) return@withContext UploadOutcome.SIGNED_OUT
             // One bad file (FILE_FAILED) no longer turns the whole run into a retry: that grew the backoff for hours.
@@ -240,9 +241,9 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
         outcome
     }
 
-    private suspend fun uploadOne(r: RecordingEntity, cfg: DeviceConfig): UploadOutcome {
+    private suspend fun uploadOne(r: RecordingEntity, cfg: DeviceConfig, settingsKnown: Boolean): UploadOutcome {
         // Decided at upload time so client-list and contact changes apply to recordings found earlier.
-        when (val d = PrivacyFilter.decide(r.phone, cfg, contacts)) {
+        when (val d = PrivacyFilter.decide(r.phone, cfg, contacts, settingsKnown)) {
             is PrivacyDecision.Skip -> { dao.setStatus(r.id, RecordingStatus.SKIPPED, d.reason); return UploadOutcome.DONE }
             is PrivacyDecision.Hold -> {
                 dao.setStatus(r.id, RecordingStatus.PENDING, d.reason)

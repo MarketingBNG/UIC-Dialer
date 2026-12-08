@@ -29,6 +29,7 @@ object PrivacyFilter {
     const val PERSONAL = "Personal contact (business-only mode)"
     const val NEED_CONTACTS = "Waiting for Contacts permission (business-only mode)"
     const val NEED_CLIENT_LIST = "Waiting for the client list (business-only mode)"
+    const val NEED_SETTINGS = "Waiting for this phone's settings from the server"
     const val HIDDEN = "Hidden or unknown number (business-only mode)"
 
     /** Digits only; numbers with 10+ digits compare on their last 10 so "+91 98765 43210" == "098765-43210". */
@@ -58,7 +59,13 @@ object PrivacyFilter {
      *   hidden / blank numbers are skipped (they can't be shown to be business calls);
  *   numbers not in contacts (new leads) upload.
      */
-    suspend fun decide(phone: String?, cfg: DeviceConfig, contacts: ContactCheck): PrivacyDecision {
+    /**
+     * [settingsKnown] false: this rep's settings have not been downloaded yet (new install, or just signed in after
+     * someone else). Their excluded numbers are not on the phone then, so nothing may upload: calls to numbers the
+     * admin excluded for this rep used to be sent in that window.
+     */
+    suspend fun decide(phone: String?, cfg: DeviceConfig, contacts: ContactCheck, settingsKnown: Boolean = true): PrivacyDecision {
+        if (!settingsKnown) return PrivacyDecision.Hold(NEED_SETTINGS)
         skipReason(phone, cfg)?.let { return PrivacyDecision.Skip(it) }
         if (!cfg.businessOnly) return PrivacyDecision.Upload
         val k = phone?.let(::key).orEmpty()

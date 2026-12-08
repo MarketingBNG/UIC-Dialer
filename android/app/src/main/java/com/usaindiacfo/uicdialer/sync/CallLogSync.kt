@@ -83,6 +83,7 @@ class CallLogSync(private val context: Context, private val c: AppContainer) {
         val appDials = DialPrefs(context).recentAppDials
         val sims = SimInfo.active(context)
         val accounts = SimInfo.accountToSub(context)
+        val settingsKnown = runCatching { c.deviceConfigRepository.settingsKnown() }.getOrDefault(true)
         while (!isStopped()) {
             val cursor = prefs.callLogCursor
             val since = if (cursor < 0) CallLogPlan.firstRunSince(System.currentTimeMillis(), cfg.backlogCutoffDays) else null
@@ -92,7 +93,7 @@ class CallLogSync(private val context: Context, private val c: AppContainer) {
                 if (cursor < 0) prefs.callLogCursor = maxId() ?: -1L
                 return@withContext CallLogOutcome.DONE
             }
-            val plan = CallLogPlan.plan(rows.map { it to PrivacyFilter.decide(it.number, cfg, contacts) })
+            val plan = CallLogPlan.plan(rows.map { it to PrivacyFilter.decide(it.number, cfg, contacts, settingsKnown) })
             if (plan.send.isNotEmpty()) {
                 try {
                     c.apiClient.postCallLog(plan.send.map { toRequest(it, appDials, sims, accounts) })

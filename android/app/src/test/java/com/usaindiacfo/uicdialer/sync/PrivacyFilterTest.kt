@@ -26,6 +26,14 @@ class PrivacyFilterTest {
         assertEquals("7619ee8cea49187f309616e30ecf54be072259b43760f1f550a644945d5572f2", PrivacyFilter.hashKey(PrivacyFilter.key("+91 98765 43210")))
     }
 
+    @Test fun nothingUploadsBeforeThisRepsSettingsArrive() {
+        val f = Fake(contacts = emptySet())
+        val hold = PrivacyDecision.Hold(PrivacyFilter.NEED_SETTINGS)
+        assertEquals(hold, runBlocking { PrivacyFilter.decide("+91 98765 43210", DeviceConfig(businessOnly = false), f, settingsKnown = false) })
+        assertEquals(hold, runBlocking { PrivacyFilter.decide("+91 98765 43210", business, f, settingsKnown = false) })
+        assertEquals(PrivacyDecision.Upload, runBlocking { PrivacyFilter.decide("+91 98765 43210", DeviceConfig(businessOnly = false), f, settingsKnown = true) })
+    }
+
     @Test fun offModeUploadsEverythingExceptExcluded() {
         val f = Fake(contacts = setOf("9876543210"))
         assertEquals(PrivacyDecision.Upload, decide("+91 98765 43210", DeviceConfig(businessOnly = false), f))
