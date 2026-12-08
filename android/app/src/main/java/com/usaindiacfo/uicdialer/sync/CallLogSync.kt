@@ -61,6 +61,9 @@ object CallLogPlan {
         return Batch(send, cursor, held = false)
     }
 
+    /** The server read the request and said no to its content: sending the same thing again cannot work. */
+    fun refused(code: Int, fromServer: Boolean): Boolean = fromServer && code in setOf(400, 413, 422)
+
     /** First run: only calls since the server's backlog cutoff (0 days = only calls from now on). */
     fun firstRunSince(nowMs: Long, cutoffDays: Int): Long = nowMs - cutoffDays.coerceAtLeast(0) * 24 * 3600_000L
 }
@@ -94,10 +97,26 @@ class CallLogSync(private val context: Context, private val c: AppContainer) {
                 try {
                     c.apiClient.postCallLog(plan.send.map { toRequest(it, appDials, sims, accounts) })
                 } catch (e: ApiException) {
-                    return@withContext when {
-                        e.isAuth -> CallLogOutcome.SIGNED_OUT
-                        e.code == 404 && e.fromServer -> CallLogOutcome.DONE // server predates call-log sync
-                        else -> CallLogOutcome.RETRY
+                    when {
+                        e.isAuth -> return@withContext CallLogOutcome.SIGNED_OUT
+                        e.code == 404 && e.fromServer -> return@withContext CallLogOutcome.DONE // server predates call-log sync
+                        // The server refused the batch itself (one entry it cannot accept). It used to be sent again
+                        // forever, and no later call ever reached the server. Send the entries one at a time and
+                        // leave out only the refused one.
+                        CallLogPlan.refused(e.code, e.fromServer) -> {
+                            for (row in plan.send) {
+                                try {
+                                    c.apiClient.postCallLog(listOf(toRequest(row, appDials, sims, accounts)))
+                                } catch (one: ApiException) {
+                                    if (one.isAuth) return@withContext CallLogOutcome.SIGNED_OUT
+                                    if (!CallLogPlan.refused(one.code, one.fromServer)) return@withContext CallLogOutcome.RETRY
+                                    android.util.Log.w("CallLogSync", "call-log entry ${row.id} refused by the server (${one.code}); left out")
+                                } catch (_: IOException) {
+                                    return@withContext CallLogOutcome.RETRY
+                                }
+                            }
+                        }
+                        else -> return@withContext CallLogOutcome.RETRY
                     }
                 } catch (_: IOException) {
                     return@withContext CallLogOutcome.RETRY

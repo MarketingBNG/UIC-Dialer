@@ -51,10 +51,30 @@ class AppUpdater(private val context: Context, private val api: ApiClient) {
             tmp.delete()
             throw IOException("Update file is corrupted (checksum mismatch). Try again.")
         }
+        // A wrong file published by mistake (another app, an older build, a build signed with another key) used
+        // to be offered on every phone and then fail inside Android's installer, again on every check.
+        wrongApk(tmp)?.let { why ->
+            tmp.delete()
+            throw IOException("The published update cannot be installed on this phone ($why). Tell the admin.")
+        }
         val apk = File(dir, "uic-recorder-$code.apk")
         if (!tmp.renameTo(apk)) throw IOException("Could not save update")
         apk
     }
+
+    /** Why Android would refuse [file] as an update of this app, or null (also null when the phone cannot tell). */
+    @Suppress("DEPRECATION")
+    private fun wrongApk(file: File): String? = runCatching {
+        val pm = context.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES else android.content.pm.PackageManager.GET_SIGNATURES
+        val theirs = pm.getPackageArchiveInfo(file.path, flags) ?: return@runCatching null
+        val code = if (Build.VERSION.SDK_INT >= 28) theirs.longVersionCode else theirs.versionCode.toLong()
+        val ours = pm.getPackageInfo(context.packageName, flags)
+        fun signers(p: android.content.pm.PackageInfo): Set<String> =
+            (if (Build.VERSION.SDK_INT >= 28) p.signingInfo?.apkContentsSigners else p.signatures)
+                ?.map { it.toCharsString() }?.toSet().orEmpty()
+        wrongApkReason(context.packageName, BuildConfig.VERSION_CODE.toLong(), theirs.packageName, code, signers(ours), signers(theirs))
+    }.getOrNull()
 
     /** On Android 8+ the user must allow this app to install packages once. */
     fun canInstall(): Boolean =
@@ -104,6 +124,14 @@ class AppUpdater(private val context: Context, private val api: ApiClient) {
 
         /** The server says this phone must update, and there is a newer build to install. */
         fun isRequired(latest: LatestApp?, current: Int): Boolean = latest != null && latest.required && isNewer(latest, current)
+
+        /** Pure part of the update-file check. Empty signer sets mean the phone could not read them: not judged. */
+        fun wrongApkReason(ourPackage: String, ourCode: Long, theirPackage: String?, theirCode: Long, ourSigners: Set<String>, theirSigners: Set<String>): String? = when {
+            theirPackage != null && theirPackage != ourPackage -> "it is a different app"
+            theirCode in 1..ourCode -> "it is not newer than the installed version"
+            ourSigners.isNotEmpty() && theirSigners.isNotEmpty() && ourSigners.intersect(theirSigners).isEmpty() -> "it is signed with a different key"
+            else -> null
+        }
 
         fun sha256(file: File): String {
             val md = MessageDigest.getInstance("SHA-256")
