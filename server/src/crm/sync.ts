@@ -11,6 +11,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import { getLeadSettings } from "../leads/tags.js";
 import { getAiSettings } from "../adminSettings/ai.js";
 import { getCrmSettings } from "../adminSettings/crm.js";
+import { type FillNamesResult, fillNames, isRealName, nameOf, zohoNameIndex } from "./names.js";
 import { type ZohoClient, ZohoError, type ZohoModule, type ZohoRecord, isGlobalError } from "./zoho.js";
 
 const MIN = 60_000;
@@ -148,6 +149,36 @@ export class CrmSync {
   ) {
     this.now = o.now ?? (() => new Date());
     this.cur = { ...o };
+  }
+
+  /** Settings > Zoho CRM "Fill names from Zoho": the running pass and the last result (or error). */
+  readonly names: { running: boolean; last: FillNamesResult | null; lastError: string | null } = { running: false, last: null, lastError: null };
+
+  /** Names every dialer contact that has none from Zoho (see crm/names.ts). One pass at a time. */
+  async fillNamesFromZoho(): Promise<FillNamesResult | null> {
+    if (this.names.running) return null;
+    this.names.running = true;
+    try {
+      const { index, read } = await zohoNameIndex(this.client);
+      const r = { ...(await fillNames(this.db, index, this.now())), zohoRecords: read };
+      this.names.last = r;
+      this.names.lastError = null;
+      return r;
+    } catch (e) {
+      this.names.lastError = e instanceof Error ? e.message : String(e);
+      throw e;
+    } finally {
+      this.names.running = false;
+    }
+  }
+
+  /** A call matched a Zoho record: its dialer contact takes that name if it has no real one yet. */
+  private async nameContact(phoneE164: string | null, module: ZohoModule, r: ZohoRecord): Promise<void> {
+    const m = phoneE164 ? nameOf(module, r) : null;
+    if (!m || !phoneE164) return;
+    const c = await this.db.contact.findUnique({ where: { phoneE164 }, select: { id: true, name: true, company: true } });
+    if (!c || isRealName(c.name)) return;
+    await this.db.contact.update({ where: { id: c.id }, data: { name: m.name, ...(c.company ? {} : { company: m.company }) } });
   }
 
   /** Picks up admin changes (cached settings, so cheap). */
@@ -319,6 +350,7 @@ export class CrmSync {
       if (m) {
         module = m.module;
         record = { id: m.record.id, name: recordName(m.record) };
+        await this.nameContact(call.phoneE164, m.module, m.record).catch(() => {});
       } else if (phone && this.cur.createUnknownLeads) { // Settings > Zoho CRM; off: unknown numbers are "not in Zoho"
         module = "Leads";
         const name = call.contactName?.trim() || phone;

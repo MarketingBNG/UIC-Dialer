@@ -50,6 +50,7 @@ export interface CrmGroup {
   createUnknownLeads: boolean;
   dialerSettleMin: number;
   summaryWaitMin: number;
+  fillNamesFromZoho: boolean;
 }
 export interface RecordingRules {
   flagNoRecCalls: number;

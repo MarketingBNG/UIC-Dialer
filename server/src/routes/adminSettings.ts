@@ -102,6 +102,17 @@ export async function adminSettingsRoutes(app: FastifyInstance, deps: Deps) {
     return next;
   });
 
+  // Fill names from Zoho: status, and "Fill now" (runs in the background; the page polls the status).
+  app.get("/api/settings/crm/names", admins, async () => ({ available: !!deps.crm, ...(deps.crm?.names ?? { running: false, last: null, lastError: null }) }));
+  app.post("/api/settings/crm/names", admins, async (req) => {
+    if (!deps.crm) throw new HttpError(400, "Zoho CRM isn't connected on this server");
+    if (!deps.crm.names.running) {
+      await audit(deps, req, "SETTINGS_CHANGE", { crm: { fillNamesFromZoho: "run now" } });
+      void deps.crm.fillNamesFromZoho().catch((e: unknown) => req.log.error({ err: (e as Error).message }, "fill names from zoho failed"));
+    }
+    return { available: true, ...deps.crm.names };
+  });
+
   // ---- Calling (callback times, list hold, phone reminder + recording rules; pushed to phones) ----
   app.get("/api/settings/calling", admins, async () => getCallingSettings(deps.db, fresh));
   app.put("/api/settings/calling", admins, async (req) => {

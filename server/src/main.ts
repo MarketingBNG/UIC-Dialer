@@ -16,6 +16,7 @@ import { LocalStorage } from "./storage/local.js";
 import { startRetentionLoop } from "./privacy/retention.js";
 import { backfillContactsFromCalls } from "./activity/callContacts.js";
 import { backfillJunk } from "./calls/junk.js";
+import { getCrmSettings } from "./adminSettings/crm.js";
 import { CrmLoop, crmFromConfig, startCrmLoop } from "./crm/sync.js";
 import { ZohoClient } from "./crm/zoho.js";
 import { SalesOsLoop } from "./salesos/sync.js";
@@ -110,6 +111,17 @@ const stopAlerts = startAlertLoop(db, storage, {
 // Zoho CRM sync every minute (single instance); off when ZOHO_REFRESH_TOKEN is empty.
 // Global Zoho failures back the loop off (5 to 60 min) and raise one Cliq alert. Only messages are logged.
 logCrmError = (err) => app.log.error({ err: err instanceof Error ? err.message : err }, "zoho crm sync failed");
+// Settings > Zoho CRM "Fill names from Zoho": 5 minutes after start, then once a day.
+const fillNames = () =>
+  void (async () => {
+    if (!crm || !(await getCrmSettings(db, config)).fillNamesFromZoho) return;
+    const r = await crm.fillNamesFromZoho();
+    if (r) app.log.info(r, "filled contact names from zoho");
+  })().catch((err: unknown) => app.log.error({ err: err instanceof Error ? err.message : err }, "fill names from zoho failed"));
+const namesStart = setTimeout(fillNames, 5 * 60_000);
+namesStart.unref();
+const namesTimer = setInterval(fillNames, 24 * 60 * 60_000);
+namesTimer.unref();
 const crmRunner = crmLoop
   ? startCrmLoop(crmLoop)
   : (app.log.info("ZOHO_REFRESH_TOKEN not set: Zoho CRM sync disabled"), { stop: async () => {} });

@@ -1,3 +1,8 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { api } from "../../api";
 import { SwitchRow } from "../../ui";
 import type { CrmGroup } from "./adminApi";
 import { GroupCard, NumberField, SaveBar, rangeError, useDraft, useSaveGroup } from "./common";
@@ -5,9 +10,58 @@ import { GroupCard, NumberField, SaveBar, rangeError, useDraft, useSaveGroup } f
 /** Zoho CRM tab (admin): new Leads for unknown numbers and how long calls wait before syncing. */
 export function ZohoCrmTab() {
   return (
-    <GroupCard group="crm" title="Zoho CRM" intro="How calls are sent to Zoho.">
-      {(data) => <CrmForm initial={data} />}
-    </GroupCard>
+    <div className="space-y-5">
+      <GroupCard group="crm" title="Zoho CRM" intro="How calls are sent to Zoho.">
+        {(data) => <CrmForm initial={data} />}
+      </GroupCard>
+      <NamesCard />
+    </div>
+  );
+}
+
+interface NamesStatus {
+  available: boolean;
+  running: boolean;
+  last: { at: string; zohoRecords: number; withoutName: number; filled: number } | null;
+  lastError: string | null;
+}
+const NAMES_KEY = ["admin-settings", "crm-names"] as const;
+
+/** Contacts with no name take the name of the Zoho Contact / Lead with the same number. */
+function NamesCard() {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: NAMES_KEY,
+    queryFn: () => api<NamesStatus>("/api/settings/crm/names"),
+    refetchInterval: (query) => (query.state.data?.running ? 3000 : false),
+  });
+  const run = useMutation({
+    mutationFn: () => api<NamesStatus>("/api/settings/crm/names", { method: "POST" }),
+    onSuccess: (d) => qc.setQueryData(NAMES_KEY, d),
+    onError: (e: Error) => toast.error(e.message || "Something went wrong. Reload the page and try again."),
+  });
+  const d = q.data;
+  return (
+    <Card className="p-4 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Names from Zoho</h2>
+        <Button variant="outline" size="sm" disabled={!d?.available || d.running || run.isPending} onClick={() => run.mutate()}>
+          {d?.running ? "Filling names…" : "Fill names now"}
+        </Button>
+      </div>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Numbers in the call logs and contacts that have no name take the name and company of the Zoho Contact or Lead with the same number (Contacts
+        first). Names already in the dialer are never changed. Runs once a day and whenever a call matches Zoho.
+      </p>
+      {d && !d.available && <p className="mt-2 text-sm text-muted-foreground">Zoho CRM isn't connected on this server.</p>}
+      {d?.last && (
+        <p className="mt-2 text-sm">
+          Last run {new Date(d.last.at).toLocaleString()}: read {d.last.zohoRecords.toLocaleString()} Zoho records,{" "}
+          {d.last.filled.toLocaleString()} of {d.last.withoutName.toLocaleString()} unnamed contacts got a name.
+        </p>
+      )}
+      {d?.lastError && <p className="mt-2 text-sm text-destructive">{d.lastError}</p>}
+    </Card>
   );
 }
 
@@ -16,6 +70,7 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
     createUnknownLeads: initial.createUnknownLeads,
     dialerSettleMin: initial.dialerSettleMin,
     summaryWaitMin: initial.summaryWaitMin,
+    fillNamesFromZoho: initial.fillNamesFromZoho,
   });
   const save = useSaveGroup("crm");
   const invalid = rangeError([
@@ -35,6 +90,12 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
           label="Create a new Lead in Zoho for numbers not found there"
           checked={v.createUnknownLeads}
           onChange={(x) => set("createUnknownLeads", x)}
+        />
+        <SwitchRow
+          label="Fill missing contact names from Zoho once a day"
+          hint="Contacts with no name take the name of the Zoho Contact or Lead with the same number."
+          checked={v.fillNamesFromZoho}
+          onChange={(x) => set("fillNamesFromZoho", x)}
         />
         <NumberField
           label="Wait before sending dialer calls to Zoho"
