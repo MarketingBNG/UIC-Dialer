@@ -57,7 +57,9 @@ export async function dailyPhoneReport(
   if (ist.getUTCHours() < (opts.hour ?? REPORT_HOUR_IST)) return false;
   const day = ist.toISOString().slice(0, 10);
   const key = `daily-phone-report:${day}`;
-  if (await db.alertState.findUnique({ where: { key } })) return false;
+  // Sent already today? Only a row that was really sent counts: one left by a failed send (Cliq timed out)
+  // used to stop the report for the whole day.
+  if ((await db.alertState.findUnique({ where: { key } }))?.lastSentAt) return false;
   const rows = await db.device.findMany({
     where: { revokedAt: null, user: { active: true }, lastSeenAt: { gte: new Date(now.getTime() - 14 * DAY) } },
     select: {

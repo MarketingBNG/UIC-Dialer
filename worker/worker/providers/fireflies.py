@@ -230,11 +230,9 @@ class FirefliesProvider:
             segments.append(seg)
         text = "\n".join(s["text"] for s in segments if s["text"])
 
-        if r.get("deleteAfterFetch", True):
-            try:
-                self._gql(DELETE, {"id": t["id"]}, max_tries=3)
-            except Exception as e:  # noqa: BLE001 - transcript is saved; deletion is best effort
-                log.warning("fireflies delete failed", transcript_id=t["id"], error=str(e))
+        # The Fireflies copy is NOT deleted here: at this point our server has not stored the transcript yet. If
+        # that save then failed (server restarting, lock lost) the transcript existed nowhere and the call was paid
+        # for again or waited forever. sweep_leftovers deletes it later, only once our server has the transcript.
         return Transcript(text=text, provider=self.name, language=language, segments=segments)
 
     def sweep_leftovers(self, api: Api, min_age_s: float = 3600) -> int:

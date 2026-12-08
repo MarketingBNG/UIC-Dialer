@@ -57,7 +57,9 @@ export async function dailyCallingReport(
   if (ist.getUTCHours() < (opts.hour ?? REPORT_HOUR_IST)) return false;
   const today = ist.toISOString().slice(0, 10);
   const key = `daily-calling-report:${today}`;
-  if (await db.alertState.findUnique({ where: { key } })) return false;
+  // Sent already today? Only a row that was really sent counts: one left by a failed send (Cliq timed out)
+  // used to stop the report for the whole day.
+  if ((await db.alertState.findUnique({ where: { key } }))?.lastSentAt) return false;
   // Yesterday 00:00–24:00 IST, as UTC instants.
   const end = new Date(Date.parse(`${today}T00:00:00Z`) - IST_MS);
   const start = new Date(end.getTime() - DAY);

@@ -102,6 +102,7 @@ export function ContactsPage() {
     if (filters.status) f.status = filters.status as ContactStatus;
     if (filters.filter) f.filter = filters.filter;
     if (filters.ownerId) f.ownerId = filters.ownerId;
+    if (filters.leadStatus) f.leadStatus = filters.leadStatus; // was dropped: the list was built from every contact
     return f;
   };
   const toList = (state: NewListState) => navigate("/lists", { state: { newList: state } });

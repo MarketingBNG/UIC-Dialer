@@ -250,6 +250,7 @@ function filterText(f: ContactFilter) {
     f.status ? CONTACT_STATUS_LABEL[f.status] : null,
     f.filter ? { interested: "Interested", callback: "Call back", never: "Never called", mine: "Mine", dnc: "Do-not-call" }[f.filter] : null,
     f.ownerId ? "one owner" : null,
+    f.leadStatus ? `Lead: ${f.leadStatus}` : null,
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : "all contacts you can see";
 }

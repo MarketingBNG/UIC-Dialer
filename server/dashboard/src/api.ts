@@ -635,6 +635,7 @@ export interface ContactFilter {
   status?: ContactStatus;
   filter?: ContactFilterKey;
   ownerId?: string;
+  leadStatus?: string;
 }
 export interface CreateList {
   name: string;

@@ -80,7 +80,7 @@ def test_upload_hands_the_job_back_with_a_webhook():
 
 
 @respx.mock
-def test_ready_transcript_maps_segments_and_deletes():
+def test_ready_transcript_maps_segments_and_keeps_the_fireflies_copy():
     api, ff = make()
     routes = mock_api({"status": "reserved", "reservationId": "r1", "minutes": 3, "uploaded": True, "deleteAfterFetch": True})
     seen = graphql({
@@ -90,7 +90,8 @@ def test_ready_transcript_maps_segments_and_deletes():
     })
     process_job(api, ff, JOB, None)
     assert not any("uploadAudio" in b["query"] for b in seen)
-    assert any("deleteTranscript" in b["query"] for b in seen)
+    # Not deleted here: our server has not stored the transcript yet (the sweep deletes it once it has).
+    assert not any("deleteTranscript" in b["query"] for b in seen)
     assert json.loads(routes["finalize"].calls.last.request.content) == {"actualMinutes": 3}
     assert not routes["wait"].called
     body = json.loads(routes["result"].calls.last.request.content)

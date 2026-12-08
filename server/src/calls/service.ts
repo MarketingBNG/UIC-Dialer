@@ -97,7 +97,13 @@ export async function registerCall(
     if (existing.status !== "PENDING_UPLOAD") return { callId: existing.id, alreadyUploaded: true };
   } else {
     if (existing.status !== "PENDING_UPLOAD") return { callId: existing.id, alreadyUploaded: true };
-    existing = await deps.db.call.update({ where: { id: existing.id }, data });
+    // A row that came from the phone's call log keeps the call log's number, direction, time and length. The
+    // phone registers again on every upload retry; that used to replace them with the recording's own guesses
+    // (often no number, direction unknown), and the call dropped off the contact's timeline.
+    existing = await deps.db.call.update({
+      where: { id: existing.id },
+      data: existing.logType != null ? { deviceId: data.deviceId, originalName: data.originalName } : data,
+    });
   }
   await afterRegister(deps, existing, source, bodyVia);
   return { callId: existing.id, alreadyUploaded: false };

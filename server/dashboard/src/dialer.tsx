@@ -202,10 +202,18 @@ export function DialerProvider({ children }: { children: ReactNode }) {
           setDnc({ call: p, reason: opts.dncReason ?? null });
           return;
         }
-        if (!(e instanceof ApiError && e.status < 500)) {
-          setDnc({ call: p, reason: null, unverified: true });
+        // Any other failure means the do-not-call check was not made, so never dial blind. It used to go on and
+        // dial (through Phone Link) when the session had expired or the server refused the request.
+        if (e instanceof ApiError && e.status === 401) {
+          toast.error("You're signed out. Sign in again, then call.");
           return;
         }
+        if (e instanceof ApiError && e.status === 400) {
+          toast.error("That doesn't look like a valid phone number.");
+          return;
+        }
+        setDnc({ call: p, reason: null, unverified: true });
+        return;
       }
       void dial(p);
     },
