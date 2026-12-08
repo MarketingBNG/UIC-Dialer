@@ -78,6 +78,7 @@ export interface SecurityView extends SecurityGroup {
 export interface DataGroup {
   autoCompress: boolean;
   nightlyRepair: boolean;
+  repairEveryMin: number;
   exportMaxRows: number;
   uploadsPerHour: number;
   firefliesMaxInFlight: number;

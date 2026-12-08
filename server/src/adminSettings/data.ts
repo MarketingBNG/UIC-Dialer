@@ -7,6 +7,8 @@ export const DataSettings = z.object({
   autoCompress: z.boolean(),
   // Nightly repair of recordings attached to the wrong call (src/calls/misattached.ts; also updates Zoho).
   nightlyRepair: z.boolean(),
+  // How often the recording repairs run (stray / duplicate recordings, and the wrong-call fix when switched on).
+  repairEveryMin: z.number({ message: "Repair interval must be a number" }).int().min(5, "Repair interval: 5 to 1440 minutes").max(1440, "Repair interval: 5 to 1440 minutes"),
   // Rows in one CSV export.
   exportMaxRows: z.number().int().min(1000).max(100_000),
   // Limits (env values are only the defaults). Read at request time with the group's short cache.
@@ -31,6 +33,7 @@ type DataEnv = Pick<Config, "COMPRESS_AFTER_TRANSCRIBE" | "REPAIR_MISATTACHED" |
 export const defaultsData = (env: DataEnv): DataSettings => ({
   autoCompress: env.COMPRESS_AFTER_TRANSCRIBE,
   nightlyRepair: env.REPAIR_MISATTACHED,
+  repairEveryMin: 15,
   exportMaxRows: 10_000,
   uploadsPerHour: env.UPLOAD_RATE_PER_HOUR,
   firefliesMaxInFlight: env.FIREFLIES_MAX_IN_FLIGHT,

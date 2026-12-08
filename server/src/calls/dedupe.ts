@@ -166,22 +166,33 @@ export async function repairStrayRecordings(db: Db, now = new Date()) {
   return { found: pairs.length, fixed, emptyCopiesRemoved: removed };
 }
 
-/** Runs the repair once per IST day after 02:00. Safe to call every few minutes. */
+let lastRepairAt = 0;
+
+/**
+ * Runs the recording repairs. With everyMin (Settings > Data & storage > Maintenance): every that many minutes, so a
+ * broken call is fixed within minutes without anyone asking. Without it: once per IST day after 02:00.
+ * Safe to call every few minutes; each repair is bounded and idempotent.
+ */
 export async function nightlyDedupe(
   db: Db,
   log: (msg: string) => void = () => {},
   now = new Date(),
-  misattached?: { enabled: boolean } & RepairOptions,
+  misattached?: { enabled: boolean; everyMin?: number } & RepairOptions,
 ) {
-  const ist = new Date(now.getTime() + IST_MS);
-  if (ist.getUTCHours() < 2) return null;
-  const key = `dedupe:${ist.toISOString().slice(0, 10)}`;
-  const { count } = await db.alertState.createMany({ data: [{ key }], skipDuplicates: true });
-  if (!count) return null;
+  if (misattached?.everyMin) {
+    if (now.getTime() - lastRepairAt < misattached.everyMin * 60_000) return null;
+    lastRepairAt = now.getTime();
+  } else {
+    const ist = new Date(now.getTime() + IST_MS);
+    if (ist.getUTCHours() < 2) return null;
+    const key = `dedupe:${ist.toISOString().slice(0, 10)}`;
+    const { count } = await db.alertState.createMany({ data: [{ key }], skipDuplicates: true });
+    if (!count) return null;
+  }
   const r = await repairDuplicateRecordings(db, now);
-  log(`duplicate recordings repair: found ${r.found}, fixed ${r.fixed}, skipped ${r.skipped}`);
+  if (r.found) log(`duplicate recordings repair: found ${r.found}, fixed ${r.fixed}, skipped ${r.skipped}`);
   const stray = await repairStrayRecordings(db, now);
-  log(`stray recordings repair: ${JSON.stringify(stray)}`);
+  if (stray.found || stray.emptyCopiesRemoved) log(`stray recordings repair: ${JSON.stringify(stray)}`);
   if (misattached?.enabled) {
     const m = await repairMisattached(db, { ...misattached, now });
     log(`misattached recordings repair: ${JSON.stringify({ ...m, samples: undefined })}`);

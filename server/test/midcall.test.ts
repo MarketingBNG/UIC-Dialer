@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { repairStrayRecordings } from "../src/calls/dedupe.js";
+import { nightlyDedupe, repairStrayRecordings } from "../src/calls/dedupe.js";
 import { recordCallLog, registerCall } from "../src/calls/service.js";
 import type { Deps } from "../src/context.js";
 import { setupTestApp, uniqueEmail } from "./helpers.js";
@@ -69,5 +69,23 @@ describe("Stray recording repair", () => {
     const fixed = await t.db.call.findUniqueOrThrow({ where: { id: b.id } });
     expect(fixed).toMatchObject({ callLogKey: n.callLogKey, durationS: 300, direction: "OUTGOING", logType: "OUTGOING", status: "UPLOADED" });
     expect((await repairStrayRecordings(t.db)).fixed).toBe(0);
+  });
+});
+
+describe("Recording repairs run by themselves", () => {
+  it("run every few minutes (any time of day) and wait out the interval between runs", async () => {
+    const userId = (await t.db.user.create({ data: { email: uniqueEmail("auto") } })).id;
+    const num = mobile();
+    const n0 = new Date(Date.now() - 3600_000);
+    const mk = (data: object) => t.db.call.create({ data: { userId, originalSha256: sha(), ...data } as never });
+    const n = await mk({ startedAt: n0, durationS: 120, status: "NO_RECORDING", callLogKey: `k-${randomUUID()}`, logType: "OUTGOING", phoneRaw: num, direction: "OUTGOING" });
+    await mk({ startedAt: new Date(n0.getTime() + 8000), status: "UPLOADED", filePath: `${userId}/y.m4a`, phoneRaw: num, originalName: `Call ${num}_261208_090008.m4a` });
+    // 01:00 IST: the nightly gate would be shut; the interval run still goes.
+    const at = new Date(Date.UTC(2026, 11, 8, 19, 30));
+    const opts = { enabled: false, everyMin: 15, region: "IN", zoho: null as never };
+    expect(await nightlyDedupe(t.db, () => {}, at, opts)).not.toBeNull();
+    expect(await t.db.call.findUnique({ where: { id: n.id } })).toBeNull();
+    expect(await nightlyDedupe(t.db, () => {}, new Date(at.getTime() + 5 * 60_000), opts)).toBeNull();
+    expect(await nightlyDedupe(t.db, () => {}, new Date(at.getTime() + 16 * 60_000), opts)).not.toBeNull();
   });
 });
