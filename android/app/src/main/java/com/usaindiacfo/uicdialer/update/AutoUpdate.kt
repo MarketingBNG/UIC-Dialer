@@ -198,7 +198,7 @@ class AutoUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWo
             }
             // Android (or Play Protect) already refused a silent install of this version: don't try it again every
             // hour, each try put the protection popup back on screen. The notification opens the normal installer.
-            UpdateStatus.silentRefused(ctx) == latest.versionCode -> {
+            UpdateStatus.silentBlocked(ctx) || UpdateStatus.silentRefused(ctx) == latest.versionCode -> {
                 UpdateStatus.record(ctx, waiting)
                 AutoUpdate.notifyReady(ctx, AutoUpdate.viewIntent(ctx, apk))
             }
@@ -230,8 +230,15 @@ class UpdateStatusReceiver : BroadcastReceiver() {
             // Only a refused *silent* install falls back to a notification that opens the installer screen, and that
             // version is never tried silently again. An install the person saw and that was refused or cancelled is
             // not reopened: doing so brought the same protection popup back each time, with no way out.
-            if (intent.getBooleanExtra(AutoUpdate.EXTRA_SILENT, false)) {
-                UpdateStatus.setSilentRefused(context, intent.getIntExtra(AutoUpdate.EXTRA_VERSION_CODE, 0))
+            val silent = intent.getBooleanExtra(AutoUpdate.EXTRA_SILENT, false)
+            // Whoever started it, this version is not tried in the background again: after a refused tap on Update
+            // the next background run used to bring the protection box back once more.
+            UpdateStatus.setSilentRefused(context, intent.getIntExtra(AutoUpdate.EXTRA_VERSION_CODE, 0))
+            if (stopsBackgroundInstalls(code, silent)) {
+                if (!UpdateStatus.silentBlocked(context)) UpdateStatus.log(context, "This phone blocks background installs: updates wait for a tap from now on")
+                UpdateStatus.setSilentBlocked(context)
+            }
+            if (silent) {
                 val apk = File(context.cacheDir, AppUpdater.UPDATE_DIR).listFiles()?.filter { it.name.endsWith(".apk") }?.maxByOrNull { it.lastModified() }
                 if (apk != null) AutoUpdate.notifyReady(context, AutoUpdate.viewIntent(context, apk))
             }
@@ -256,15 +263,22 @@ class UpdateStatusReceiver : BroadcastReceiver() {
 internal fun installInProgress(sessions: List<Triple<Boolean, Boolean, Long>>, now: Long, withinMs: Long = 10 * 60_000L): Boolean =
     sessions.any { (committed, active, updated) -> committed && active && now - updated in 0..withinMs }
 
+/**
+ * True when a refused install shows that this phone's protection stops background installs for good: it blocked the
+ * install, or a background install was cancelled (nobody was there to cancel it but the protection box).
+ */
+internal fun stopsBackgroundInstalls(code: Int, silent: Boolean): Boolean =
+    code == PackageInstaller.STATUS_FAILURE_BLOCKED || (silent && code == PackageInstaller.STATUS_FAILURE_ABORTED)
+
 /** Plain words for a PackageInstaller failure status. */
 internal fun installFailureText(code: Int, message: String?): String {
     val base = when (code) {
-        PackageInstaller.STATUS_FAILURE_BLOCKED -> "The phone blocked the install. Tap Install again; on the Play Protect box choose More details, then Install anyway (on Samsung: turn off Auto Blocker in Security settings)"
+        PackageInstaller.STATUS_FAILURE_BLOCKED -> "The phone blocked the install. Tap Install again; on the Play Protect box tap Install anyway (under More details if you don't see it), not OK (on Samsung: turn off Auto Blocker in Security settings)"
         PackageInstaller.STATUS_FAILURE_STORAGE -> "Not enough free space on the phone"
         PackageInstaller.STATUS_FAILURE_CONFLICT -> "Another copy of the app is in the way; uninstall it and install again"
         PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "This update doesn't fit this phone"
         PackageInstaller.STATUS_FAILURE_INVALID -> "The update file was not valid; try again"
-        PackageInstaller.STATUS_FAILURE_ABORTED -> "The install was cancelled. Tap Install again; if Play Protect stops it, choose More details, then Install anyway"
+        PackageInstaller.STATUS_FAILURE_ABORTED -> "The install was cancelled. Tap Install again; if Play Protect stops it, tap Install anyway (under More details if you don't see it), not OK"
         else -> "The install did not finish"
     }
     return if (message.isNullOrBlank()) base else "$base ($message)"

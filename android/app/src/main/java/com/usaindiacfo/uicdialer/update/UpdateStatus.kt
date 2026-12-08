@@ -80,6 +80,17 @@ object UpdateStatus {
         prefs(context).edit().putInt("silentRefusedCode", versionCode).apply()
     }
 
+    /**
+     * This phone's protection (Play Protect, Auto Blocker) stops installs that start in the background. Once seen,
+     * updates are never started unseen again: each try put a "Harmful app blocked" box over whatever the person was
+     * doing, once for every new version. They get the notification and the banner, and install with a tap.
+     */
+    fun silentBlocked(context: Context): Boolean = prefs(context).getBoolean("silentBlocked", false)
+
+    fun setSilentBlocked(context: Context) {
+        if (!silentBlocked(context)) prefs(context).edit().putBoolean("silentBlocked", true).apply()
+    }
+
     fun read(context: Context): Snapshot {
         noteCurrentVersion(context)
         val p = prefs(context)

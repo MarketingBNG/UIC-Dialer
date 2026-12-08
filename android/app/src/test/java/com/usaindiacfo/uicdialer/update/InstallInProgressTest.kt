@@ -20,4 +20,16 @@ class InstallInProgressTest {
 
     @Test fun `a session stuck for an hour does not block for good`() =
         assertFalse(installInProgress(listOf(Triple(true, true, now - 3_600_000)), now))
+
+    @Test
+    fun aBlockedOrUnseenCancelledInstallStopsBackgroundInstalls() {
+        val blocked = android.content.pm.PackageInstaller.STATUS_FAILURE_BLOCKED
+        val aborted = android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED
+        val storage = android.content.pm.PackageInstaller.STATUS_FAILURE_STORAGE
+        assertTrue(stopsBackgroundInstalls(blocked, silent = true))
+        assertTrue(stopsBackgroundInstalls(blocked, silent = false))
+        assertTrue(stopsBackgroundInstalls(aborted, silent = true))
+        assertFalse(stopsBackgroundInstalls(aborted, silent = false)) // the person cancelled Android's own prompt
+        assertFalse(stopsBackgroundInstalls(storage, silent = true))
+    }
 }
