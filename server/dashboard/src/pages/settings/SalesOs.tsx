@@ -40,6 +40,12 @@ interface SalesOsView {
     lastSendError: string | null;
   };
   totals: { leads: number; callsSent: number; callsNoLead: number; callsFailing: number };
+  /** Set after saving a key or address: Sales OS's answer (an accepted key also switches the link on). */
+  check?: Check | null;
+}
+interface Check {
+  ok: boolean;
+  message: string;
 }
 type Patch = Partial<Omit<SalesOsView["settings"], "apiKey">> & { apiKey?: string | null };
 
@@ -71,8 +77,10 @@ function useSave() {
     onError: (e: Error) => toast.error(e.message || "Something went wrong. Reload the page and try again."),
     mutationFn: (patch: Patch) => api<SalesOsView>("/api/settings/salesos", { method: "PUT", body: patch }),
     onSuccess: (data) => {
-      qc.setQueryData(KEY, data);
-      toast.success("Settings saved");
+      const { check, ...view } = data;
+      qc.setQueryData(KEY, view);
+      if (check) (check.ok ? toast.success : toast.error)(check.message);
+      else toast.success("Settings saved");
     },
   });
 }
@@ -89,68 +97,88 @@ function Form({ view }: { view: SalesOsView }) {
   useEffect(() => setUrl(s.baseUrl ?? ""), [s.baseUrl]);
   useEffect(() => setEvery(s.syncEveryMin), [s.syncEveryMin]);
   const ready = !!s.baseUrl && s.apiKey.set;
+  // The last answer from Sales OS (key save or Check connection), shown under the key.
+  const [last, setLast] = useState<Check | null>(null);
 
   const test = useMutation({
     onError: (e: Error) => toast.error(e.message || "Something went wrong. Reload the page and try again."),
     mutationFn: () => api<{ ok: boolean; message: string; reps: RepMatch[] }>("/api/settings/salesos/test", { method: "POST" }),
     onSuccess: (r) => {
+      setLast(r);
       if (r.ok) toast.success(r.message);
       else toast.error(r.message);
       void qc.invalidateQueries({ queryKey: KEY });
     },
   });
+  const saveKeyOrUrl = (patch: Patch, done?: () => void) =>
+    save.mutate(patch, {
+      onSuccess: (d) => {
+        setLast(d.check ?? null);
+        done?.();
+      },
+    });
+  const status = !s.apiKey.set
+    ? { tone: "text-muted-foreground", text: "Not connected: paste the API key below." }
+    : last && !last.ok
+      ? { tone: "text-destructive", text: last.message }
+      : s.enabled
+        ? { tone: "text-green-700", text: `Connected${view.status.lastOkAt ? ` · last sync ${when(view.status.lastOkAt)}` : ""}` }
+        : { tone: "text-muted-foreground", text: "Key saved, link switched off." };
 
   return (
     <div className="mt-4 space-y-5">
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div>
-          <Label htmlFor={urlId}>Sales OS service address</Label>
-          <div className="mt-1.5 flex gap-2">
-            <Input id={urlId} value={url} placeholder="https://..." onChange={(e) => setUrl(e.target.value)} />
-            <Button variant="outline" disabled={save.isPending || url.trim() === (s.baseUrl ?? "")} onClick={() => save.mutate({ baseUrl: url.trim() || null })}>
-              Save
-            </Button>
-          </div>
-          <Hint>The service host, not the console.</Hint>
+      <p className={`text-sm font-medium ${status.tone}`} role="status">
+        {status.text}
+      </p>
+      {last?.ok && <p className="text-sm text-muted-foreground">{last.message}</p>}
+      <div className="max-w-xl">
+        <Label htmlFor={keyId}>API key</Label>
+        <div className="mt-1.5 flex gap-2">
+          <Input
+            id={keyId}
+            type="password"
+            autoComplete="off"
+            value={key}
+            placeholder={s.apiKey.set ? `Saved (…${s.apiKey.hint}). Paste a new key to replace it` : "sos_live_…"}
+            onChange={(e) => setKey(e.target.value)}
+          />
+          <Button disabled={save.isPending || !key.trim()} onClick={() => saveKeyOrUrl({ apiKey: key.trim() }, () => setKey(""))}>
+            {save.isPending ? "Connecting…" : "Save and connect"}
+          </Button>
         </div>
-        <div>
-          <Label htmlFor={keyId}>API key</Label>
-          <div className="mt-1.5 flex gap-2">
-            <Input
-              id={keyId}
-              type="password"
-              autoComplete="off"
-              value={key}
-              placeholder={s.apiKey.set ? `Saved (…${s.apiKey.hint}). Paste a new key to replace it` : "sos_live_…"}
-              onChange={(e) => setKey(e.target.value)}
-            />
-            <Button
-              variant="outline"
-              disabled={save.isPending || !key.trim()}
-              onClick={() => save.mutate({ apiKey: key.trim() }, { onSuccess: () => setKey("") })}
-            >
-              Save
-            </Button>
-          </div>
-          <Hint>In Sales OS: Admin → API keys → role Salesperson, "Can act for any person" on, "Can spend" off. Kept on the server only.</Hint>
-        </div>
+        <Hint>
+          In Sales OS: Admin → API keys → role Salesperson, "Can act for any person" on, "Can spend" off. Saving checks the key with Sales OS, switches
+          the link on and starts the first sync. Kept on the server only.
+        </Hint>
       </div>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" disabled={!ready || test.isPending} onClick={() => test.mutate()}>
-          {test.isPending ? "Testing…" : "Test connection"}
+          {test.isPending ? "Checking…" : "Check connection"}
         </Button>
         {s.apiKey.set && (
-          <Button variant="ghost" disabled={save.isPending} onClick={() => save.mutate({ apiKey: null, enabled: false })}>
+          <Button variant="ghost" disabled={save.isPending} onClick={() => save.mutate({ apiKey: null, enabled: false }, { onSuccess: () => setLast(null) })}>
             Remove key
           </Button>
         )}
       </div>
-      {test.data && !test.data.ok && <p className="text-sm text-destructive">{test.data.message}</p>}
+      <details className="text-sm">
+        <summary className="cursor-pointer text-muted-foreground">Advanced: Sales OS address</summary>
+        <div className="mt-2 max-w-xl">
+          <Label htmlFor={urlId}>Sales OS service address</Label>
+          <div className="mt-1.5 flex gap-2">
+            <Input id={urlId} value={url} placeholder="https://..." onChange={(e) => setUrl(e.target.value)} />
+            <Button variant="outline" disabled={save.isPending || url.trim() === (s.baseUrl ?? "")} onClick={() => saveKeyOrUrl({ baseUrl: url.trim() || null })}>
+              Save
+            </Button>
+          </div>
+          <Hint>Already set to USA India CFO's Sales OS. Change it only if Sales OS moves; clear it to go back to the built-in one.</Hint>
+        </div>
+      </details>
 
       <div className="divide-y">
         <SwitchRow
-          label="Connect to Sales OS"
-          hint={ready ? undefined : "Add the address and API key first."}
+          label="Sales OS link on"
+          hint={ready ? "Switched on by itself when a working key is saved. Switch off to pause." : "Paste the API key first."}
           disabled={!ready || save.isPending}
           checked={s.enabled}
           onChange={(v) => save.mutate({ enabled: v })}

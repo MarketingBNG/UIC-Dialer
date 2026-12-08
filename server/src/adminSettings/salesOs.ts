@@ -38,9 +38,12 @@ export const SalesOsSettings = z.object({
 export const SALES_OS_SERVER_KEYS = ["webhookTokenHash", "webhookTokenHint"] as const;
 export type SalesOsSettings = z.infer<typeof SalesOsSettings>;
 
+/** USA India CFO's Sales OS service. Built in so an admin only pastes the API key; Settings > Advanced can override it. */
+export const DEFAULT_SALES_OS_URL = "https://xnbyl7gvxpocbz9aew9khga2.usaindiacfo.us";
+
 export const defaultsSalesOs = (): SalesOsSettings => ({
   enabled: false,
-  baseUrl: null,
+  baseUrl: DEFAULT_SALES_OS_URL,
   apiKey: null,
   importLeads: true,
   pushCalls: true,
@@ -49,7 +52,11 @@ export const defaultsSalesOs = (): SalesOsSettings => ({
   webhookTokenHint: null,
 });
 
-export const getSalesOsSettings = (db: Tx, opts?: GetOpts) => loadGroup(db, "salesOs", SalesOsSettings.shape, defaultsSalesOs(), opts);
+export const getSalesOsSettings = async (db: Tx, opts?: GetOpts): Promise<SalesOsSettings> => {
+  const s = await loadGroup(db, "salesOs", SalesOsSettings.shape, defaultsSalesOs(), opts);
+  // A cleared address falls back to the built-in one.
+  return s.baseUrl ? s : { ...s, baseUrl: DEFAULT_SALES_OS_URL };
+};
 export const saveSalesOsSettings = (db: Tx, s: SalesOsSettings) => saveGroup(db, "salesOs", s);
 
 /** The key is never sent back: only whether it is set, and its last 4 characters. */

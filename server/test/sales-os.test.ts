@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { saveSalesOsSettings, defaultsSalesOs } from "../src/adminSettings/salesOs.js";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { DEFAULT_SALES_OS_URL, saveSalesOsSettings, defaultsSalesOs } from "../src/adminSettings/salesOs.js";
 import { SalesOsError, type DialerCallPush, type SalesOsAssignment, type SalesOsClient, type SalesOsLeadDetail, type SalesOsRep } from "../src/salesos/client.js";
 import { SALES_OS_SOURCE, SalesOsLoop, researchNote } from "../src/salesos/sync.js";
 import type { Deps } from "../src/context.js";
@@ -92,6 +92,39 @@ describe("researchNote", () => {
         "Email: raj@acme.test",
       ].join("\n"),
     );
+  });
+});
+
+describe("Settings > Sales OS: key only", () => {
+  it("uses the built-in address; a saved key is checked, switches the link on, and a revoked key leaves it off", async () => {
+    await saveSalesOsSettings(t.db, { ...defaultsSalesOs(), baseUrl: null });
+    const put = (payload: object) => t.app.inject({ method: "PUT", url: "/api/settings/salesos", headers: admin, payload });
+    expect((await t.app.inject({ method: "GET", url: "/api/settings/salesos", headers: admin })).json().settings.baseUrl).toBe(DEFAULT_SALES_OS_URL);
+
+    let revoked = false;
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      seen.push(String(url));
+      if (revoked) return new Response(JSON.stringify({ error: "unauthorized", message: "This API key was revoked" }), { status: 401 });
+      const body = String(url).includes("/api/me") ? { id: "k", role: "ops_admin" } : { rep: null, open: [], callbacks: [], outcomePending: [] };
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    try {
+      revoked = true;
+      const bad = (await put({ apiKey: "sos_live_revokedrevoked1" })).json();
+      expect(bad.check).toMatchObject({ ok: false, message: "Sales OS refused the API key (wrong, revoked or expired)" });
+      expect(bad.settings.enabled).toBe(false);
+
+      revoked = false;
+      const good = (await put({ apiKey: "sos_live_goodgoodgood12" })).json();
+      expect(good.check.ok).toBe(true);
+      expect(good.check.message).toContain("No dialer user is a Sales OS rep yet");
+      expect(good.settings.enabled).toBe(true);
+      expect(seen.every((u) => u.startsWith(DEFAULT_SALES_OS_URL))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      await saveSalesOsSettings(t.db, defaultsSalesOs());
+    }
   });
 });
 

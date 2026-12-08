@@ -358,7 +358,8 @@ export class SalesOsLoop {
     private readonly opts: { clientFor?: ClientFactory; onError?: (err: unknown) => void } = {},
   ) {}
 
-  private client(s: SalesOsSettings) {
+  /** The Sales OS client for these settings (tests pass a fake through clientFor). */
+  client(s: SalesOsSettings) {
     const make = this.opts.clientFor ?? ((o) => new SalesOsClient(o));
     return make({ baseUrl: s.baseUrl!, apiKey: s.apiKey! });
   }

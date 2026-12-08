@@ -6,7 +6,7 @@ import { HttpError, currentUser, type Deps } from "../context.js";
 import { audit } from "../audit.js";
 import { applyPatch, saveGroup, storedGroup } from "../adminSettings/index.js";
 import { SALES_OS_SERVER_KEYS, SalesOsSettings, getSalesOsSettings, maskSalesOs } from "../adminSettings/salesOs.js";
-import { SalesOsClient, SalesOsError } from "../salesos/client.js";
+import { SalesOsError } from "../salesos/client.js";
 import { SALES_OS_SOURCE, SalesOsLoop, readQueues } from "../salesos/sync.js";
 
 /** Settings > Sales OS (ADMIN): the link, a connection test, the sync status and "Sync now". */
@@ -37,6 +37,35 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get("/api/settings/salesos", admins, view);
 
+  /**
+   * Checks the address and key: /api/me acting as the signed-in admin, then each dialer user's own queue (which users
+   * are Sales OS reps). Spends nothing.
+   */
+  const check = async (req: FastifyRequest): Promise<{ ok: boolean; message: string; reps: unknown[] }> => {
+    const s = await getSalesOsSettings(deps.db, { fresh: true });
+    if (!s.baseUrl || !s.apiKey) return { ok: false, message: "Paste the Sales OS API key first.", reps: [] };
+    const client = loop.client(s);
+    try {
+      let note = "";
+      try {
+        const me = await client.me(currentUser(req).email);
+        note = ` (${me.role} access for you)`;
+      } catch (e) {
+        // The admin needn't be a Sales OS user: a 403 for them alone still means the key itself was accepted.
+        if (!(e instanceof SalesOsError) || e.status !== 403) throw e;
+      }
+      const q = await readQueues(deps, client);
+      loop.status.reps = q.reps;
+      const reps = q.reps.length
+        ? `${q.reps.length} dialer user${q.reps.length === 1 ? " is a Sales OS rep" : "s are Sales OS reps"}, ${q.open.length} open leads.`
+        : "No dialer user is a Sales OS rep yet: give each rep's Sales OS profile the email they sign in to the dialer with.";
+      return { ok: true, message: `Connected${note}. ${reps}`, reps: q.reps };
+    } catch (e) {
+      if (e instanceof SalesOsError) return { ok: false, message: e.message, reps: [] };
+      throw e;
+    }
+  };
+
   app.put("/api/settings/salesos", admins, async (req) => {
     const patch = z.record(z.string(), z.unknown()).parse(req.body ?? {});
     const unknown = Object.keys(patch).filter((k) => !(k in SalesOsSettings.shape) || (SALES_OS_SERVER_KEYS as readonly string[]).includes(k));
@@ -51,39 +80,21 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
     const logged: Record<string, unknown> = { ...patch };
     if ("apiKey" in logged) logged["apiKey"] = logged["apiKey"] === null ? "(cleared)" : "(changed)";
     await audit(deps, req, "SETTINGS_CHANGE", { salesOs: logged });
+    // A new key (or address) is checked at once; when Sales OS accepts it the link switches on and the first sync starts.
+    let result: Awaited<ReturnType<typeof check>> | null = null;
+    if ((typeof patch["apiKey"] === "string" || typeof patch["baseUrl"] === "string") && r.data.apiKey) {
+      result = await check(req);
+      if (result.ok && !r.data.enabled) {
+        await saveGroup(deps.db, "salesOs", { ...((await storedGroup(deps.db, "salesOs")) ?? {}), enabled: true });
+        await audit(deps, req, "SETTINGS_CHANGE", { salesOs: { enabled: true, by: "key check" } });
+      }
+      if (result.ok) void loop.runOnce().catch(() => {});
+    }
     loop.poke();
-    return view();
+    return { ...(await view()), check: result };
   });
 
-  /**
-   * Checks the address and key: /api/me acting as the signed-in admin, then each dialer user's own queue (which users
-   * are Sales OS reps). Spends nothing.
-   */
-  app.post("/api/settings/salesos/test", admins, async (req) => {
-    const s = await getSalesOsSettings(deps.db, { fresh: true });
-    if (!s.baseUrl || !s.apiKey) throw new HttpError(400, "Add the Sales OS address and API key first");
-    const client = new SalesOsClient({ baseUrl: s.baseUrl, apiKey: s.apiKey });
-    try {
-      let note = "";
-      try {
-        const me = await client.me(currentUser(req).email);
-        note = ` (${me.role} access for you)`;
-      } catch (e) {
-        // The admin needn't be a Sales OS user: a 403 for them alone still means the key itself was accepted.
-        if (!(e instanceof SalesOsError) || e.status !== 403) throw e;
-      }
-      const q = await readQueues(deps, client);
-      loop.status.reps = q.reps;
-      return {
-        ok: true,
-        message: `Connected${note}. ${q.reps.length} dialer user${q.reps.length === 1 ? " is a Sales OS rep" : "s are Sales OS reps"}, ${q.open.length} open leads.`,
-        reps: q.reps,
-      };
-    } catch (e) {
-      if (e instanceof SalesOsError) return { ok: false, message: e.message, reps: [] };
-      throw e;
-    }
-  });
+  app.post("/api/settings/salesos/test", admins, (req) => check(req));
 
   app.post("/api/settings/salesos/sync", admins, async () => {
     const s = await getSalesOsSettings(deps.db, { fresh: true });
