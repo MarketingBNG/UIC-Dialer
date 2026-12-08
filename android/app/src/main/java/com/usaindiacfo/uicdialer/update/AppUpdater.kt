@@ -42,11 +42,16 @@ class AppUpdater(private val context: Context, private val api: ApiClient) {
         dir.listFiles()?.forEach { it.delete() }
         val tmp = File(dir, "download.tmp")
         api.downloadApk(tmp)
-        if (sha256(tmp) != expected) {
+        val got = sha256(tmp)
+        // The server always sends its newest build. A version published after [latest] was read (the banner keeps it
+        // for as long as the screen is open) used to fail here as "corrupted" on every tap. Accept the newer build.
+        val code = if (got == expected) latest.versionCode else runCatching { api.latestApp() }.getOrNull()
+            ?.takeIf { isNewer(it, BuildConfig.VERSION_CODE) && it.sha256?.lowercase() == got }?.versionCode
+        if (code == null) {
             tmp.delete()
             throw IOException("Update file is corrupted (checksum mismatch). Try again.")
         }
-        val apk = File(dir, "uic-recorder-${latest.versionCode}.apk")
+        val apk = File(dir, "uic-recorder-$code.apk")
         if (!tmp.renameTo(apk)) throw IOException("Could not save update")
         apk
     }
