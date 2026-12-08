@@ -124,11 +124,32 @@ async function attachOrCreate(deps: Deps, userId: string, sha: string, data: Cal
   for (let attempt = 0; ; attempt++) {
     const bySha = await deps.db.call.findUnique({ where: { userId_originalSha256: { userId, originalSha256: sha } } });
     if (bySha) return bySha;
+    // The same file registered earlier (before it was finished) and never uploaded: found by its name.
+    const sameFile = data.originalName && /\d{6}/.test(data.originalName) // names with a time in them only
+      ? await deps.db.call.findFirst({
+          where: { userId, originalName: data.originalName, status: "PENDING_UPLOAD", filePath: null, startedAt: { gte: new Date(data.startedAt.getTime() - 6 * 3600_000), lte: new Date(data.startedAt.getTime() + 6 * 3600_000) } },
+          orderBy: [{ logType: { sort: "asc", nulls: "last" } }, { createdAt: "asc" }],
+        })
+      : null;
     const logRow =
+      sameFile ??
       (await deps.db.call.findUnique({ where: { userId_callLogKey: { userId, callLogKey: logKey } } })) ??
       (await nearbyLogRow(deps, userId, data));
     try {
-      if (logRow?.status === "NO_RECORDING") {
+      if (logRow?.status === "PENDING_UPLOAD" && !logRow.filePath && logRow.originalName && logRow.originalName === data.originalName) {
+        // The same file again with a new hash: it was registered while still being written (mid-call). Its row (and
+        // any call-log data it has) takes the finished file instead of a second row being made.
+        const { count } = await deps.db.call.updateMany({
+          where: { id: logRow.id, status: "PENDING_UPLOAD", filePath: null },
+          data: {
+            originalSha256: sha,
+            deviceId: logRow.deviceId ?? data.deviceId,
+            ...(logRow.logType ? {} : { direction: data.direction, durationS: data.durationS, phoneRaw: data.phoneRaw ?? logRow.phoneRaw, phoneE164: data.phoneE164 ?? logRow.phoneE164 }),
+            contactName: logRow.contactName ?? data.contactName,
+          },
+        });
+        if (count === 1) return deps.db.call.findUniqueOrThrow({ where: { id: logRow.id } });
+      } else if (logRow?.status === "NO_RECORDING") {
         // The call log's own metadata stays; the recording adds the file and its name.
         const { count } = await deps.db.call.updateMany({
           where: { id: logRow.id, status: "NO_RECORDING" },
@@ -282,6 +303,7 @@ export async function recordCallLog(
           });
       }
     }
+    if (!row) row = await adoptRecording(deps, userId, e, startedAt, logKey);
     if (row) {
       if (!row.logType) await deps.db.call.update({ where: { id: row.id }, data: { logType: e.type } });
       out.push({ callId: row.id, created: false });
@@ -326,6 +348,57 @@ export async function recordCallLog(
 }
 
 type CallRow = Awaited<ReturnType<Deps["db"]["call"]["create"]>>;
+
+/**
+ * A recording picked up before its call ended has no call-log data yet: its start comes from the file name (a few
+ * seconds after the call-log start) and direction and length are unknown, so the exact key misses and the call
+ * showed twice ("No recording" plus a stray recording). An answered call-log entry takes over that recording row:
+ * same number, recording start inside the call, not yet matched to another entry. The one with the file wins.
+ */
+async function adoptRecording(deps: Deps, userId: string, e: CallLogEntry, startedAt: Date, logKey: string): Promise<CallRow | null> {
+  const direction = logDirection(e.type);
+  const digits = (p: string | null | undefined) => {
+    const d = (p ?? "").replace(/\D/g, "");
+    return d.length >= 10 ? d.slice(-10) : d;
+  };
+  const mine = digits(e.phoneNumber);
+  if (direction === "MISSED" || !(e.durationS && e.durationS > 0) || mine.length < 6) return null;
+  const start = startedAt.getTime();
+  const rows = await deps.db.call.findMany({
+    where: {
+      userId,
+      logType: null,
+      originalName: { not: null },
+      status: { not: "NO_RECORDING" },
+      direction: { in: ["UNKNOWN", direction] },
+      startedAt: { gte: new Date(start - NEAR_BEFORE_MS), lte: new Date(start + e.durationS * 1000 + NEAR_BEFORE_MS) },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 20,
+  });
+  const fits = rows.filter((r) => digits(r.phoneRaw) === mine);
+  const pick = fits.find((r) => r.filePath) ?? fits.find((r) => r.status === "PENDING_UPLOAD") ?? null;
+  if (!pick) return null;
+  try {
+    return await deps.db.call.update({
+      where: { id: pick.id },
+      data: {
+        callLogKey: logKey,
+        logType: e.type,
+        startedAt,
+        durationS: e.durationS,
+        direction,
+        contactName: pick.contactName ?? e.contactName ?? null,
+        simKey: pick.simKey ?? e.simKey ?? null,
+        simSlot: pick.simSlot ?? e.simSlot ?? null,
+        simCarrier: pick.simCarrier ?? e.simCarrier ?? null,
+      },
+    });
+  } catch (err) {
+    if (!isUniqueViolation(err)) throw err;
+    return deps.db.call.findUnique({ where: { userId_callLogKey: { userId, callLogKey: logKey } } });
+  }
+}
 
 class IntentTaken extends Error {}
 
