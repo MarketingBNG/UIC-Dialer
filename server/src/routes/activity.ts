@@ -162,7 +162,12 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
   // ---- Phone app ----
 
   /** Stores one activity from the phone (idempotent by clientId). Throws HttpError for a bad item. */
-  const saveFromPhone = async (userId: string, body: z.infer<typeof ActivityBody>, via = body.via) => {
+  const saveFromPhone = async (
+    userId: string,
+    body: z.infer<typeof ActivityBody>,
+    via = body.via,
+    scope: Prisma.ContactWhereInput = repContactScope(userId),
+  ) => {
     const phoneE164 = toE164(body.phone, region);
     if (!phoneE164) throw new HttpError(400, "Invalid phone number");
     // Outcome / rule validation before the contact is touched (a bad item creates nothing).
@@ -184,15 +189,21 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     const prior = await existingActivity(deps, body.clientId, userId);
     if (prior) return prior;
     // Lead Status / Tags from the after-call sheet; checked before anything is stored.
-    const existing = await deps.db.contact.findUnique({ where: { phoneE164 }, select: { leadStatus: true, tags: true } });
-    const cur = existing ?? { leadStatus: null, tags: [] };
-    const lead = await leadUpdate(deps.db, cur, body).catch(async (e: unknown) => {
+    const existing = await deps.db.contact.findUnique({ where: { phoneE164 }, select: { id: true, ownerId: true, leadStatus: true, tags: true } });
+    const cur: { leadStatus: string | null; tags: string[] } = existing ?? { leadStatus: null, tags: [] };
+    // Someone else's contact (owned by another rep, and not one this user works with): the call is logged, because
+    // it happened, but the name, company, lead status and tags stay as their owner left them. Any rep could
+    // otherwise rewrite any lead just by posting an outcome on its number.
+    const foreign =
+      !!existing && existing.ownerId !== null && existing.ownerId !== userId &&
+      !(await deps.db.contact.findFirst({ where: { AND: [{ id: existing.id }, scope] }, select: { id: true } }));
+    const lead = foreign ? {} : await leadUpdate(deps.db, cur, body).catch(async (e: unknown) => {
       // Queued offline, an admin may have removed a tag since: keep the outcome, drop only those tags.
       if (!(e instanceof HttpError) || e.statusCode !== 400 || !body.tags) throw e;
       const allowed = new Set((await getLeadSettings(deps.db)).allowedTags);
       return leadUpdate(deps.db, cur, { ...body, tags: body.tags.filter((t) => allowed.has(t) || cur.tags.includes(t)) });
     });
-    const contact = await upsertContact(deps, phoneE164, userId, body.name, body.company);
+    const contact = await upsertContact(deps, phoneE164, userId, foreign ? undefined : body.name, foreign ? undefined : body.company);
     const activity = await addActivity(deps, userId, contact.id, resolved);
     if (Object.keys(lead).length) await deps.db.contact.update({ where: { id: contact.id }, data: lead });
     return activity;
@@ -240,7 +251,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     const body = ActivityBody.parse(req.body);
     // The dashboard registered this click-to-call as a dial intent: it was dialled from the laptop.
     const intent = await deps.db.dialIntent.findFirst({ where: { clientId: body.clientId, userId }, select: { id: true } });
-    const activity = await saveFromPhone(userId, body, intent ? "LAPTOP" : body.via);
+    const activity = await saveFromPhone(userId, body, intent ? "LAPTOP" : body.via, contactScope(currentUser(req)));
     const fresh = await deps.db.contact.findUniqueOrThrow({ where: { id: activity.contactId }, include: contactInclude });
     const { callId: _callId, ...dto } = activityDto(activity);
     return { activity: dto, contact: await contactDtoOf(deps.db, fresh) };
