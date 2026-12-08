@@ -27,6 +27,8 @@ interface SalesOsView {
     pushCalls: boolean;
     syncEveryMin: number;
     webhookToken: { set: boolean; hint: string | null };
+    /** The dialer's last try at setting itself as Sales OS's Dialer link (instant updates). */
+    link: { at: string; ok: boolean; status: number; message: string } | null;
   };
   webhookUrl: string;
   status: {
@@ -65,15 +67,6 @@ export function SalesOsTab() {
         </p>
         {q.isPending ? <Spinner label="Loading Sales OS" /> : q.isError ? <ErrorBox error={q.error} onRetry={() => void q.refetch()} /> : <Form view={q.data} />}
       </Card>
-      {q.data && (
-        <details className="rounded-xl border bg-card p-4 text-sm sm:p-6">
-          <summary className="cursor-pointer font-medium">Optional: instant updates from Sales OS</summary>
-          <p className="mt-2 text-muted-foreground">
-            Not needed: the dialer already checks Sales OS for new leads every minute. Only set this up once Sales OS can send events to the dialer.
-          </p>
-          <WebhookCard view={q.data} />
-        </details>
-      )}
       {q.data && <StatusCard view={q.data} />}
     </div>
   );
@@ -139,6 +132,15 @@ function Form({ view }: { view: SalesOsView }) {
         {status.text}
       </p>
       {last?.ok && <p className="text-sm text-muted-foreground">{last.message}</p>}
+      {s.enabled && (
+        <p className="text-sm text-muted-foreground">
+          {s.link?.ok
+            ? "Instant updates on: Sales OS tells the dialer the moment it gives, moves or closes a lead."
+            : s.link
+              ? `${s.link.message} Check connection tries again.`
+              : "Instant updates not set up yet: Check connection sets them up. New leads still come in every minute."}
+        </p>
+      )}
       <div className="max-w-xl">
         <Label htmlFor={keyId}>API key</Label>
         <div className="mt-1.5 flex gap-2">
@@ -156,7 +158,7 @@ function Form({ view }: { view: SalesOsView }) {
         </div>
         <Hint>
           In Sales OS: Admin → API keys → role Salesperson, "Can act for any person" on, "Can spend" off. Saving checks the key with Sales OS, switches
-          the link on and starts the first sync. Kept on the server only.
+          the link on, sets up instant updates and starts the first sync. Kept on the server only.
         </Hint>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -292,63 +294,6 @@ function StatusCard({ view }: { view: SalesOsView }) {
           </ul>
         </div>
       )}
-    </Card>
-  );
-}
-
-/** The address + token Sales OS calls when it allocates, moves or closes a lead (instant, instead of waiting a minute). */
-function WebhookCard({ view }: { view: SalesOsView }) {
-  const qc = useQueryClient();
-  const [token, setToken] = useState<string | null>(null);
-  const make = useMutation({
-    onError: (e: Error) => toast.error(e.message || "Something went wrong. Reload the page and try again."),
-    mutationFn: () => api<{ token: string }>("/api/settings/salesos/webhook-token", { method: "POST" }),
-    onSuccess: (r) => {
-      setToken(r.token);
-      void qc.invalidateQueries({ queryKey: KEY });
-    },
-  });
-  const t = view.settings.webhookToken;
-  const copy = (label: string, v: string) =>
-    void navigator.clipboard.writeText(v).then(
-      () => toast.success(`${label} copied`),
-      () => toast.error("Could not copy"),
-    );
-  return (
-    <Card className="p-4 sm:p-6">
-      <h2 className="font-semibold">Instant updates from Sales OS</h2>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Sales OS calls this address the moment it gives, moves or closes a lead, so it reaches the rep within a second. Without it, new leads come in on
-        the regular check.
-      </p>
-      <div className="mt-3 space-y-2 text-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-muted-foreground">Address</span>
-          <code className="rounded bg-muted px-2 py-1 break-all">{view.webhookUrl}</code>
-          <Button variant="ghost" size="sm" onClick={() => copy("Address", view.webhookUrl)}>
-            Copy
-          </Button>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-muted-foreground">Token</span>
-          {token ? (
-            <>
-              <code className="rounded bg-muted px-2 py-1 break-all">{token}</code>
-              <Button variant="ghost" size="sm" onClick={() => copy("Token", token)}>
-                Copy
-              </Button>
-            </>
-          ) : (
-            <span>{t.set ? `Set (…${t.hint})` : "Not set"}</span>
-          )}
-          <Button variant="outline" size="sm" disabled={make.isPending} onClick={() => make.mutate()}>
-            {t.set ? "New token" : "Make token"}
-          </Button>
-        </div>
-        {token && <Hint>Shown only now. Give it to Sales OS; a new token stops the old one.</Hint>}
-        <Hint>Sales OS sends POST with header Authorization: Bearer &lt;token&gt; and JSON such as {"{"}"event": "allocated", "leadId": "…"{"}"}.</Hint>
-      </div>
-      <FormError error={make.error} />
     </Card>
   );
 }

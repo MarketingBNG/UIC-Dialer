@@ -14,7 +14,7 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
   const admins = { preHandler: requireSession(deps, ["ADMIN"]) };
   const loop = (deps.salesOs ??= new SalesOsLoop(deps));
 
-  const webhookUrl = `${deps.config.PUBLIC_URL.replace(/\/$/, "")}/v1/sales-os/events`;
+  const webhookUrl = () => `${deps.config.PUBLIC_URL.replace(/\/$/, "")}/v1/sales-os/events`;
   const view = async () => {
     const s = await getSalesOsSettings(deps.db, { fresh: true });
     const source = await deps.db.leadSource.findUnique({ where: { name: SALES_OS_SOURCE }, select: { id: true } });
@@ -24,7 +24,7 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
     ]);
     return {
       settings: maskSalesOs(s),
-      webhookUrl,
+      webhookUrl: webhookUrl(),
       status: loop.status,
       totals: {
         leads,
@@ -66,6 +66,39 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
     }
   };
 
+  /**
+   * Sets this dialer as Sales OS's Dialer link (PUT /api/dialer-link with the same key): a new token is stored here
+   * first (Sales OS sends a test event with it straight away), and put back to the old one if Sales OS didn't take it.
+   * Nobody copies an address or token by hand. The answer is kept in settings.link for the page.
+   */
+  const connectLink = async (req: FastifyRequest): Promise<{ ok: boolean; message: string }> => {
+    const s = await getSalesOsSettings(deps.db, { fresh: true });
+    const url = webhookUrl();
+    const remember = async (ok: boolean, status: number, message: string) => {
+      const stored = (await storedGroup(deps.db, "salesOs")) ?? {};
+      await saveGroup(deps.db, "salesOs", { ...stored, link: { at: new Date().toISOString(), ok, status, message } });
+      return { ok, message };
+    };
+    if (!s.baseUrl || !s.apiKey) return { ok: false, message: "" };
+    if (!url.startsWith("https://")) return remember(false, 0, "Instant updates need the dialer on an https address; new leads still come in every minute.");
+    const before = (await storedGroup(deps.db, "salesOs")) ?? {};
+    const token = `uics_${randomBytes(24).toString("base64url")}`;
+    await saveGroup(deps.db, "salesOs", { ...before, webhookTokenHash: sha256(token), webhookTokenHint: token.slice(-4) });
+    try {
+      const r = await loop.client(s).setDialerLink(url, token);
+      await audit(deps, req, "SETTINGS_CHANGE", { salesOs: { webhookToken: "(new, sent to Sales OS)", link: url, test: r.status } });
+      if (r.ok) return remember(true, r.status, "Instant updates on.");
+      const why = r.status === 0 ? "got no answer from the dialer" : r.status >= 300 && r.status < 400 ? `was redirected (${r.status})` : `got ${r.status} from the dialer`;
+      return remember(false, r.status, `Instant updates: Sales OS saved the link but its test ${why}; new leads still come in every minute.`);
+    } catch (e) {
+      // Sales OS didn't take it: the token it already has keeps working.
+      const now = (await storedGroup(deps.db, "salesOs")) ?? {};
+      await saveGroup(deps.db, "salesOs", { ...now, webhookTokenHash: before["webhookTokenHash"] ?? null, webhookTokenHint: before["webhookTokenHint"] ?? null });
+      const msg = e instanceof SalesOsError ? (e.status === 403 ? "the key can't act for any person" : e.message) : (e as Error).message;
+      return remember(false, e instanceof SalesOsError ? e.status : 0, `Instant updates not set up (${msg}); new leads still come in every minute.`);
+    }
+  };
+
   app.put("/api/settings/salesos", admins, async (req) => {
     const patch = z.record(z.string(), z.unknown()).parse(req.body ?? {});
     const unknown = Object.keys(patch).filter((k) => !(k in SalesOsSettings.shape) || (SALES_OS_SERVER_KEYS as readonly string[]).includes(k));
@@ -88,13 +121,21 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
         await saveGroup(deps.db, "salesOs", { ...((await storedGroup(deps.db, "salesOs")) ?? {}), enabled: true });
         await audit(deps, req, "SETTINGS_CHANGE", { salesOs: { enabled: true, by: "key check" } });
       }
+      // Then the other direction: Sales OS is told where to send its events (instant updates), with a new token.
+      if (result.ok) result = { ...result, message: `${result.message} ${(await connectLink(req)).message}` };
       if (result.ok) void loop.runOnce().catch(() => {});
     }
     loop.poke();
     return { ...(await view()), check: result };
   });
 
-  app.post("/api/settings/salesos/test", admins, (req) => check(req));
+  // Check connection also sets up instant updates again when they aren't working.
+  app.post("/api/settings/salesos/test", admins, async (req) => {
+    const r = await check(req);
+    const s = await getSalesOsSettings(deps.db, { fresh: true });
+    if (r.ok && s.enabled && !s.link?.ok) return { ...r, message: `${r.message} ${(await connectLink(req)).message}` };
+    return r;
+  });
 
   app.post("/api/settings/salesos/sync", admins, async () => {
     const s = await getSalesOsSettings(deps.db, { fresh: true });

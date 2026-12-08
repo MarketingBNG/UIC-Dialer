@@ -33,9 +33,13 @@ export const SalesOsSettings = z.object({
   // Token Sales OS sends with its event webhook (sha256 hex + last 4; made by "New token", never by a settings save).
   webhookTokenHash: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
   webhookTokenHint: z.string().max(8).nullable(),
+  // The last time the dialer set its own Dialer link in Sales OS (on a key save or Check connection): Sales OS's answer.
+  link: z
+    .object({ at: z.string().max(40), ok: z.boolean(), status: z.number().int(), message: z.string().max(300) })
+    .nullable(),
 });
-/** Keys only the server sets (the token endpoint); a settings save may not send them. */
-export const SALES_OS_SERVER_KEYS = ["webhookTokenHash", "webhookTokenHint"] as const;
+/** Keys only the server sets (token, link registration); a settings save may not send them. */
+export const SALES_OS_SERVER_KEYS = ["webhookTokenHash", "webhookTokenHint", "link"] as const;
 export type SalesOsSettings = z.infer<typeof SalesOsSettings>;
 
 /** USA India CFO's Sales OS service. Built in so an admin only pastes the API key; Settings > Advanced can override it. */
@@ -50,6 +54,7 @@ export const defaultsSalesOs = (): SalesOsSettings => ({
   syncEveryMin: 1,
   webhookTokenHash: null,
   webhookTokenHint: null,
+  link: null,
 });
 
 export const getSalesOsSettings = async (db: Tx, opts?: GetOpts): Promise<SalesOsSettings> => {

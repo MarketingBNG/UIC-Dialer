@@ -128,6 +128,52 @@ describe("Settings > Sales OS: key only", () => {
   });
 });
 
+describe("Settings > Sales OS: instant updates set up by the dialer", () => {
+  it("a saved key sets the Dialer link in Sales OS with a new token that the events webhook accepts; a refused one keeps the old token", async () => {
+    await saveSalesOsSettings(t.db, defaultsSalesOs());
+    const publicUrl = t.config.PUBLIC_URL;
+    t.config.PUBLIC_URL = "https://calls.example.com";
+    const put = (payload: object) =>
+      t.app.inject({ method: "PUT", url: "/api/settings/salesos", headers: { ...admin, origin: "https://calls.example.com" }, payload });
+    let sent: { url: string; token: string } | null = null;
+    let refuse = false;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/api/dialer-link")) {
+        if (refuse) return new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
+        expect(init?.method).toBe("PUT");
+        expect((init?.headers as Record<string, string>)["x-act-as"]).toBeUndefined();
+        sent = JSON.parse(String(init?.body));
+        // Sales OS's test event, sent with the new token before it answers.
+        const ev = await t.app.inject({ method: "POST", url: "/v1/sales-os/events", headers: { authorization: `Bearer ${sent!.token}` }, payload: { event: "test" } });
+        return new Response(JSON.stringify({ ok: ev.statusCode === 202, status: ev.statusCode }), { status: 200 });
+      }
+      const body = String(url).includes("/api/me") ? { id: "k", role: "ops_admin" } : { rep: null, open: [], callbacks: [], outcomePending: [] };
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    try {
+      const good = (await put({ apiKey: "sos_live_goodgoodgood12" })).json();
+      expect(sent).toMatchObject({ url: "https://calls.example.com/v1/sales-os/events" });
+      expect(good.check.message).toContain("Instant updates on.");
+      expect(good.settings.link).toMatchObject({ ok: true, status: 202 });
+      expect(good.settings.webhookToken).toEqual({ set: true, hint: sent!.token.slice(-4) });
+      expect(JSON.stringify(good)).not.toContain(sent!.token);
+      const token = sent!.token;
+
+      refuse = true;
+      const bad = (await put({ apiKey: "sos_live_goodgoodgood34" })).json();
+      expect(bad.check.ok).toBe(true);
+      expect(bad.check.message).toContain("Instant updates not set up (the key can't act for any person)");
+      expect(bad.settings.link).toMatchObject({ ok: false, status: 403 });
+      const ev = await t.app.inject({ method: "POST", url: "/v1/sales-os/events", headers: { authorization: `Bearer ${token}` }, payload: { event: "test" } });
+      expect(ev.statusCode).toBe(202);
+    } finally {
+      vi.unstubAllGlobals();
+      t.config.PUBLIC_URL = publicUrl;
+      await saveSalesOsSettings(t.db, defaultsSalesOs());
+    }
+  });
+});
+
 describe("Settings > Sales OS", () => {
   it("never returns the key, refuses http and switching on without a key, audits", async () => {
     const put = (payload: object) => t.app.inject({ method: "PUT", url: "/api/settings/salesos", headers: admin, payload });

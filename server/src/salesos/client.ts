@@ -89,7 +89,7 @@ export class SalesOsClient {
     private readonly fetchFn: FetchFn = fetch,
   ) {}
 
-  private async call<T>(method: "GET" | "POST", path: string, headers: Record<string, string>, body?: unknown): Promise<T> {
+  private async call<T>(method: "GET" | "POST" | "PUT", path: string, headers: Record<string, string>, body?: unknown): Promise<T> {
     let res: Response;
     try {
       res = await this.fetchFn(`${this.o.baseUrl}${path}`, {
@@ -147,6 +147,15 @@ export class SalesOsClient {
   /** The outcome of the lead's last call, as the rep the lead is allocated to. callback needs callbackAt. */
   async setOutcome(leadId: string, outcome: SalesOsOutcome, actAs: string, callbackAt?: string): Promise<void> {
     await this.call("POST", `/api/allocation/lead/${encodeURIComponent(leadId)}/outcome`, this.as(actAs), { outcome, ...(callbackAt ? { callbackAt } : {}) });
+  }
+
+  /**
+   * Sets Sales OS's Dialer link to this dialer (its events address + the token it sends) and switches it on; Sales OS
+   * then posts {"event":"test"} there. ok: that test got a 2xx; status: the dialer's answer (0 = none, 3xx = the link
+   * is saved switched off). Needs a key that can act for any person, with no x-act-as.
+   */
+  setDialerLink(url: string, token: string) {
+    return this.call<{ ok: boolean; status: number }>("PUT", "/api/dialer-link", this.keyHeader, { url, token });
   }
 
   /** A dialer call; resolves to the Sales OS lead id, or null when Sales OS has no allocated lead with that number. */
