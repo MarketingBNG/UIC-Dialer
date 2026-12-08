@@ -66,6 +66,8 @@ fun rememberCaller(): Caller {
     var warn by remember { mutableStateOf<DialRequest?>(null) }
     // No do-not-call list on the phone yet and the server could not be reached (just signed in, offline).
     var unchecked by remember { mutableStateOf<DialRequest?>(null) }
+    // The do-not-call check can take up to 2.5 s with nothing on screen yet: further taps wait for it.
+    var checking by remember { mutableStateOf(false) }
     // Two SIMs: the rep picks which number to call from (like the phone's own dialer).
     var pick by remember { mutableStateOf<Pair<DialRequest, List<SimInfo.CallSim>>?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -152,13 +154,20 @@ fun rememberCaller(): Caller {
     return remember {
         Caller { r ->
             if (r.dnc != null) warn = r
-            else scope.launch {
-                // Any trouble in the freshness check falls back to the list already on the phone.
-                val haveList = runCatching { container.deviceConfigRepository.dncReadyForDial(container.appScope) }.getOrDefault(true)
-                when {
-                    dncCheck.isDnc(r.number) -> warn = r
-                    !haveList -> unchecked = r
-                    else -> placeNow(r)
+            else if (!checking) {
+                checking = true
+                scope.launch {
+                    try {
+                        // Any trouble in the freshness check falls back to the list already on the phone.
+                        val haveList = runCatching { container.deviceConfigRepository.dncReadyForDial(container.appScope) }.getOrDefault(true)
+                        when {
+                            dncCheck.isDnc(r.number) -> warn = r
+                            !haveList -> unchecked = r
+                            else -> placeNow(r)
+                        }
+                    } finally {
+                        checking = false
+                    }
                 }
             }
         }
