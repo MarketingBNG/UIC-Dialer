@@ -117,6 +117,17 @@ object CallerCard {
         val big = context.resources.configuration.fontScale > 1.3f
         info.note?.let { card.addView(text(context, it, 14f, "#475569").apply { maxLines = if (big) 2 else 3; setPadding(0, dp(context, 6), 0, 0) }) }
         info.plan?.let { card.addView(text(context, it, 13f, "#1F4E8C").apply { maxLines = if (big) 3 else 5; setPadding(0, dp(context, 6), 0, 0) }) }
+        // Sales OS research in a tinted box; fewer lines when a plan already takes the room.
+        info.research?.let {
+            card.addView(
+                text(context, it, 13f, "#14532D").apply {
+                    maxLines = if (big) 2 else if (info.plan != null) 3 else 4
+                    setPadding(dp(context, 8), dp(context, 6), dp(context, 8), dp(context, 6))
+                    background = GradientDrawable().apply { setColor(Color.parseColor("#ECFDF3")); cornerRadius = dp(context, 8).toFloat() }
+                },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(context, 6) },
+            )
+        }
         return LinearLayout(context).apply {
             setPadding(dp(context, 12), 0, dp(context, 12), 0)
             addView(card, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -132,7 +143,7 @@ object CallerCard {
     }
 
     private fun showNotification(context: Context, info: CallerInfo) {
-        val body = listOfNotNull(info.subtitle, info.note, info.plan).joinToString("\n")
+        val body = listOfNotNull(info.subtitle, info.note, info.plan, info.research).joinToString("\n")
         val n = NotificationCompat.Builder(context, Notifications.CH_CALLER)
             .setSmallIcon(R.drawable.ic_stat_call)
             .setContentTitle(info.title)

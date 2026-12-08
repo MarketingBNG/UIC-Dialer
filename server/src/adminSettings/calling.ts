@@ -37,6 +37,8 @@ export const CallingSettings = z.object({
   listHoldMin: z.number().int().min(5).max(240),
   // Default morning summary reminder (reps can set their own).
   morningReminderHour: hour(),
+  // Phones alert this many minutes before a follow-up is due, with a short brief (0 = only at the time).
+  headsUpMin: z.number().int().min(0).max(120),
   recording: RecordingRules,
   // Health page: flag a phone with more than this many recordings waiting to upload.
   flagWaiting: z.number().int().min(1).max(100_000),
@@ -54,6 +56,7 @@ export const DEFAULT_CALLING: CallingSettings = {
   slotHours: { morning: 10, afternoon: 15, evening: 18 },
   listHoldMin: 15,
   morningReminderHour: 9,
+  headsUpMin: 10,
   recording: DEFAULT_RECORDING_RULES,
   flagWaiting: 200,
 };

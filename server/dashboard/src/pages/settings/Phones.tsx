@@ -29,14 +29,15 @@ export function PhonesTab() {
 }
 
 function ReminderForm({ initial }: { initial: CallingGroup }) {
-  const { value: v, set, dirty } = useDraft({ morningReminderHour: initial.morningReminderHour });
+  const { value: v, set, dirty } = useDraft({ morningReminderHour: initial.morningReminderHour, headsUpMin: initial.headsUpMin });
   const save = useSaveGroup("calling");
+  const invalid = rangeError([["Heads-up before a follow-up", v.headsUpMin, 0, 120]]);
   return (
     <form
       className="mt-2"
       onSubmit={(e) => {
         e.preventDefault();
-        if (dirty) save.mutate(v);
+        if (dirty && !invalid) save.mutate(v);
       }}
     >
       <HourSelect
@@ -45,7 +46,16 @@ function ReminderForm({ initial }: { initial: CallingGroup }) {
         value={v.morningReminderHour}
         onChange={(h) => set("morningReminderHour", h)}
       />
-      <SaveBar dirty={dirty} pending={save.isPending} error={save.error} />
+      <NumberField
+        label="Heads-up before a follow-up"
+        hint="The phone alerts this long before the call is due, with who it is and what to say. 0 = only at the time."
+        suffix="minutes"
+        min={0}
+        max={120}
+        value={v.headsUpMin}
+        onChange={(x) => set("headsUpMin", x)}
+      />
+      <SaveBar dirty={dirty} pending={save.isPending} error={save.error} invalid={invalid} />
     </form>
   );
 }

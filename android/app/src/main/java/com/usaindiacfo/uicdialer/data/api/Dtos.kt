@@ -103,6 +103,8 @@ data class DeviceConfig(
     val callbackDefaultHour: Int = DEFAULT_CALLBACK_HOUR,
     val callbackSlotHours: CallbackSlotHours = CallbackSlotHours(),
     val morningReminderHour: Int = 9,
+    /** Alert this many minutes before a follow-up is due, with the brief (0 = only at the time). */
+    val headsUpMin: Int = 10,
     val recordingCheck: RecordingCheckConfig = RecordingCheckConfig(),
 ) {
     companion object {
@@ -641,6 +643,15 @@ data class CreateActivityRequest(
     val brief: ContactBrief? = null,
     /** Coaching from the newest scored call on this number. */
     val lastCoaching: LastCoaching? = null,
+    /** Sales OS research filed with this number's lead (null: not a Sales OS lead, or an older server). */
+    val salesOs: SalesOsResearch? = null,
+)
+
+/** Research Sales OS sent with a lead: tier and the plain-text brief (company, contact, why, opener, points). */
+@Serializable data class SalesOsResearch(
+    val leadId: String? = null,
+    val tier: String? = null,
+    val text: String = "",
 )
 
 // ---- AI hints: next call plan and last call coaching ------------------------
@@ -711,6 +722,8 @@ data class FollowUpItem(
     val lastNote: String? = null,
     /** Contact source, e.g. "Website" for "New lead · Website". */
     val source: String? = null,
+    /** Short call brief for the heads-up (next call plan goal/opener, Sales OS tier/why/opener); null on older servers. */
+    val brief: String? = null,
 )
 
 @Serializable data class FollowUpCounts(val overdue: Int = 0, val today: Int = 0)

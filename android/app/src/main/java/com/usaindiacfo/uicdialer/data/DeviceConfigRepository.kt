@@ -68,6 +68,11 @@ class DeviceConfigRepository(
     private fun applyMorningDefault(cfg: DeviceConfig) {
         runCatching {
             val store = ReminderStore(context)
+            // Heads-up lead time: new value applies at the next reschedule (every sync and Today load).
+            if (store.headsUpMin != cfg.headsUpMin) {
+                store.headsUpMin = cfg.headsUpMin
+                Reminders.enqueueSync(context)
+            }
             if (store.serverHour == cfg.morningReminderHour) return
             store.serverHour = cfg.morningReminderHour
             if (!store.hasOwnHour) Reminders.scheduleMorning(context, androidx.work.ExistingWorkPolicy.REPLACE)

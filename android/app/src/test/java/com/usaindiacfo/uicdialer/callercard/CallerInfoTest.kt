@@ -47,4 +47,14 @@ class CallerInfoTest {
         // Offline: the local answer is kept.
         assertEquals("Rahul", CallerLookup.merge("9876543210", null, CallerLookup.local("9876543210", listOf(contact), emptyList())).title)
     }
+
+    @Test fun researchKeepsTheCallLines() {
+        val full = listOf(
+            "Sales OS · Tier A", "Company: Acme makes widgets.", "Contact: CFO · decision maker",
+            "Why: US subsidiary", "Say: Saw your US launch.", "1. a", "Email: x@y.z",
+        ).joinToString("\n")
+        val want = listOf("Sales OS · Tier A", "Contact: CFO · decision maker", "Why: US subsidiary", "Say: Saw your US launch.").joinToString("\n")
+        assertEquals(want, CallerLookup.researchText(full))
+        assertNull(CallerLookup.researchText("Company: only"))
+    }
 }

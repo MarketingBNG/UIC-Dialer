@@ -129,7 +129,7 @@ export async function briefView(
 }
 
 /** True when every call a plan for this number reads (its last summarized calls) is in the user's call scope. */
-async function sourcesVisible(db: Db, user: User, phoneE164: string) {
+export async function sourcesVisible(db: Db, user: User, phoneE164: string) {
   const scope = callScope(user);
   if (Object.keys(scope).length === 0) return true;
   const where = { phoneE164, transcript: { summary: { not: null } } };

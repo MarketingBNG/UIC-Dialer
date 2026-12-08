@@ -370,3 +370,29 @@ describe("Sales OS leads switched off", () => {
     }
   });
 });
+
+describe("Sales OS research on the phone", () => {
+  it("Today items carry a heads-up brief and by-phone returns the research", async () => {
+    await saveSalesOsSettings(t.db, { ...defaultsSalesOs(), enabled: true, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234" });
+    const email = uniqueEmail("sosphone");
+    const phone = await t.loginDevice(email);
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "rph", name: "Ph", email }];
+    const mobile = randomMobile();
+    const leadId = `zl_${randomUUID().slice(0, 8)}`;
+    fake.leads.set(leadId, {
+      lead: { id: leadId, lastName: "Brief", phone: `+91${mobile}` },
+      research: { lastDone: { data: { outreach: { openingLine: "Saw your US launch." } } } },
+    });
+    fake.open = [{ leadId, tier: "A", tierReason: "CFO at a US subsidiary", rep: "rph", assignedAt: new Date().toISOString() }];
+    await new SalesOsLoop(deps(), { clientFor: () => fake.asClient() }).runOnce();
+
+    const today = (await t.app.inject({ method: "GET", url: "/v1/followups/today?v=2", headers: phone.headers })).json();
+    const item = today.items.find((i: { phoneE164: string }) => i.phoneE164 === `+91${mobile}`);
+    expect(item.brief).toBe("Sales OS · Tier A\nWhy: CFO at a US subsidiary\nSay: Saw your US launch.");
+
+    const byPhone = (await t.app.inject({ method: "GET", url: `/v1/contacts/by-phone?phone=%2B91${mobile}`, headers: phone.headers })).json();
+    expect(byPhone.salesOs).toMatchObject({ leadId, tier: "A" });
+    expect(byPhone.salesOs.text).toContain("Say: Saw your US launch.");
+  });
+});

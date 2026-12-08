@@ -120,6 +120,8 @@ object Notifications {
 
     fun showReminder(context: Context, spec: ReminderSpec) {
         val id = reminderId(spec.key)
+        // The call is due: its heads-up has done its job.
+        if (!spec.headsUp) cancel(context, reminderId(ReminderPlan.headsUpKey(spec.key)))
         val n = NotificationCompat.Builder(context, CH_FOLLOWUPS)
             .setSmallIcon(R.drawable.ic_stat_call)
             .setContentTitle(ReminderPlan.title(spec))
@@ -129,7 +131,8 @@ object Notifications {
             .setAutoCancel(true)
             .setContentIntent(openApp(context, "contact", spec.phone, spec.key))
             .addAction(0, "Call now", action(context, NotificationActionActivity.ACTION_CALL, spec.phone, id, spec.key))
-            .addAction(0, "Snooze 15 min", ReminderReceiver.snoozeIntent(context, spec))
+            // A heads-up needs no snooze: the reminder at the call time follows anyway.
+            .apply { if (!spec.headsUp) addAction(0, "Snooze 15 min", ReminderReceiver.snoozeIntent(context, spec)) }
             .build()
         notify(context, id, n)
     }

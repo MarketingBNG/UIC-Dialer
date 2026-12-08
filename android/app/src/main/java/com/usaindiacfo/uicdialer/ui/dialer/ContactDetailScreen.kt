@@ -85,6 +85,8 @@ data class ContactDetailState(
     val lastSummary: String? = null,
     /** Next call plan card (hidden while plans are off). */
     val brief: BriefUiState = BriefUiState(),
+    /** Sales OS research filed with this number's lead (null: not a Sales OS lead). */
+    val salesOs: com.usaindiacfo.uicdialer.data.api.SalesOsResearch? = null,
 )
 
 /** After a refresh: re-read the plan up to this many times, this far apart, until it is no longer pending. */
@@ -98,13 +100,13 @@ class ContactDetailViewModel(private val c: AppContainer, val phone: String) : V
     fun load() = viewModelScope.launch {
         // Show the last saved copy at once; the network refresh then replaces it quietly.
         if (_state.value.contact == null) c.contactCache.contact(phone)?.let { saved ->
-            _state.update { it.copy(contact = saved.contact, activities = saved.activities, lastSummary = saved.lastSummary, brief = BriefStates.fromByPhone(it.brief, saved.brief, saved.lastCoaching)) }
+            _state.update { it.copy(contact = saved.contact, activities = saved.activities, lastSummary = saved.lastSummary, salesOs = saved.salesOs, brief = BriefStates.fromByPhone(it.brief, saved.brief, saved.lastCoaching)) }
         }
         _state.update { it.copy(loading = true, localDnc = c.dncCheck.isDnc(phone)) }
         try {
             val r = c.apiClient.contactByPhone(phone)
             _state.update {
-                it.copy(loading = false, contact = r.contact, activities = r.activities, lastSummary = r.lastSummary, error = null,
+                it.copy(loading = false, contact = r.contact, activities = r.activities, lastSummary = r.lastSummary, salesOs = r.salesOs, error = null,
                     brief = BriefStates.fromNetwork(it.brief, r.brief, r.lastCoaching))
             }
             c.contactCache.putContact(listOfNotNull(phone, r.contact?.phoneE164), r)
@@ -345,6 +347,9 @@ fun ContactDetailScreen(phone: String, onBack: () -> Unit) {
 
             // Next call plan at the top: what to say on the call about to be made.
             NextCallBriefCard(state.brief, onRefresh = vm::refreshBrief, modifier = Modifier.fillMaxWidth())
+
+            // Sales OS research: who they are and why to call, kept after later calls replace the newest note.
+            state.salesOs?.takeIf { it.text.isNotBlank() }?.let { SalesOsResearchCard(it, Modifier.fillMaxWidth()) }
 
             // Last call summary next: what the rep needs before calling back.
             state.lastSummary?.takeIf { it.isNotBlank() }?.let { summary ->

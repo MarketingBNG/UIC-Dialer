@@ -3,6 +3,9 @@ import { HttpError, type Deps } from "../context.js";
 import { Prisma, type ContactStatus } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
 import { istDay, repContactScope } from "./service.js";
+import { getAiSettings } from "../adminSettings/ai.js";
+import { sourcesVisible } from "../ai/brief.js";
+import { headsUpBrief, salesOsResearch } from "../salesos/research.js";
 import { getSalesOsSettings } from "../adminSettings/salesOs.js";
 import { SALES_OS_SOURCE } from "../salesos/sync.js";
 
@@ -41,6 +44,8 @@ export interface FollowUpItem {
   /** The contact's Zoho Lead Status and tags (null / [] without a contact). */
   leadStatus: string | null;
   tags: string[];
+  /** Short call brief for the phone's heads-up: next call plan goal/opener and Sales OS tier/why/opener (null: none). */
+  brief: string | null;
 }
 
 /** Sort by due time, then key (stable across refreshes). */
@@ -87,6 +92,7 @@ function contactItem(c: ContactLite, start: Date, notes: Map<string, string>): F
     source: c.source,
     leadStatus: c.leadStatus,
     tags: c.tags,
+    brief: null,
   };
 }
 
@@ -107,7 +113,34 @@ function taskItem(t: TaskRow, notes: Map<string, string>, start: Date = istDay()
     source: t.contact?.source ?? null,
     leadStatus: t.contact?.leadStatus ?? null,
     tags: t.contact?.tags ?? [],
+    brief: null,
   };
+}
+
+/**
+ * Heads-up briefs per contact: the next call plan (only while plans are on and when the rep may see the calls it was
+ * built from, as on the caller card) and the Sales OS research.
+ */
+async function briefsFor(deps: Deps, userId: string, contacts: { id: string; phoneE164: string }[]) {
+  const out = new Map<string, string>();
+  if (contacts.length === 0) return out;
+  const ids = contacts.map((c) => c.id);
+  const [{ briefs }, research, user] = await Promise.all([
+    getAiSettings(deps.db, deps.config),
+    salesOsResearch(deps.db, ids),
+    deps.db.user.findUnique({ where: { id: userId } }),
+  ]);
+  const plans = briefs && user
+    ? await deps.db.contactBrief.findMany({ where: { contactId: { in: ids } }, select: { contactId: true, goal: true, opener: true } })
+    : [];
+  const planBy = new Map(plans.map((p) => [p.contactId, p]));
+  for (const c of contacts) {
+    let plan = planBy.get(c.id) ?? null;
+    if (plan && !(await sourcesVisible(deps.db, user!, c.phoneE164))) plan = null;
+    const text = headsUpBrief(plan, research.get(c.id));
+    if (text) out.set(c.id, text);
+  }
+  return out;
 }
 
 /**
@@ -151,9 +184,13 @@ export async function followUpsToday(deps: Deps, userId: string, now = new Date(
   for (const t of tasks) if (t.contactId) ids.add(t.contactId);
   const notes = await lastNotes(deps.db, [...ids]);
   const items = sortItems([...contacts.map((c) => contactItem(c, start, notes)), ...tasks.map((t) => taskItem(t, notes, start))]).slice(0, TODAY_MAX);
+  const upcomingItems = sortItems(upcoming.map((c) => contactItem(c, start, notes)));
+  const all = [...items, ...upcomingItems].filter((i) => i.contactId);
+  const briefs = await briefsFor(deps, userId, [...new Map(all.map((i) => [i.contactId!, { id: i.contactId!, phoneE164: i.phoneE164 }])).values()]);
+  for (const i of all) i.brief = briefs.get(i.contactId!) ?? null;
   return {
     items,
-    upcoming: sortItems(upcoming.map((c) => contactItem(c, start, notes))),
+    upcoming: upcomingItems,
     counts: countItems(items),
   };
 }

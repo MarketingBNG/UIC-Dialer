@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { salesOsResearch } from "../salesos/research.js";
 import { z } from "zod";
 import { callScope, requireDevice, requireSession } from "../auth/guards.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
@@ -279,7 +280,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       where: { AND: [{ phoneE164 }, repContactScope(currentUser(req).id)] },
       include: contactInclude,
     });
-    if (!contact) return { contact: null, activities: [], lastSummary: null, brief: null, lastCoaching: null };
+    if (!contact) return { contact: null, activities: [], lastSummary: null, brief: null, lastCoaching: null, salesOs: null };
     const activities = await deps.db.activity.findMany({
       where: { contactId: contact.id },
       orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
@@ -301,6 +302,8 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       // No plan while plans are switched off (the phone has no "enabled" flag here).
       brief: view.enabled ? view.brief : null,
       lastCoaching: view.lastCoaching,
+      // Sales OS research filed with the lead (the caller card keeps it after later calls replace the newest note).
+      salesOs: (await salesOsResearch(deps.db, [contact.id])).get(contact.id) ?? null,
     };
   });
 

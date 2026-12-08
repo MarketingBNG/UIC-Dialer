@@ -44,6 +44,11 @@ class ReminderStore(context: Context) {
     /** True once the rep picked their own time in Settings (then the server default no longer applies). */
     val hasOwnHour: Boolean get() = prefs.contains(KEY_HOUR)
 
+    /** Minutes before a follow-up for the heads-up (deviceConfig.headsUpMin); 10 until the config is fetched. */
+    var headsUpMin: Int
+        get() = prefs.getInt(KEY_HEADS_UP, 10).coerceIn(0, 120)
+        set(v) = prefs.edit().putInt(KEY_HEADS_UP, v.coerceIn(0, 120)).apply()
+
     /** Admin's default morning hour (deviceConfig.morningReminderHour); 9 until the config is fetched. */
     var serverHour: Int
         get() = prefs.getInt(KEY_SERVER_HOUR, MorningHour.DEFAULT).coerceIn(0, 23)
@@ -74,6 +79,7 @@ class ReminderStore(context: Context) {
         const val KEY_ENABLED = "enabled"
         const val KEY_HOUR = "hour"
         const val KEY_SERVER_HOUR = "serverHour"
+        const val KEY_HEADS_UP = "headsUpMin"
         const val KEY_LAST_SUMMARY = "lastSummaryDate"
         const val KEY_LEADS = "notified_leads"
         const val KEY_MISSED_CURSOR = "lastMissedScanMs"
@@ -101,9 +107,9 @@ object ReminderScheduler {
         val store = ReminderStore(context)
         val items = today.items + today.upcoming
         val snoozes = ReminderPlan.liveSnoozes(store.snoozes, items.map { it.key }.toSet(), nowMs)
-        val keys = items.map { it.key }.toSet()
+        val keys = items.flatMap { listOf(it.key, ReminderPlan.headsUpKey(it.key)) }.toSet()
         val fired = store.fired.filter { (k, at) -> k in keys && at > nowMs - ReminderPlan.REARM_MAX_AGE_MS }
-        apply(context, store, ReminderPlan.plan(items, snoozes, nowMs, fired))
+        apply(context, store, ReminderPlan.plan(items, snoozes, nowMs, fired, store.headsUpMin))
         store.snoozes = snoozes
         store.fired = fired
     }

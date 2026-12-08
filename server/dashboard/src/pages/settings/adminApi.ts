@@ -65,6 +65,7 @@ export interface CallingGroup {
   slotHours: { morning: number; afternoon: number; evening: number };
   listHoldMin: number;
   morningReminderHour: number;
+  headsUpMin: number;
   recording: RecordingRules;
   flagWaiting: number;
 }

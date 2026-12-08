@@ -23,6 +23,8 @@ export const DeviceConfig = z.object({
     .default({ morning: 10, afternoon: 15, evening: 18 }),
   /** Default morning summary reminder hour; a rep's own choice on the phone wins. */
   morningReminderHour: z.number().int().min(0).max(23).default(9),
+  /** Follow-up heads-up: the phone alerts this many minutes before a follow-up is due (0 = only at the time). */
+  headsUpMin: z.number().int().min(0).max(120).default(10),
   /** Recording checks on the phone (RecordingCheck / DeviceHealth). */
   recordingCheck: z
     .object({
@@ -60,11 +62,12 @@ export const DEFAULT_DEVICE_CONFIG: DeviceConfig = {
   callbackDefaultHour: 11,
   callbackSlotHours: { morning: 10, afternoon: 15, evening: 18 },
   morningReminderHour: 9,
+  headsUpMin: 10,
   recordingCheck: { flagNoRecCalls: 5, flagLowRecMinCalls: 10, flagLowRecPct: 50, nagCalls: 3, nagDays: 2, minCallSec: 30 },
 };
 
 /** Phone config keys owned by settings.calling: never stored in device_config (getSettings fills them in). */
-export const CALLING_KEYS = ["callbackDefaultHour", "callbackSlotHours", "morningReminderHour", "recordingCheck"] as const;
+export const CALLING_KEYS = ["callbackDefaultHour", "callbackSlotHours", "morningReminderHour", "headsUpMin", "recordingCheck"] as const;
 export function withoutCallingKeys<T extends object>(c: T): Omit<T, (typeof CALLING_KEYS)[number]> {
   const out: Record<string, unknown> = { ...(c as Record<string, unknown>) };
   for (const k of CALLING_KEYS) delete out[k];
@@ -130,6 +133,7 @@ export async function getSettings(db: Db) {
       callbackDefaultHour: calling.callbackDefaultHour,
       callbackSlotHours: calling.slotHours,
       morningReminderHour: calling.morningReminderHour,
+      headsUpMin: calling.headsUpMin,
       recordingCheck: calling.recording,
     },
     latestApp: latestApp.success ? latestApp.data : null,

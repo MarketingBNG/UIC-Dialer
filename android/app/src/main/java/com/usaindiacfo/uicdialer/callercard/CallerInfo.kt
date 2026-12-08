@@ -17,6 +17,8 @@ data class CallerInfo(
     val note: String? = null,
     /** Compact next call plan (goal, opener, top 3 points) from the by-phone answer; null when there is none. */
     val plan: String? = null,
+    /** Short Sales OS research (tier, contact, why, opener); null when the number is not a Sales OS lead. */
+    val research: String? = null,
 ) {
     val title get() = if (known) name?.takeIf { it.isNotBlank() } ?: number else number
     val subtitle get() = if (known) listOfNotNull(company?.takeIf { it.isNotBlank() }, status?.let(::statusText)).joinToString(" · ").ifEmpty { null }
@@ -44,7 +46,18 @@ object CallerLookup {
         val note = server.lastSummary?.takeIf { it.isNotBlank() }
             ?: server.activities.sortedByDescending { it.occurredAt }.firstNotNullOfOrNull { it.note?.takeIf(String::isNotBlank) }
             ?: local?.note
-        return CallerInfo(number, known = true, name = c.name, company = c.company, status = c.status, note = note, plan = planText(server.brief))
+        val research = server.salesOs?.text?.takeIf { it.isNotBlank() }
+        // A new Sales OS lead's newest note is the research itself: show it once, as research.
+        val shownNote = note?.takeIf { research == null || it.trim() != research.trim() }
+        return CallerInfo(number, known = true, name = c.name, company = c.company, status = c.status, note = shownNote,
+            plan = planText(server.brief), research = research?.let(::researchText))
+    }
+
+    /** The research lines that help on a call: tier, contact, why, opener (in that order); null when none. */
+    fun researchText(full: String): String? {
+        val lines = full.lines().map { it.trim() }
+        val keep = listOf("Sales OS ·", "Contact:", "Why:", "Say:").mapNotNull { p -> lines.firstOrNull { it.startsWith(p) } }
+        return keep.joinToString("\n").ifEmpty { null }
     }
 
     /** "Goal: …", "Say: …" and up to 3 numbered points; null when there is no plan. */

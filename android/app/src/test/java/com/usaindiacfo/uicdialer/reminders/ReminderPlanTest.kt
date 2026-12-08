@@ -117,4 +117,26 @@ class ReminderPlanTest {
         assertEquals(listOf("contact:a"), ReminderPlan.plan(items, emptyMap(), now).map { it.key })
         assertEquals(setOf("task:l1"), ReminderPlan.liveLeadKeys(items, setOf("task:l1", "task:gone")))
     }
+
+    @Test fun headsUpBeforeEachFutureFollowUp() {
+        val due = Instant.parse("2026-11-18T05:00:00Z").toEpochMilli() // 10:30 IST, 30 min from now
+        val plan = ReminderPlan.plan(listOf(item("contact:a", "2026-11-18T05:00:00Z").copy(brief = "Sales OS · Tier A")), emptyMap(), now, headsUpMin = 10)
+        assertEquals(listOf("headsup:contact:a" to due - 10 * 60_000L, "contact:a" to due), plan.map { it.key to it.atMs })
+        val heads = plan[0]
+        assertEquals(true, heads.headsUp)
+        assertEquals("In 10 min: call Rahul (10:30 am)", ReminderPlan.title(heads, due - 10 * 60_000L))
+        assertEquals("Sales OS · Tier A", ReminderPlan.body(heads))
+        assertEquals("Call Rahul at 10:30 am", ReminderPlan.title(plan[1]))
+    }
+
+    @Test fun noHeadsUpWhenOffSnoozedPastOrFired() {
+        val items = listOf(item("contact:a", "2026-11-18T05:00:00Z"), item("contact:past", "2026-11-18T04:00:00Z"))
+        assertEquals(listOf("contact:a"), ReminderPlan.plan(items, emptyMap(), now, headsUpMin = 0).map { it.key })
+        // The past follow-up gets neither; a snoozed one only its snooze.
+        val snoozed = ReminderPlan.plan(items, mapOf("contact:a" to now + 60_000L), now, headsUpMin = 10)
+        assertEquals(listOf("contact:a"), snoozed.map { it.key })
+        val at = Instant.parse("2026-11-18T05:00:00Z").toEpochMilli() - 10 * 60_000L
+        val fired = ReminderPlan.plan(items, emptyMap(), now, mapOf("headsup:contact:a" to at), headsUpMin = 10)
+        assertEquals(listOf("contact:a"), fired.map { it.key })
+    }
 }

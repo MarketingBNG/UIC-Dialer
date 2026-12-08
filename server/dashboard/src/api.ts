@@ -258,6 +258,7 @@ export interface DeviceConfig {
   callbackDefaultHour?: number;
   callbackSlotHours?: { morning: number; afternoon: number; evening: number };
   morningReminderHour?: number;
+  headsUpMin?: number;
   recordingCheck?: Record<string, number>;
 }
 /** Admin privacy settings: retentionMonths null = keep audio forever (default). */

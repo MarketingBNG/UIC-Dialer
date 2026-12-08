@@ -18,6 +18,11 @@ data class ReminderSpec(
     val name: String? = null,
     val company: String? = null,
     val lastNote: String? = null,
+    /** Short call brief (plan / Sales OS research) shown in the notification. */
+    val brief: String? = null,
+    /** True for the alert [ReminderPlan.headsUpKey] some minutes before the follow-up; [dueMs] is the call time. */
+    val headsUp: Boolean = false,
+    val dueMs: Long = 0,
 )
 
 /** Pure reminder rules, unit-tested in ReminderPlanTest. */
@@ -42,18 +47,40 @@ object ReminderPlan {
      * key to the latest alarm time that fired; anything at or before it is done). A pending snooze wins over the due time, even when that has passed;
      * snoozes for items the server no longer returns are dropped.
      */
-    fun plan(items: List<FollowUpItem>, snoozes: Map<String, Long>, nowMs: Long, fired: Map<String, Long> = emptyMap()): List<ReminderSpec> =
+    fun plan(
+        items: List<FollowUpItem>,
+        snoozes: Map<String, Long>,
+        nowMs: Long,
+        fired: Map<String, Long> = emptyMap(),
+        headsUpMin: Int = 0,
+    ): List<ReminderSpec> =
         items.asSequence()
             .filter { it.kind == FollowUpKind.FOLLOW_UP }
             .distinctBy { it.key }
-            .mapNotNull { item ->
-                val due = DialLogic.parseInstant(item.dueAt)?.toEpochMilli() ?: return@mapNotNull null
-                val at = snoozes[item.key]?.takeIf { pending(item.key, it, fired, nowMs) }
-                    ?: due.takeIf { pending(item.key, it, fired, nowMs) } ?: return@mapNotNull null
-                ReminderSpec(item.key, at, item.phoneE164, item.name, item.company, item.lastNote)
+            .flatMap { item ->
+                val due = DialLogic.parseInstant(item.dueAt)?.toEpochMilli() ?: return@flatMap emptySequence()
+                val snoozed = snoozes[item.key]?.takeIf { pending(item.key, it, fired, nowMs) }
+                val at = snoozed ?: due.takeIf { pending(item.key, it, fired, nowMs) }
+                val main = at?.let { ReminderSpec(item.key, it, item.phoneE164, item.name, item.company, item.lastNote, item.brief, dueMs = due) }
+                sequenceOf(main, headsUp(item, due, snoozed != null, nowMs, fired, headsUpMin)).filterNotNull()
             }
             .sortedBy { it.atMs }
             .toList()
+
+    /** Alarm key of the heads-up before the follow-up [key]. */
+    fun headsUpKey(key: String) = "headsup:$key"
+
+    /**
+     * The heads-up [headsUpMin] minutes before [due]: only while the call is still ahead (a heads-up after the call
+     * time would just repeat the reminder) and the follow-up is not snoozed.
+     */
+    private fun headsUp(item: FollowUpItem, due: Long, snoozed: Boolean, nowMs: Long, fired: Map<String, Long>, headsUpMin: Int): ReminderSpec? {
+        if (headsUpMin <= 0 || snoozed || due <= nowMs) return null
+        val key = headsUpKey(item.key)
+        val at = due - headsUpMin * 60_000L
+        if (!pending(key, at, fired, nowMs)) return null
+        return ReminderSpec(key, at, item.phoneE164, item.name, item.company, item.lastNote, item.brief, headsUp = true, dueMs = due)
+    }
 
     /**
      * NEW_LEAD items to notify now: new keys only ([notified] = keys already shown), like a missed call.
@@ -86,12 +113,23 @@ object ReminderPlan {
     /** "3:30 pm" in IST, whatever the phone's zone or language. */
     fun timeText(atMs: Long): String = TIME.format(Instant.ofEpochMilli(atMs).atZone(DialLogic.IST)).lowercase(Locale.ENGLISH)
 
-    fun title(spec: ReminderSpec): String = "Call ${spec.name?.takeIf { it.isNotBlank() } ?: spec.phone} at ${timeText(spec.atMs)}"
+    fun title(spec: ReminderSpec, nowMs: Long = System.currentTimeMillis()): String {
+        val who = spec.name?.takeIf { it.isNotBlank() } ?: spec.phone
+        if (!spec.headsUp) return "Call $who at ${timeText(spec.atMs)}"
+        val min = ((spec.dueMs - nowMs + 59_999) / 60_000).coerceAtLeast(0)
+        return if (min <= 0) "Call $who now (${timeText(spec.dueMs)})" else "In $min min: call $who (${timeText(spec.dueMs)})"
+    }
 
-    /** "Company · last note", or null when both are empty. */
-    fun body(spec: ReminderSpec): String? =
-        listOfNotNull(spec.company?.takeIf { it.isNotBlank() }, spec.lastNote?.takeIf { it.isNotBlank() })
-            .joinToString(" · ").ifEmpty { null }
+    /** Company, then the call brief (or the last note when there is no brief); null when all are empty. */
+    fun body(spec: ReminderSpec): String? {
+        val company = spec.company?.takeIf { it.isNotBlank() }
+        val brief = spec.brief?.takeIf { it.isNotBlank() }
+        val note = spec.lastNote?.takeIf { it.isNotBlank() }
+        return when {
+            brief != null -> listOfNotNull(company, brief).joinToString("\n")
+            else -> listOfNotNull(company, note).joinToString(" · ").ifEmpty { null }
+        }
+    }
 
     /** Next [hour]:00 IST strictly after [nowMs]. */
     fun nextMorningMs(nowMs: Long, hour: Int): Long {
