@@ -72,6 +72,28 @@ object Notifications {
         )
     }
 
+    /**
+     * The server refused an outcome the rep saved (it used to be put aside without a word, so the rep believed it was
+     * saved). One notification per contact, so several refused outcomes do not hide each other.
+     */
+    fun showOutcomeNotSaved(context: Context, phone: String, why: String) {
+        createChannels(context)
+        val id = "notsaved:$phone".hashCode()
+        val open = openApp(context, "contact", phone, "notsaved")
+        val text = "The outcome for $phone was not saved (${why.take(120)}). Open the contact and save it again."
+        notify(
+            context, id,
+            androidx.core.app.NotificationCompat.Builder(context, CH_FOLLOWUPS)
+                .setSmallIcon(com.usaindiacfo.uicdialer.R.drawable.ic_stat_call)
+                .setContentTitle("An outcome was not saved")
+                .setContentText(text)
+                .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(text))
+                .setAutoCancel(true)
+                .setContentIntent(open)
+                .build(),
+        )
+    }
+
     /** PendingIntents are told apart by their data Uri (extras don't count), so each gets its own. */
     private fun uri(vararg parts: String) = Uri.parse("uic://" + parts.joinToString("/") { Uri.encode(it) })
 

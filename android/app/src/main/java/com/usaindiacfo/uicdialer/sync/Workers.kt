@@ -222,7 +222,10 @@ class ActivityWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                             r == null -> dao.bumpAttempts(row.clientId) // not reported: send again next time
                             r.ok -> dao.delete(row.clientId)
                             // Rejected by our server (bad number, missing follow-up date, someone else's id): park it.
-                            else -> dao.markFailed(row.clientId, r.error ?: "HTTP ${r.status}")
+                            else -> {
+                                dao.markFailed(row.clientId, r.error ?: "HTTP ${r.status}")
+                                runCatching { com.usaindiacfo.uicdialer.reminders.Notifications.showOutcomeNotSaved(ctx, row.phone, r.error ?: "HTTP ${r.status}") }
+                            }
                         }
                     }
                 } else {
@@ -233,8 +236,10 @@ class ActivityWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
                             dao.delete(row.clientId)
                         } catch (e: ApiException) {
                             // Only trust a 400/422 that our server itself sent; a proxy page is retried like any outage.
-                            if ((e.code == 400 || e.code == 422 || e.code == 409) && e.fromServer) dao.markFailed(row.clientId, e.message ?: "HTTP ${e.code}")
-                            else throw e
+                            if ((e.code == 400 || e.code == 422 || e.code == 409) && e.fromServer) {
+                                dao.markFailed(row.clientId, e.message ?: "HTTP ${e.code}")
+                                runCatching { com.usaindiacfo.uicdialer.reminders.Notifications.showOutcomeNotSaved(ctx, row.phone, e.message ?: "HTTP ${e.code}") }
+                            } else throw e
                         }
                     }
                 }
