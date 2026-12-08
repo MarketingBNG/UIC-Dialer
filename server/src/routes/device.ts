@@ -114,7 +114,8 @@ export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
 
   // No sign-in needed (like /app.apk below): a phone that got signed out must still be able to update, or a
   // fix for a sign-in problem can never reach it. The reply holds nothing private.
-  app.get("/v1/app/latest", async (req) => {
+  app.get("/v1/app/latest", async (req, reply) => {
+    reply.header("cache-control", "no-store"); // public now: a proxy must not hand out an old answer
     const { latestApp, deviceConfig } = await getSettings(deps.db);
     if (!latestApp) return { available: false, required: false };
     // Phones send their own versionCode (?versionCode=N) so the server can say "you must update".

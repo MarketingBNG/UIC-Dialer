@@ -5,6 +5,8 @@ import type { Db } from "../db.js";
 export const ACCESS_TTL_S = 15 * 60;
 /** A rotated refresh token presented again this soon is a retry or a race, not theft. */
 export const REUSE_GRACE_MS = 60_000;
+/** How old an unused replacement token may be for a late retry of the token before it to be accepted. */
+export const LATE_RETRY_MAX_MS = 7 * 24 * 3600 * 1000;
 const REFRESH_TTL_MS = 90 * 24 * 3600 * 1000;
 // Kept from the app's old name (UIC Recorder): changing it would invalidate every signed-in phone and session.
 const ISSUER = "uic-recorder";
@@ -79,21 +81,22 @@ export class TokenService {
       }
       if (inGrace) return { ...(await this.issueForDevice(device.userId, device.id)), user: device.user };
       const successor = row.replacedBy ? await this.db.refreshToken.findUnique({ where: { id: row.replacedBy } }) : null;
-      if (!successor || successor.revokedAt) {
-        await this.revokeDevice(row.deviceId);
-        return null;
-      }
-      // Retire the token the phone never got; only then hand out a new one in its place.
-      const { count } = await this.db.refreshToken.updateMany({
-        where: { id: successor.id, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
-      if (count === 0) {
+      // Another late retry of this same token may have just retired the successor (two jobs on the phone
+      // retrying together): that is the same lost reply, not theft.
+      const justRetired =
+        successor?.revokedAt != null && successor.replacedBy == null && Date.now() - successor.revokedAt.getTime() <= REUSE_GRACE_MS;
+      const unused = successor != null && successor.revokedAt == null && Date.now() - successor.createdAt.getTime() <= LATE_RETRY_MAX_MS;
+      if (!unused && !justRetired) {
         await this.revokeDevice(row.deviceId);
         return null;
       }
       const next = await this.issueForDevice(device.userId, device.id);
-      await this.db.refreshToken.update({ where: { id: row.id }, data: { replacedBy: next.refreshTokenId } });
+      // Retire the token the phone never got and point the old one at its new replacement, together: a retry
+      // arriving in between must not find a retired successor with nothing in its place.
+      await this.db.$transaction([
+        this.db.refreshToken.updateMany({ where: { id: successor!.id, revokedAt: null }, data: { revokedAt: new Date() } }),
+        this.db.refreshToken.update({ where: { id: row.id }, data: { replacedBy: next.refreshTokenId } }),
+      ]);
       return { ...next, user: device.user };
     }
     if (row.expiresAt < new Date() || device.revokedAt || !device.user.active) return null;
