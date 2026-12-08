@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { callScope, requireSession } from "../auth/guards.js";
+import { repUserScope } from "../activity/service.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { Prisma, type AuditAction, type User } from "../generated/prisma/client.js";
 import { LEAD_STATUSES, LeadSettings, getLeadSettings, saveLeadSettings } from "../leads/tags.js";
@@ -437,8 +438,11 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
 
   // ---- Users & devices --------------------------------------------------
 
-  app.get("/api/users", managers, async () => {
+  app.get("/api/users", managers, async (req) => {
+    // A department manager used to get every user, phone and browser sign-in in the company from these three
+    // routes; they see their own department only (the same rule as the calls list).
     const users = await deps.db.user.findMany({
+      where: repUserScope(currentUser(req)),
       orderBy: { email: "asc" },
       include: { _count: { select: { calls: true } } },
     });
@@ -554,10 +558,11 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(204).send();
   });
 
-  app.get("/api/devices", managers, async () => {
+  app.get("/api/devices", managers, async (req) => {
     const now = new Date();
     const { recording, flagWaiting } = await getCallingSettings(deps.db);
     const devices = await deps.db.device.findMany({
+      where: { user: repUserScope(currentUser(req)) },
       orderBy: { lastSeenAt: { sort: "desc", nulls: "last" } },
       include: { user: { select: { id: true, name: true, email: true } }, sims: { orderBy: { slot: "asc" } } },
     });
@@ -615,10 +620,11 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /** Computers signed in to the dashboard (Windows app and browsers): in use in the last 30 days, or revoked this week. */
-  app.get("/api/web-sessions", managers, async () => {
+  app.get("/api/web-sessions", managers, async (req) => {
     const day = 24 * 3600 * 1000;
     const rows = await deps.db.webSession.findMany({
       where: {
+        user: repUserScope(currentUser(req)),
         OR: [
           { revokedAt: null, lastSeenAt: { gte: new Date(Date.now() - 30 * day) } },
           { revokedAt: { gte: new Date(Date.now() - 7 * day) } },

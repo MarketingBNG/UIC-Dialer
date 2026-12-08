@@ -323,8 +323,9 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
   // ---- Dashboard ----
 
   /** How many customers each person owns (the Calls page lists only owners with customers). */
-  app.get("/api/contacts/owners", managers, async () => {
-    const rows = await deps.db.contact.groupBy({ by: ["ownerId"], where: { ownerId: { not: null } }, _count: true });
+  app.get("/api/contacts/owners", managers, async (req) => {
+    // A department manager sees their own department only (the same rule as the calls list).
+    const rows = await deps.db.contact.groupBy({ by: ["ownerId"], where: { ownerId: { not: null }, owner: repUserScope(currentUser(req)) }, _count: true });
     return rows.map((r) => ({ ownerId: r.ownerId, customers: r._count }));
   });
 
