@@ -19,20 +19,20 @@ export async function salesOsResearch(db: Db, contactIds: string[]): Promise<Map
     orderBy: { createdAt: "desc" },
     select: { id: true, contactId: true, externalId: true, payload: true },
   });
-  const newest = new Map<string, (typeof events)[number]>();
-  for (const e of events) if (e.contactId && !newest.has(e.contactId)) newest.set(e.contactId, e);
-  if (newest.size === 0) return out;
+  if (events.length === 0) return out;
+  // Only events filed to a rep have a research note (DNC / no-rep ones don't): the newest one that has a note wins.
   const notes = await db.activity.findMany({
-    where: { clientId: { in: [...newest.values()].map((e) => `lead-note:${e.id}`) } },
+    where: { clientId: { in: events.map((e) => `lead-note:${e.id}`) } },
     select: { clientId: true, note: true },
   });
-  const noteBy = new Map(notes.map((n) => [n.clientId, n.note ?? ""]));
-  for (const [contactId, e] of newest) {
-    const text = noteBy.get(`lead-note:${e.id}`)?.trim();
+  const noteBy = new Map(notes.map((n) => [n.clientId, n.note?.trim() ?? ""]));
+  for (const e of events) {
+    if (!e.contactId || out.has(e.contactId)) continue;
+    const text = noteBy.get(`lead-note:${e.id}`);
     if (!text) continue;
     const p = (e.payload ?? {}) as { salesOs?: { tier?: unknown } };
     const tier = typeof p.salesOs?.tier === "string" ? p.salesOs.tier : null;
-    out.set(contactId, { leadId: e.externalId, tier, text });
+    out.set(e.contactId, { leadId: e.externalId, tier, text });
   }
   return out;
 }

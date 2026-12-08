@@ -134,9 +134,16 @@ async function briefsFor(deps: Deps, userId: string, contacts: { id: string; pho
     ? await deps.db.contactBrief.findMany({ where: { contactId: { in: ids } }, select: { contactId: true, goal: true, opener: true } })
     : [];
   const planBy = new Map(plans.map((p) => [p.contactId, p]));
+  // Visibility checks only for contacts with a plan, 10 at a time (Today is fetched often; keep it quick).
+  const withPlan = contacts.filter((c) => planBy.has(c.id));
+  const visible = new Set<string>();
+  for (let i = 0; i < withPlan.length; i += 10) {
+    const batch = withPlan.slice(i, i + 10);
+    const ok = await Promise.all(batch.map((c) => sourcesVisible(deps.db, user!, c.phoneE164)));
+    batch.forEach((c, j) => ok[j] && visible.add(c.id));
+  }
   for (const c of contacts) {
-    let plan = planBy.get(c.id) ?? null;
-    if (plan && !(await sourcesVisible(deps.db, user!, c.phoneE164))) plan = null;
+    const plan = visible.has(c.id) ? (planBy.get(c.id) ?? null) : null;
     const text = headsUpBrief(plan, research.get(c.id));
     if (text) out.set(c.id, text);
   }

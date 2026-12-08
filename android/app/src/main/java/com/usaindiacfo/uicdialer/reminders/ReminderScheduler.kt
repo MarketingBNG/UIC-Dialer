@@ -109,7 +109,7 @@ object ReminderScheduler {
         val snoozes = ReminderPlan.liveSnoozes(store.snoozes, items.map { it.key }.toSet(), nowMs)
         val keys = items.flatMap { listOf(it.key, ReminderPlan.headsUpKey(it.key)) }.toSet()
         val fired = store.fired.filter { (k, at) -> k in keys && at > nowMs - ReminderPlan.REARM_MAX_AGE_MS }
-        apply(context, store, ReminderPlan.plan(items, snoozes, nowMs, fired, store.headsUpMin))
+        apply(context, store, ReminderPlan.plan(items, snoozes, nowMs, fired, store.headsUpMin, store.scheduled.map { it.key }.toSet()))
         store.snoozes = snoozes
         store.fired = fired
     }

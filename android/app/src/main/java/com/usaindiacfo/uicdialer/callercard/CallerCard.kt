@@ -121,7 +121,9 @@ object CallerCard {
         info.research?.let {
             card.addView(
                 text(context, it, 13f, "#14532D").apply {
-                    maxLines = if (big) 2 else if (info.plan != null) 3 else 4
+                    // With a plan (and note) above, keep it to two lines (tier + opener) so the card stays clear of the
+                    // dialer's answer buttons on small phones.
+                    maxLines = if (big || info.plan != null) 2 else 4
                     setPadding(dp(context, 8), dp(context, 6), dp(context, 8), dp(context, 6))
                     background = GradientDrawable().apply { setColor(Color.parseColor("#ECFDF3")); cornerRadius = dp(context, 8).toFloat() }
                 },

@@ -139,4 +139,16 @@ class ReminderPlanTest {
         val fired = ReminderPlan.plan(items, emptyMap(), now, mapOf("headsup:contact:a" to at), headsUpMin = 10)
         assertEquals(listOf("contact:a"), fired.map { it.key })
     }
+
+    @Test fun noInstantHeadsUpAndNoRepeatAfterTheLeadTimeShrinks() {
+        val due = Instant.parse("2026-11-18T04:35:00Z").toEpochMilli() // 5 min from now
+        val items = listOf(item("contact:soon", "2026-11-18T04:35:00Z"))
+        // Set for "in 5 minutes" with a 10 minute lead: no instant heads-up, only the call-time reminder.
+        assertEquals(listOf("contact:soon"), ReminderPlan.plan(items, emptyMap(), now, headsUpMin = 10).map { it.key })
+        // The same alarm armed earlier (then delayed by Doze) still fires.
+        assertEquals(listOf("headsup:contact:soon", "contact:soon"), ReminderPlan.plan(items, emptyMap(), now, headsUpMin = 10, armed = setOf("headsup:contact:soon")).map { it.key })
+        // A heads-up fired 30 min before; the admin then lowers the lead to 2 min: it does not ring again.
+        val firedEarlier = mapOf("headsup:contact:soon" to due - 30 * 60_000L)
+        assertEquals(listOf("contact:soon"), ReminderPlan.plan(items, emptyMap(), now, firedEarlier, headsUpMin = 2).map { it.key })
+    }
 }

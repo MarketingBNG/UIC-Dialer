@@ -53,6 +53,7 @@ object ReminderPlan {
         nowMs: Long,
         fired: Map<String, Long> = emptyMap(),
         headsUpMin: Int = 0,
+        armed: Set<String> = emptySet(),
     ): List<ReminderSpec> =
         items.asSequence()
             .filter { it.kind == FollowUpKind.FOLLOW_UP }
@@ -62,7 +63,7 @@ object ReminderPlan {
                 val snoozed = snoozes[item.key]?.takeIf { pending(item.key, it, fired, nowMs) }
                 val at = snoozed ?: due.takeIf { pending(item.key, it, fired, nowMs) }
                 val main = at?.let { ReminderSpec(item.key, it, item.phoneE164, item.name, item.company, item.lastNote, item.brief, dueMs = due) }
-                sequenceOf(main, headsUp(item, due, snoozed != null, nowMs, fired, headsUpMin)).filterNotNull()
+                sequenceOf(main, headsUp(item, due, snoozed != null, nowMs, fired, headsUpMin, armed)).filterNotNull()
             }
             .sortedBy { it.atMs }
             .toList()
@@ -70,14 +71,21 @@ object ReminderPlan {
     /** Alarm key of the heads-up before the follow-up [key]. */
     fun headsUpKey(key: String) = "headsup:$key"
 
+    /** Longest heads-up lead time (Settings > Phones allows 0 to 120 minutes). */
+    private const val MAX_HEADS_UP_MS = 120 * 60_000L
+
     /**
      * The heads-up [headsUpMin] minutes before [due]: only while the call is still ahead (a heads-up after the call
-     * time would just repeat the reminder) and the follow-up is not snoozed.
+     * time would just repeat the reminder) and the follow-up is not snoozed. Once one fired for this call time it never
+     * comes back (also when the admin shortens the lead time). A heads-up time already past is kept only for an alarm
+     * that was set before ([armed]: Doze-delayed); a follow-up set for "in 5 minutes" gets no instant heads-up.
      */
-    private fun headsUp(item: FollowUpItem, due: Long, snoozed: Boolean, nowMs: Long, fired: Map<String, Long>, headsUpMin: Int): ReminderSpec? {
+    private fun headsUp(item: FollowUpItem, due: Long, snoozed: Boolean, nowMs: Long, fired: Map<String, Long>, headsUpMin: Int, armed: Set<String>): ReminderSpec? {
         if (headsUpMin <= 0 || snoozed || due <= nowMs) return null
         val key = headsUpKey(item.key)
         val at = due - headsUpMin * 60_000L
+        if ((fired[key] ?: Long.MIN_VALUE) >= due - MAX_HEADS_UP_MS) return null
+        if (at <= nowMs && key !in armed) return null
         if (!pending(key, at, fired, nowMs)) return null
         return ReminderSpec(key, at, item.phoneE164, item.name, item.company, item.lastNote, item.brief, headsUp = true, dueMs = due)
     }

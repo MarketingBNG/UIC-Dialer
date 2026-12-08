@@ -18,6 +18,9 @@ class ReminderReceiver : BroadcastReceiver() {
         when (intent.action) {
             ACTION_FIRE -> {
                 ReminderScheduler.markFired(context, spec)
+                // A heads-up that arrives late (inexact or Doze-delayed alarm, re-armed after a reboot) once the call
+                // time has come adds nothing: the reminder at the call time covers it.
+                if (spec.headsUp && System.currentTimeMillis() >= spec.dueMs) return
                 Notifications.showReminder(context, spec)
             }
             ACTION_SNOOZE -> {
