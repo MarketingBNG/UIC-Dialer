@@ -76,7 +76,9 @@ class ApiClient(
     base: OkHttpClient = OkHttpClient(),
 ) {
     val baseUrl: HttpUrl = baseUrl.trimEnd('/').toHttpUrl()
-    val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
+    // coerceInputValues: a value this version doesn't know (a new status from a newer server) falls back to the
+    // field's default instead of failing the whole reply.
+    val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true; coerceInputValues = true }
     private val lock = Any()
 
     private val plain = base.newBuilder()
@@ -388,10 +390,21 @@ class ApiClient(
         }.build()
 
     private suspend inline fun <reified T> get(path: String, query: Map<String, String?> = emptyMap()): T =
-        json.decodeFromString(send(Request.Builder().url(url(path, query)).build()))
+        decode(send(Request.Builder().url(url(path, query)).build()))
 
     private suspend inline fun <reified B, reified T> post(path: String, body: B): T =
-        json.decodeFromString(send(jsonRequest(path, "POST", json.encodeToString(body))))
+        decode(send(jsonRequest(path, "POST", json.encodeToString(body))))
+
+    /**
+     * A reply that isn't what we expect (a proxy's web page with status 200 during a deploy, a field this version
+     * can't read) becomes a temporary network-type error. It used to escape as a non-IO exception: screens that
+     * catch only IOException crashed (Today is the start screen), and uploads counted it against the file.
+     */
+    private inline fun <reified T> decode(body: String): T = try {
+        json.decodeFromString(body)
+    } catch (e: IllegalArgumentException) { // SerializationException
+        throw ApiException(502, "Unexpected reply from the server", fromServer = false)
+    }
 
     private suspend inline fun <reified B> postUnit(path: String, body: B) {
         send(jsonRequest(path, "POST", json.encodeToString(body)))

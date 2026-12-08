@@ -31,7 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 /** Setup choices shared with the sync package. DataStore file "setup". */
-val Context.setupStore by preferencesDataStore("setup")
+val Context.setupStore by preferencesDataStore("setup", corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler { androidx.datastore.preferences.core.emptyPreferences() })
 
 object SetupPrefs {
     /** SAF tree URI (persisted read permission) picked when MediaStore can't see the recorder folder. */

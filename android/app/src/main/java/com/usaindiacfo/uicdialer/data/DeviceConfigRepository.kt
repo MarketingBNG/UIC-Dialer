@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-private val Context.configStore by preferencesDataStore("device_config")
+private val Context.configStore by preferencesDataStore("device_config", corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler { androidx.datastore.preferences.core.emptyPreferences() })
 
 /** Server-pushed device config (GET /v1/device/config), cached so workers run offline. */
 class DeviceConfigRepository(

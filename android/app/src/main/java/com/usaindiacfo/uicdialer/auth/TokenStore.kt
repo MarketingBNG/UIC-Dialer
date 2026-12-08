@@ -21,7 +21,7 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 
-private val Context.tokenDataStore by preferencesDataStore("tokens")
+private val Context.tokenDataStore by preferencesDataStore("tokens", corruptionHandler = androidx.datastore.core.handlers.ReplaceFileCorruptionHandler { androidx.datastore.preferences.core.emptyPreferences() })
 
 /**
  * Tokens and the signed-in user, kept in DataStore as one Tink AEAD blob whose keyset is wrapped by an
@@ -115,6 +115,11 @@ class TokenStore(context: Context) : TokenProvider {
                 .keysetHandle
                 .getPrimitive(RegistryConfiguration.get(), Aead::class.java)
             // Some OEM keystores lose keys (e.g. after restore); start fresh rather than crash.
+            // The Android Keystore also fails for a moment on some phones (right after boot or a system update).
+            // Try again first: deleting the key on the first error signed the rep out for good, with no message.
+            repeat(3) { i ->
+                try { return build() } catch (_: Exception) { Thread.sleep(300L * (i + 1)) }
+            }
             return try {
                 build()
             } catch (_: Exception) {

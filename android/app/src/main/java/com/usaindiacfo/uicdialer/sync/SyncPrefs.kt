@@ -50,6 +50,11 @@ class SyncPrefs(context: Context) {
         }.toMap()
         set(v) = prefs.edit().putString("blockers", v.entries.joinToString(";") { "${it.key}:${it.value}" }).apply()
 
+    /** When this install first looked for recordings; 0 = never. Recordings made after it are current calls. */
+    var firstScanAt: Long
+        get() = prefs.getLong("first_scan_at", 0)
+        set(v) = prefs.edit().putLong("first_scan_at", v).apply()
+
     /** App versionCode that last gave failed uploads a fresh set of attempts; 0 = never. */
     var failedRetriedForVersion: Int
         get() = prefs.getInt("failed_retried_version", 0)

@@ -57,10 +57,16 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
     val uploadedThisRun: Int get() = uploadedCount.get()
 
     data class ScanResult(val inserted: Int, val deferred: Boolean)
+    @Volatile private var firstScanAt = Long.MAX_VALUE
 
     /** Finds files since [sinceMs], matches them to CallLog and stores new ones. Files still being written are deferred. */
     suspend fun scan(cfg: DeviceConfig, sinceMs: Long): ScanResult = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
+        if (prefs.firstScanAt == 0L) prefs.firstScanAt = now
+        firstScanAt = prefs.firstScanAt
+        // Without the call log a recording gets no number or direction and is never matched again later (in
+        // business-only mode it was skipped for good). Wait for the permission; the files are found again then.
+        if (!CallLogMatcher.hasPermission(context)) return@withContext ScanResult(0, false)
         val found = RecorderScanner(context).scan(cfg.recorderFolders, sinceMs, prefs.safTreeUri, prefs.discoveredFolders, prefs.excludedFolders)
         // A recording is still being written while its call goes on, and on some phones (Samsung) the media index
         // keeps the file's first time, so it looked settled mid-call: it was sent before its call-log entry existed
@@ -95,7 +101,10 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
             dateModified = f.dateModified,
             status = if (skip != null) RecordingStatus.SKIPPED else RecordingStatus.PENDING,
             lastError = skip,
-            source = if (now - f.dateModified <= LIVE_WINDOW_MS) RecordingSource.LIVE else RecordingSource.BACKLOG,
+            // Old recordings (from before the app was set up) are "backlog" and wait for the admin's backlog switch.
+            // Anything made since this phone's first scan is a current call, however late it is found (the app was
+            // stopped for days, a permission was missing): those used to be filed as backlog and never sent.
+            source = if (now - f.dateModified <= LIVE_WINDOW_MS || f.dateModified >= firstScanAt) RecordingSource.LIVE else RecordingSource.BACKLOG,
             phone = match.phone, contactName = match.contactName, direction = match.direction,
             startedAt = match.startedAt, durationS = match.durationS, updatedAt = now,
             simKey = sim?.key ?: match.accountId?.takeIf { it.isNotBlank() }?.take(100),
@@ -131,11 +140,29 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
     } catch (e: FileNotFoundException) {
         dao.setStatus(r.id, RecordingStatus.SKIPPED, "File missing"); null
     } catch (e: SecurityException) {
-        dao.setStatus(r.id, RecordingStatus.SKIPPED, "No access"); null
+        noAccess(r); null
     } catch (e: IllegalArgumentException) { // a deleted file in a picked folder is reported this way
         dao.setStatus(r.id, RecordingStatus.SKIPPED, "File missing"); null
     } catch (e: Exception) { // storage not ready: size unknown, the upload below decides
         -1L
+    }
+
+    /**
+     * The phone refused to let us read the file. When the app's access as a whole is gone (the audio permission
+     * was taken away, which Android does by itself for apps not opened for a while, or the picked folder's grant
+     * was lost) the recording stays waiting and the run ends: marking it skipped lost every waiting recording for
+     * good, even after the permission came back. When access is fine otherwise, it is this one file: skip it.
+     */
+    private suspend fun noAccess(r: RecordingEntity) {
+        val picked = !r.uri.startsWith("content://media/") && !r.uri.startsWith("file:")
+        val lost = if (picked) {
+            val tree = prefs.safTreeUri?.toString()
+            tree == null || runCatching { context.contentResolver.persistedUriPermissions.none { it.uri.toString() == tree && it.isReadPermission } }.getOrDefault(false)
+        } else !RecorderScanner.hasAudioPermission(context)
+        if (lost) {
+            dao.setStatus(r.id, RecordingStatus.PENDING, "No access to recordings (check permissions in Setup)")
+            stopRun = true
+        } else dao.setStatus(r.id, RecordingStatus.SKIPPED, "No access")
     }
 
     private suspend fun hash(r: RecordingEntity): String? = try {
@@ -143,7 +170,7 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
     } catch (e: FileNotFoundException) {
         dao.setStatus(r.id, RecordingStatus.SKIPPED, "File missing"); null
     } catch (e: SecurityException) {
-        dao.setStatus(r.id, RecordingStatus.SKIPPED, "No access"); null
+        noAccess(r); null
     } catch (e: IllegalArgumentException) {
         dao.setStatus(r.id, RecordingStatus.SKIPPED, "File missing"); null
     } catch (e: CancellationException) {
@@ -297,9 +324,9 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
         } catch (e: FileNotFoundException) {
             dao.setStatus(r.id, RecordingStatus.SKIPPED, "File missing"); UploadOutcome.DONE
         } catch (e: SecurityException) {
-            dao.setStatus(r.id, RecordingStatus.SKIPPED, "No access"); UploadOutcome.DONE
+            noAccess(r); UploadOutcome.RETRY
         } catch (e: IOException) {
-            if (e.cause is SecurityException) { dao.setStatus(r.id, RecordingStatus.SKIPPED, "No access"); UploadOutcome.DONE }
+            if (e.cause is SecurityException) { noAccess(r); UploadOutcome.RETRY }
             // Network trouble: don't burn an attempt, and stop the run (the next file would hit the same timeout);
             // WorkManager backs off and retries.
             else if (isNetworkError(e)) { keepTmp = true; dao.setStatus(r.id, RecordingStatus.PENDING, e.message); noteBlocker(r.id, e.message, fileSuspect = false); stopRun = true; UploadOutcome.RETRY }
