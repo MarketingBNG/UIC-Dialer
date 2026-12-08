@@ -53,7 +53,7 @@ class CallerInfoTest {
             "Sales OS · Tier A", "Company: Acme makes widgets.", "Contact: CFO · decision maker",
             "Why: US subsidiary", "Say: Saw your US launch.", "1. a", "Email: x@y.z",
         ).joinToString("\n")
-        val want = listOf("Sales OS · Tier A", "Contact: CFO · decision maker", "Why: US subsidiary", "Say: Saw your US launch.").joinToString("\n")
+        val want = listOf("Sales OS · Tier A", "Say: Saw your US launch.", "Why: US subsidiary", "Contact: CFO · decision maker").joinToString("\n")
         assertEquals(want, CallerLookup.researchText(full))
         assertNull(CallerLookup.researchText("Company: only"))
     }

@@ -53,10 +53,13 @@ object CallerLookup {
             plan = planText(server.brief), research = research?.let(::researchText))
     }
 
-    /** The research lines that help on a call: tier, contact, why, opener (in that order); null when none. */
+    /**
+     * The research lines that help on a call, most useful first so a short card still shows them: tier, opener,
+     * why, contact; null when none.
+     */
     fun researchText(full: String): String? {
         val lines = full.lines().map { it.trim() }
-        val keep = listOf("Sales OS ·", "Contact:", "Why:", "Say:").mapNotNull { p -> lines.firstOrNull { it.startsWith(p) } }
+        val keep = listOf("Sales OS ·", "Say:", "Why:", "Contact:").mapNotNull { p -> lines.firstOrNull { it.startsWith(p) } }
         return keep.joinToString("\n").ifEmpty { null }
     }
 
