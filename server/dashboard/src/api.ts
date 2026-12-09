@@ -647,7 +647,9 @@ export interface ContactFilter {
   filter?: ContactFilterKey;
   ownerId?: string;
   leadStatus?: string;
+  sentiment?: Sentiment;
 }
+export const SENTIMENT_LABEL: Record<Sentiment, string> = { positive: "Positive", neutral: "Neutral", negative: "Negative", mixed: "Mixed" };
 export interface CreateList {
   name: string;
   scriptId?: string | null;

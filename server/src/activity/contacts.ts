@@ -9,6 +9,9 @@ export const STATUSES = ["NEW", ...OUTCOMES] as const;
 /** Contacts list chips. `dnc` is meant for the dashboard. */
 export const CONTACT_FILTERS = ["interested", "callback", "never", "mine", "dnc"] as const;
 export type ContactFilterKey = (typeof CONTACT_FILTERS)[number];
+/** The customer's mood on a call, from the AI summary (Transcript.sentiment) or the call score. */
+export const SENTIMENTS = ["positive", "neutral", "negative", "mixed"] as const;
+export type Sentiment = (typeof SENTIMENTS)[number];
 
 /** The dashboard's contact filters (also a call list's `filter` source). */
 export const ContactFilter = z.object({
@@ -19,6 +22,8 @@ export const ContactFilter = z.object({
   due: z.enum(["today", "overdue"]).optional(),
   /** Zoho Lead status, e.g. "Qualified" / "Solution Meeting" (the meeting pipeline). */
   leadStatus: z.enum(LEAD_STATUSES).optional(),
+  /** The customer's mood on the newest call to this number that has one (AI summary, else call score). */
+  sentiment: z.enum(SENTIMENTS).optional(),
 });
 export type ContactFilter = z.infer<typeof ContactFilter>;
 
@@ -66,6 +71,25 @@ async function neverCalledIds(db: Deps["db"]): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
+/** Contacts whose newest call with a known mood had this mood. */
+async function sentimentContactIds(db: Deps["db"], s: Sentiment): Promise<string[]> {
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    SELECT k."id" FROM "contacts" k
+    JOIN (
+      SELECT DISTINCT ON (c."phone_e164") c."phone_e164", m."sentiment"
+      FROM "calls" c
+      CROSS JOIN LATERAL (
+        SELECT COALESCE(
+          (SELECT t."sentiment" FROM "transcripts" t WHERE t."call_id" = c."id"),
+          (SELECT s."sentiment" FROM "call_scores" s WHERE s."call_id" = c."id")) AS "sentiment"
+      ) m
+      WHERE c."phone_e164" IS NOT NULL AND m."sentiment" IS NOT NULL
+      ORDER BY c."phone_e164", c."started_at" DESC
+    ) last ON last."phone_e164" = k."phone_e164"
+    WHERE last."sentiment" = ${s}`;
+  return rows.map((r) => r.id);
+}
+
 export async function filterWhere(db: Deps["db"], filter: ContactFilterKey | undefined, userId: string): Promise<Prisma.ContactWhereInput> {
   switch (filter) {
     case "interested":
@@ -91,6 +115,7 @@ export async function dashContactWhere(db: Deps["db"], user: User, q: ContactFil
   if (q.ownerId) and.push({ ownerId: q.ownerId });
   if (q.status) and.push({ status: q.status });
   if (q.leadStatus) and.push({ leadStatus: q.leadStatus });
+  if (q.sentiment) and.push({ id: { in: await sentimentContactIds(db, q.sentiment) } });
   if (q.due === "overdue") and.push({ nextFollowUpAt: { lt: start } });
   if (q.due === "today") and.push({ nextFollowUpAt: { gte: start, lt: end } });
   return { AND: and };

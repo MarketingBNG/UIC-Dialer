@@ -23,7 +23,7 @@ import { crmRecordUrl, crmStats } from "../crm/sync.js";
 import { PrivacySettings, getPrivacySettings, savePrivacySettings } from "../privacy/settings.js";
 import { V2_AUDIT_ACTIONS } from "../audit.js";
 import { TargetFields } from "./team.js";
-import { phoneSearchDigits } from "../activity/contacts.js";
+import { SENTIMENTS, type Sentiment, phoneSearchDigits } from "../activity/contacts.js";
 
 const AUDIT_ACTIONS = ["PLAY", "DOWNLOAD", "SEARCH", "DELETE", "USER_CHANGE", "DEVICE_REVOKE", "SETTINGS_CHANGE", "CLIENT_LIST_CHANGE", "RETENTION_DELETE", "EXPORT", "CRM_SYNC", ...V2_AUDIT_ACTIONS] as const;
 const AuditQuery = z.object({
@@ -55,6 +55,16 @@ const ListQuery = z.object({
   tag: z.enum(["VOICEMAIL", "NO_SPEECH", "NETWORK_MESSAGE", "ANY"]).optional(),
   /** true: the call connected (as the Calls page's "Answered"); false: it did not. */
   answered: z.enum(["true", "false"]).optional(),
+  /** The customer's mood from the AI summary (the call score's when the summary has none). */
+  sentiment: z.enum(SENTIMENTS).optional(),
+});
+
+/** Transcript sentiment first, the call score's as the fallback (summary off or not yet written). */
+const sentimentWhere = (s: Sentiment): Prisma.CallWhereInput => ({
+  OR: [
+    { transcript: { is: { sentiment: s } } },
+    { AND: [{ OR: [{ transcript: { is: null } }, { transcript: { is: { sentiment: null } } }] }, { score: { is: { sentiment: s } } }] },
+  ],
 });
 
 // Call-log types that never connected, even when the log reports a duration.
@@ -142,6 +152,9 @@ function searchCallIds(db: Deps["db"], user: User, q: z.infer<typeof ListQuery> 
   if (q.phone) where.push(Prisma.sql`c."phone_e164" LIKE ${`%${phoneSearchDigits(q.phone)}%`}`);
   if (q.ownerId) where.push(Prisma.sql`EXISTS (SELECT 1 FROM "contacts" o WHERE o."phone_e164" = c."phone_e164" AND o."owner_id" = ${q.ownerId}::uuid)`);
   if (q.tag) where.push(q.tag === "ANY" ? Prisma.sql`t."tag" IS NOT NULL` : Prisma.sql`t."tag" = ${q.tag}`);
+  if (q.sentiment) {
+    where.push(Prisma.sql`COALESCE(t."sentiment", (SELECT s."sentiment" FROM "call_scores" s WHERE s."call_id" = c."id")) = ${q.sentiment}`);
+  }
   if (q.answered) {
     const notConnected = Prisma.join(NOT_CONNECTED_LOG);
     const yes = Prisma.sql`(c."direction"::text <> 'MISSED' AND (c."status"::text <> 'NO_RECORDING' OR (c."duration_s" > 0 AND (c."log_type" IS NULL OR c."log_type" NOT IN (${notConnected}))))
@@ -193,6 +206,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     if (q.status) and.push({ status: q.status });
     if (q.answered) and.push(q.answered === "true" ? ANSWERED_WHERE : NOT_ANSWERED_WHERE);
     if (q.tag) and.push({ transcript: { tag: q.tag === "ANY" ? { not: null } : q.tag } });
+    if (q.sentiment) and.push(sentimentWhere(q.sentiment));
     if (Number(q.v ?? "1") < 2) and.push({ status: { not: "NO_RECORDING" } });
     if (q.phone) and.push({ phoneE164: { contains: phoneSearchDigits(q.phone) } });
     if (q.from || q.to) {

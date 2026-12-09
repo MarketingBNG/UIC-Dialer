@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { api, isManager, qs, type ContactFilter, type ContactFilterKey, type ContactListItem, type ContactPage, type ContactStatus, type User } from "../api";
+import { api, isManager, qs, type ContactFilter, type ContactFilterKey, type ContactListItem, type ContactPage, type ContactStatus, type Sentiment, type User, SENTIMENT_LABEL } from "../api";
 import { useMe } from "../App";
 import { CONTACT_STATUS_LABEL, formatShortWhen, isOverdue, personName } from "../format";
 import { CallButton } from "../dialer";
@@ -29,7 +29,7 @@ function useDebounced<T>(value: T, ms: number) {
   return v;
 }
 
-const FILTER_KEYS = ["q", "ownerId", "status", "leadStatus", "due", "filter"] as const;
+const FILTER_KEYS = ["q", "ownerId", "status", "leadStatus", "sentiment", "due", "filter"] as const;
 /** Quick chips set the same params as the "More filters" dropdowns, so the two can never disagree. One chip at a time. */
 type Chip = { label: string; status?: ContactStatus; mine?: true; filter?: ContactFilterKey; due?: "today" | "overdue" };
 const CHIPS: Chip[] = [
@@ -80,10 +80,11 @@ export function ContactsPage() {
     ownerId: manager || ownerParam === me.id ? ownerParam : "",
     status: legacy?.status ?? get("status"),
     leadStatus: get("leadStatus"),
+    sentiment: get("sentiment"),
     due: get("due"),
     filter: chip === "dnc" && !manager ? "" : chip,
   };
-  const activeCount = [filters.ownerId, filters.status, filters.leadStatus, filters.due, filters.filter].filter(Boolean).length;
+  const activeCount = [filters.ownerId, filters.status, filters.leadStatus, filters.sentiment, filters.due, filters.filter].filter(Boolean).length;
   const navigate = useNavigate();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [importing, setImporting] = useState(false);
@@ -103,6 +104,7 @@ export function ContactsPage() {
     if (filters.filter) f.filter = filters.filter;
     if (filters.ownerId) f.ownerId = filters.ownerId;
     if (filters.leadStatus) f.leadStatus = filters.leadStatus; // was dropped: the list was built from every contact
+    if (filters.sentiment) f.sentiment = filters.sentiment as Sentiment;
     return f;
   };
   const toList = (state: NewListState) => navigate("/lists", { state: { newList: state } });
@@ -152,13 +154,14 @@ export function ContactsPage() {
     filters.q && { key: "q", label: `Search: ${filters.q}`, clear: () => { setQ(""); set("q", ""); } },
     filters.status && { key: "status", label: CONTACT_STATUS_LABEL[filters.status as ContactStatus] ?? filters.status, clear: () => { set("status", ""); if (legacy?.status) set("filter", ""); } },
     filters.leadStatus && { key: "leadStatus", label: `Lead: ${filters.leadStatus}`, clear: () => set("leadStatus", "") },
+    filters.sentiment && { key: "sentiment", label: `Customer: ${SENTIMENT_LABEL[filters.sentiment as Sentiment] ?? filters.sentiment}`, clear: () => set("sentiment", "") },
     filters.ownerId && { key: "owner", label: `Owner: ${ownerName(filters.ownerId)}`, clear: () => { set("ownerId", ""); if (legacy?.mine) set("filter", ""); } },
     filters.due && { key: "due", label: filters.due === "today" ? "Due today" : "Overdue", clear: () => set("due", "") },
     filters.filter && { key: "filter", label: filters.filter === "never" ? "Never called" : "Do not call", clear: () => set("filter", "") },
   ].filter(Boolean) as { key: string; label: string; clear: () => void }[];
 
   // Owner/Status live behind "More filters"; open it when a link already uses them.
-  const [more, setMore] = useState(() => !!(params.get("status") || params.get("leadStatus") || (params.get("ownerId") && params.get("ownerId") !== me.id)));
+  const [more, setMore] = useState(() => !!(params.get("status") || params.get("leadStatus") || params.get("sentiment") || (params.get("ownerId") && params.get("ownerId") !== me.id)));
 
   const followUp = (iso: string | null) =>
     iso ? <span className={isOverdue(iso, now) ? "font-medium text-destructive" : ""}>{formatShortWhen(iso)}{isOverdue(iso, now) ? " · overdue" : ""}</span> : "—";
@@ -252,6 +255,17 @@ export function ContactsPage() {
                 {(leadOptions.data?.leadStatuses ?? []).map((s) => (
                   <option key={s} value={s}>
                     {s}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+            <div>
+              <Label htmlFor="c-mood">Customer (AI summary)</Label>
+              <NativeSelect id="c-mood" value={get("sentiment")} onChange={(e) => set("sentiment", e.target.value)}>
+                <option value="">Any</option>
+                {(Object.keys(SENTIMENT_LABEL) as Sentiment[]).map((s) => (
+                  <option key={s} value={s}>
+                    {SENTIMENT_LABEL[s]}
                   </option>
                 ))}
               </NativeSelect>

@@ -19,6 +19,7 @@ import {
   type MyList,
   type NextResponse,
   type ScriptDto,
+  SENTIMENT_LABEL,
 } from "../api";
 import { useMe } from "../App";
 import { CsvImportView, listableCount, useCsvImport } from "../components/CsvImport";
@@ -251,6 +252,7 @@ function filterText(f: ContactFilter) {
     f.filter ? { interested: "Interested", callback: "Call back", never: "Never called", mine: "Mine", dnc: "Do-not-call" }[f.filter] : null,
     f.ownerId ? "one owner" : null,
     f.leadStatus ? `Lead: ${f.leadStatus}` : null,
+    f.sentiment ? `Customer: ${SENTIMENT_LABEL[f.sentiment]}` : null,
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : "all contacts you can see";
 }
