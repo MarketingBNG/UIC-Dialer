@@ -885,7 +885,7 @@ export function ListSessionPage() {
 function RecentWithContact({ phone, contactId }: { phone: string; contactId: string }) {
   const recent = useQuery({
     queryKey: ["calls", "with", phone],
-    queryFn: () => api<CallPage>(`/api/calls?limit=3&q=${encodeURIComponent(phone)}`),
+    queryFn: () => api<CallPage>(`/api/calls${qs({ phone, v: "2", limit: 3 })}`) /* by number, not a transcript search; v=2 includes unrecorded calls */,
     staleTime: 30_000,
   });
   return (

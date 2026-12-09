@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { api, isManager, qs, type ContactFilter, type ContactFilterKey, type ContactListItem, type ContactPage, type ContactStatus, type Sentiment, type User, SENTIMENT_LABEL } from "../api";
 import { useMe } from "../App";
@@ -120,7 +120,12 @@ export function ContactsPage() {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   });
-  const items = contacts.data?.pages.flatMap((p) => p.items) ?? [];
+  // Sorted by last activity, which changes while reps dial: a contact can move across a page edge and come back
+  // on "Load more", so drop repeats.
+  const items = useMemo(() => {
+    const seen = new Set<string>();
+    return (contacts.data?.pages.flatMap((p) => p.items) ?? []).filter((c) => !seen.has(c.id) && !!seen.add(c.id));
+  }, [contacts.data]);
   const loadMoreError = contacts.isFetchNextPageError ? contacts.error : null;
   const loadMore = () => void contacts.fetchNextPage();
   const now = Date.now();
