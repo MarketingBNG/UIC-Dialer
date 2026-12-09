@@ -886,3 +886,37 @@ data class CallScore(
 data class DncDto(val id: String, val phoneE164: String? = null, val raw: String = "", val reason: String? = null, val source: String = "MANUAL", val createdAt: String? = null)
 
 @Serializable data class DncOverrideRequest(val phone: String)
+
+/**
+ * One item of GET /v1/my/day: a follow-up / missed call / new lead (kind as on Today) or a Sales OS callback
+ * ("SALES_OS_CALLBACK", phone null when the lead isn't in the dialer). kind is a String so a new kind never fails.
+ */
+@Serializable
+data class DayItem(
+    val key: String,
+    val kind: String,
+    val dueAt: String,
+    val overdue: Boolean = false,
+    val contactId: String? = null,
+    val taskId: String? = null,
+    val leadId: String? = null,
+    val phoneE164: String? = null,
+    val name: String? = null,
+    val company: String? = null,
+    val tier: String? = null,
+)
+
+/** Sales OS callbacks: off, waiting (no sync yet), ok, stale (as of [at]). */
+@Serializable
+data class DaySalesOs(val state: String = "off", val at: String? = null)
+
+@Serializable
+data class DayPlan(val date: String = "", val items: List<DayItem> = emptyList(), val salesOs: DaySalesOs = DaySalesOs())
+
+/** POST /v1/my/day/sales-os/{leadId}: action "done" or "snooze" (until = ISO time). Dialer only. */
+@Serializable
+data class CallbackMark(val action: String, val until: String? = null)
+
+@Serializable
+data class OkResult(val ok: Boolean = true)
+

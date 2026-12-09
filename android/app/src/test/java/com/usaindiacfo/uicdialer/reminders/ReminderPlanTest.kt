@@ -151,4 +151,18 @@ class ReminderPlanTest {
         val firedEarlier = mapOf("headsup:contact:soon" to due - 30 * 60_000L)
         assertEquals(listOf("contact:soon"), ReminderPlan.plan(items, emptyMap(), now, firedEarlier, headsUpMin = 2).map { it.key })
     }
+
+    @Test
+    fun `stale notices - done, moved or unchanged`() {
+        val due = Instant.parse("2026-12-09T10:00:00Z").toEpochMilli()
+        val hu = due - 10 * 60_000L
+        val fired = mapOf(
+            "headsup:contact:a" to hu, "contact:a" to due, // unchanged: both stay
+            "headsup:contact:b" to hu, // b moved to 11:00: its heads-up goes
+            "headsup:contact:c" to hu, "contact:c" to due, // c done: both go
+        )
+        val items = listOf(item("contact:a", "2026-12-09T10:00:00Z"), item("contact:b", "2026-12-09T11:00:00Z"))
+        assertEquals(setOf("headsup:contact:b", "headsup:contact:c", "contact:c"), ReminderPlan.staleNotices(fired, items, 10))
+        assertEquals(emptySet<String>(), ReminderPlan.staleNotices(emptyMap(), items, 10))
+    }
 }

@@ -149,6 +149,20 @@ fun TodayScreen(
         activeListId = null
     }
 
+    // Call queue or day view (kept on the phone). The day view loads its own list.
+    var dayView by rememberSaveable { mutableStateOf(TodayView.isDay(context)) }
+    val dayVm: DayViewModel = viewModel(factory = viewModelFactory { initializer { DayViewModel(container) } })
+    val dayState by dayVm.state.collectAsStateWithLifecycle()
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(dayView) {
+        while (dayView) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(60_000)
+        }
+    }
+    LaunchedEffect(dayView, resumeTick) { if (dayView) dayVm.refresh() }
+    com.usaindiacfo.uicdialer.dialer.LiveRefresh("calls", "activity", "followups", "contacts") { if (dayView) dayVm.refresh() }
+
     val queue = state.queue
     val head = TodayQueue.head(queue, state.called, hasListItem = listVm != null)
     val upNext = queue.filterNot { head is QueueHead.Row && it.key == head.row.key }
@@ -198,6 +212,11 @@ fun TodayScreen(
             if (state.loading) item(key = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             state.error?.let { item(key = "error") { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
 
+            item(key = "view") { TodayViewSwitch(dayView) { dayView = it; TodayView.setDay(context, it) } }
+            if (dayView) {
+                if (dayState.loading && dayState.plan == null) item(key = "day-loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                dayItems(dayState, nowMs, dayVm, call, onOpenContact)
+            } else {
             item(key = "next") {
                 // Next call changes (Done, Snooze, called): the new card rises in as the old one fades.
                 AnimatedContent(
@@ -233,6 +252,7 @@ fun TodayScreen(
                 TextButton(onClick = { showAll = !showAll }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                     Text(if (showAll) "Show less" else "Show all (${upNext.size})")
                 }
+            }
             }
         }
         ExtendedFloatingActionButton(

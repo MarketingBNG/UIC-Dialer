@@ -68,8 +68,29 @@ object ReminderPlan {
             .sortedBy { it.atMs }
             .toList()
 
+    /**
+     * Shown notices that no longer fit the server's list, keys of [fired] (their notification ids are
+     * Notifications.reminderId(key)): a heads-up or reminder whose follow-up is done, dismissed or moved past the next
+     * 24 h, and a heads-up whose call time moved (it was set [headsUpMin] minutes before the old time). A heads-up
+     * fired at `at` was for a call at `at + headsUpMin`; one more than a minute off means the time changed.
+     */
+    fun staleNotices(fired: Map<String, Long>, items: List<FollowUpItem>, headsUpMin: Int): Set<String> {
+        val byKey = items.filter { it.kind == FollowUpKind.FOLLOW_UP }.associateBy { it.key }
+        return fired.mapNotNull { (key, at) ->
+            if (key.startsWith(HEADS_UP_PREFIX)) {
+                val item = byKey[key.removePrefix(HEADS_UP_PREFIX)] ?: return@mapNotNull key
+                val due = DialLogic.parseInstant(item.dueAt)?.toEpochMilli() ?: return@mapNotNull key
+                key.takeIf { kotlin.math.abs(due - (at + headsUpMin * 60_000L)) > 60_000L }
+            } else {
+                key.takeIf { it !in byKey }
+            }
+        }.toSet()
+    }
+
+    private const val HEADS_UP_PREFIX = "headsup:"
+
     /** Alarm key of the heads-up before the follow-up [key]. */
-    fun headsUpKey(key: String) = "headsup:$key"
+    fun headsUpKey(key: String) = "$HEADS_UP_PREFIX$key"
 
     /** Longest heads-up lead time (Settings > Phones allows 0 to 120 minutes). */
     private const val MAX_HEADS_UP_MS = 120 * 60_000L
