@@ -560,6 +560,27 @@ export interface FollowUpsToday {
   upcoming: FollowUpItem[];
   counts: { overdue: number; today: number };
 }
+/** A callback the rep set in Sales OS that the dialer has no follow-up for (day view). */
+export interface SalesOsCallbackItem {
+  key: string;
+  kind: "SALES_OS_CALLBACK";
+  leadId: string;
+  contactId: string | null;
+  /** Null when the lead isn't in the dialer yet. */
+  phoneE164: string | null;
+  name: string | null;
+  company: string | null;
+  tier: string | null;
+  dueAt: string;
+  overdue: boolean;
+}
+export type DayItem = FollowUpItem | SalesOsCallbackItem;
+/** GET /api/my/day: today's follow-ups and Sales OS callbacks, oldest first. */
+export interface DayPlan {
+  date: string;
+  items: DayItem[];
+  salesOs: { state: "off" | "waiting" | "ok" | "stale"; at: string | null };
+}
 export interface PhoneStatus {
   lastSeenAt: string | null;
   online: boolean;

@@ -74,6 +74,8 @@ export async function readQueues(deps: Deps, client: SalesOsClient) {
   const users = await deps.db.user.findMany({ where: { active: true }, select: { id: true, email: true, name: true }, orderBy: { email: "asc" } });
   const reps: RepMatch[] = [];
   const open: SalesOsAssignment[] = [];
+  /** Each dialer user's Sales OS callbacks (day view); users Sales OS doesn't know have none. */
+  const callbacks = new Map<string, SalesOsCallback[]>();
   let notInSalesOs = 0;
   for (let i = 0; i < users.length; i += QUEUE_CONCURRENCY) {
     const batch = users.slice(i, i + QUEUE_CONCURRENCY);
@@ -93,9 +95,17 @@ export async function readQueues(deps: Deps, client: SalesOsClient) {
       }
       reps.push({ key: m.rep, name: u.name ?? u.email, email: u.email, userId: u.id, userName: u.name });
       for (const a of m.open) open.push({ ...a, rep: a.rep ?? m.rep });
+      callbacks.set(
+        u.id,
+        m.callbacks.flatMap((c) => {
+          const at = c.callbackAt ? new Date(c.callbackAt) : null;
+          if (!at || Number.isNaN(at.getTime())) return [];
+          return [{ leadId: c.leadId, leadName: c.leadName ?? null, company: c.company ?? null, tier: c.tier ?? null, callbackAt: at }];
+        }),
+      );
     });
   }
-  return { reps, open, notInSalesOs };
+  return { reps, open, notInSalesOs, callbacks };
 }
 
 /** The "Sales OS" lead source, created (inactive: it never takes webhook posts) on first use. */
@@ -342,6 +352,15 @@ async function pushCalls(deps: Deps, client: SalesOsClient, reps: RepMatch[], no
   return out;
 }
 
+/** A callback the rep has in Sales OS (from /allocation/mine). */
+export interface SalesOsCallback {
+  leadId: string;
+  leadName: string | null;
+  company: string | null;
+  tier: string | null;
+  callbackAt: Date;
+}
+
 export type ClientFactory = (s: { baseUrl: string; apiKey: string }) => SalesOsClient;
 
 /**
@@ -353,6 +372,8 @@ export class SalesOsLoop {
   private wanted = false;
   private timer: NodeJS.Timeout | null = null;
   private current: Promise<void> | null = null;
+  /** Callbacks per dialer user from the last leads pass, and when that pass read them. */
+  private callbacks: { byUser: Map<string, SalesOsCallback[]>; at: Date } | null = null;
 
   constructor(
     private readonly deps: Deps,
@@ -372,6 +393,12 @@ export class SalesOsLoop {
       await this.sendPass(now);
     });
     return this.status;
+  }
+
+  /** This user's Sales OS callbacks as of the last leads pass; null before the first pass (or Sales OS off). */
+  callbacksFor(userId: string): { items: SalesOsCallback[]; at: Date } | null {
+    if (!this.callbacks) return null;
+    return { items: this.callbacks.byUser.get(userId) ?? [], at: this.callbacks.at };
   }
 
   /** Calls and outcomes out only (the quick tick). */
@@ -402,6 +429,7 @@ export class SalesOsLoop {
       const client = this.client(s);
       const q = await readQueues(this.deps, client);
       this.status.reps = q.reps;
+      this.callbacks = { byUser: q.callbacks, at: now };
       const imp = s.importLeads ? await importLeads(this.deps, client, q.open, q.reps, now) : { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
       this.status.lastRun = { openLeads: q.open.length, notInSalesOs: q.notInSalesOs, ...imp };
       this.status.lastError = null;

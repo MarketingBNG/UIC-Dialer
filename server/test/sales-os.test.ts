@@ -3,6 +3,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SALES_OS_URL, saveSalesOsSettings, defaultsSalesOs, getSalesOsSettings } from "../src/adminSettings/salesOs.js";
 import { SalesOsError, type DialerCallPush, type SalesOsAssignment, type SalesOsClient, type SalesOsLeadDetail, type SalesOsRep } from "../src/salesos/client.js";
 import { SALES_OS_SOURCE, SalesOsLoop, researchNote } from "../src/salesos/sync.js";
+import { dayPlan } from "../src/activity/day.js";
+import { istDay } from "../src/activity/service.js";
 import type { Deps } from "../src/context.js";
 import { setupTestApp, uniqueEmail } from "./helpers.js";
 
@@ -28,6 +30,7 @@ class FakeSalesOs {
   reps: SalesOsRep[] = [];
   actAs: string[] = [];
   open: SalesOsAssignment[] = [];
+  callbacks: (SalesOsAssignment & { callbackAt?: string })[] = [];
   leads = new Map<string, SalesOsLeadDetail>();
   leadCalls = 0;
   broken = new Set<string>();
@@ -39,7 +42,7 @@ class FakeSalesOs {
       mine: async (email: string) => {
         const r = this.reps.find((x) => x.email?.toLowerCase() === email.toLowerCase());
         if (!r) throw new SalesOsError("Not a Sales OS user", 403, "forbidden");
-        return { rep: r.key, open: this.open.filter((a) => a.rep === r.key), callbacks: [] };
+        return { rep: r.key, open: this.open.filter((a) => a.rep === r.key), callbacks: this.callbacks.filter((a) => a.rep === r.key) };
       },
       lead: async (id: string, actAs: string) => {
         this.leadCalls++;
@@ -450,5 +453,69 @@ describe("Sales OS research on the desktop", () => {
     await t.db.user.create({ data: { email: otherEmail } });
     const other = await t.app.inject({ method: "GET", url: `/api/contacts/${contact.id}/sales-os`, headers: await t.sessionFor(otherEmail) });
     expect(other.statusCode).toBe(404);
+  });
+});
+
+describe("Day view", () => {
+  it("shows today's follow-ups with the rep's Sales OS callbacks: dialer follow-up wins, a callback replaces the new-lead task", async () => {
+    await saveSalesOsSettings(t.db, { ...defaultsSalesOs(), enabled: true, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234" });
+    const email = uniqueEmail("sosday");
+    const rep = await t.db.user.create({ data: { email, name: "Day Rep" } });
+    const otherEmail = uniqueEmail("sosday2");
+    const other = await t.db.user.create({ data: { email: otherEmail } });
+    const fake = new FakeSalesOs();
+    fake.reps = [
+      { key: "rday", name: "Day", email },
+      { key: "rday2", name: "Other", email: otherEmail },
+    ];
+    const now = new Date();
+    const { end } = istDay(now);
+    const today = new Date(end.getTime() - 60_000).toISOString();
+    const tomorrow = new Date(end.getTime() + 3600_000).toISOString();
+    const id = () => `zl_${randomUUID().slice(0, 8)}`;
+    const [a, b, c, d, e] = [id(), id(), id(), id(), id()];
+    const [ma, mb] = [randomMobile(), randomMobile()];
+    fake.leads.set(a, { lead: { id: a, lastName: "Alpha", phone: `+91${ma}` }, research: null });
+    fake.leads.set(b, { lead: { id: b, lastName: "Bravo", phone: `+91${mb}` }, research: null });
+    fake.open = [
+      { leadId: a, tier: "A", rep: "rday", assignedAt: now.toISOString() },
+      { leadId: b, tier: "B", rep: "rday", assignedAt: now.toISOString() },
+    ];
+    fake.callbacks = [
+      { leadId: a, tier: "A", rep: "rday", assignedAt: now.toISOString(), callbackAt: today },
+      { leadId: b, tier: "B", rep: "rday", assignedAt: now.toISOString(), callbackAt: today },
+      { leadId: c, tier: "C", rep: "rday", assignedAt: now.toISOString(), callbackAt: today, leadName: "Charlie", company: "Not Filed Ltd" },
+      { leadId: d, tier: "A", rep: "rday", assignedAt: now.toISOString(), callbackAt: tomorrow },
+      { leadId: e, tier: "A", rep: "rday2", assignedAt: now.toISOString(), callbackAt: today },
+    ];
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    await loop.runOnce(now);
+    const ca = await t.db.contact.findUniqueOrThrow({ where: { phoneE164: `+91${ma}` } });
+    const cb = await t.db.contact.findUniqueOrThrow({ where: { phoneE164: `+91${mb}` } });
+    // The rep moved Bravo's follow-up in the dialer: that time wins over Sales OS's callback.
+    const moved = new Date(end.getTime() - 120_000);
+    await t.db.contact.update({ where: { id: cb.id }, data: { nextFollowUpAt: moved } });
+
+    const day = await dayPlan(deps(), rep.id, now, loop.callbacksFor(rep.id));
+    expect(day.salesOs.state).toBe("ok");
+    const keys = day.items.map((i) => i.key);
+    expect(day.items.find((i) => i.kind === "SALES_OS_CALLBACK" && i.leadId === a)).toMatchObject({ contactId: ca.id, phoneE164: ca.phoneE164, tier: "A" });
+    expect(day.items.some((i) => i.kind === "NEW_LEAD" && i.contactId === ca.id)).toBe(false);
+    expect(keys).not.toContain(`salesos:${b}`);
+    expect(day.items.find((i) => i.contactId === cb.id && i.kind === "FOLLOW_UP")?.dueAt).toEqual(moved);
+    expect(day.items.find((i) => i.key === `salesos:${c}`)).toMatchObject({ contactId: null, phoneE164: null, name: "Charlie", company: "Not Filed Ltd" });
+    expect(keys).not.toContain(`salesos:${d}`);
+    expect(keys).not.toContain(`salesos:${e}`);
+    expect(loop.callbacksFor(other.id)?.items.map((x) => x.leadId)).toEqual([e]);
+
+    // No sync yet: the dialer's own items still come back, flagged. An old sync is flagged as stale.
+    const waiting = await dayPlan(deps(), rep.id, now, null);
+    expect(waiting.salesOs.state).toBe("waiting");
+    expect(waiting.items.some((i) => i.contactId === cb.id)).toBe(true);
+    expect((await dayPlan(deps(), rep.id, new Date(now.getTime() + 11 * 60_000), loop.callbacksFor(rep.id))).salesOs.state).toBe("stale");
+
+    const res = await t.app.inject({ method: "GET", url: "/api/my/day", headers: await t.sessionFor(email) });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().items.some((i: { contactId: string }) => i.contactId === cb.id)).toBe(true);
   });
 });

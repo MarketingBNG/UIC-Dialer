@@ -34,6 +34,8 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Progress } from "@/components/ui/progress";
 import { CardSkeleton, ContactStatusBadge, EmptyState, ErrorBox, FormError, Hint, PageHeader, Pill } from "../ui";
 import { progressText } from "./Lists";
+import { DayView } from "../components/DayView";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const dateFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "short" });
@@ -169,6 +171,7 @@ export function TodayPage() {
     if (i > 0) queue.unshift(...queue.splice(i, 1));
   }
   const [next, ...rest] = queue;
+  const [view, setView] = useTodayView();
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -176,7 +179,17 @@ export function TodayPage() {
       <div className="space-y-6">
         <DialBox />
         <TargetsStrip />
-        {fu.isPending || lists.isPending ? (
+        <ToggleGroup type="single" className="gap-1" aria-label="Show" value={view} onValueChange={(v) => v && setView(v as TodayView)}>
+          <ToggleGroupItem value="queue" className="min-h-11 rounded-full px-4 sm:min-h-9">
+            Call queue
+          </ToggleGroupItem>
+          <ToggleGroupItem value="day" className="min-h-11 rounded-full px-4 sm:min-h-9">
+            Day view
+          </ToggleGroupItem>
+        </ToggleGroup>
+        {view === "day" ? (
+          <DayView />
+        ) : fu.isPending || lists.isPending ? (
           <CardSkeleton lines={4} label="Getting your next call" />
         ) : fu.isError ? (
           <ErrorBox error={fu.error} onRetry={() => void fu.refetch()} />
@@ -199,10 +212,34 @@ export function TodayPage() {
         ) : (
           <ListNext key={next.key} list={next.list} onFinished={() => handle(next.key)} />
         )}
-        {rest.length > 0 && <UpNext entries={rest} onCall={startCall} onSkip={handle} />}
+        {view === "queue" && rest.length > 0 && <UpNext entries={rest} onCall={startCall} onSkip={handle} />}
       </div>
     </div>
   );
+}
+
+type TodayView = "queue" | "day";
+const VIEW_KEY = "uic.todayView";
+/** Call queue or day view; remembered on this computer. */
+function useTodayView(): [TodayView, (v: TodayView) => void] {
+  const [view, setView] = useState<TodayView>(() => {
+    try {
+      return localStorage.getItem(VIEW_KEY) === "day" ? "day" : "queue";
+    } catch {
+      return "queue";
+    }
+  });
+  return [
+    view,
+    (v) => {
+      setView(v);
+      try {
+        localStorage.setItem(VIEW_KEY, v);
+      } catch {
+        /* private mode: just not remembered */
+      }
+    },
+  ];
 }
 
 function ContactAvatar({ name, phone }: { name: string | null; phone: string }) {
