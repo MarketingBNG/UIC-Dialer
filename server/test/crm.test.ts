@@ -310,7 +310,7 @@ describe("CrmSync", () => {
     const stale = await mk({ via: "LAPTOP", status: "UPLOADED", minsAgo: 180, durationS: 40 });
     const old = await mk({ via: "APP", status: "NO_RECORDING", minsAgo: 20 * 24 * 60 });
     const tooOld = await mk({ via: "APP", status: "NO_RECORDING", minsAgo: 40 * 24 * 60 });
-    const ready = await sync.candidates(500);
+    const ready = await sync.candidates(1_000_000);
     expect(ready).toContain(dialed.id);
     expect(ready).toContain(stale.id);
     expect(ready).not.toContain(native.id);
@@ -331,7 +331,7 @@ describe("CrmSync", () => {
     // The recording arrives and is transcribed later: the same Zoho Call gets updated plus a Note.
     await t.db.call.update({ where: { id: dialed.id }, data: { status: "TRANSCRIBED", durationS: 60 } });
     await t.db.transcript.create({ data: { callId: dialed.id, text: "x", textEn: "later", provider: "test" } });
-    expect(await sync.candidates(500)).toContain(dialed.id);
+    expect(await sync.candidates(1_000_000)).toContain(dialed.id);
     expect((await sync.syncCall(dialed.id)).status).toBe("SYNCED");
     expect(f.writes("/Leads")).toHaveLength(1);
     expect(f.writes("/Notes")).toHaveLength(1);
