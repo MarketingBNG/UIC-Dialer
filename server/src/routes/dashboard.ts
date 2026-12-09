@@ -499,7 +499,8 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
         data: {
           ...body,
           // Only a MANAGER with a team can be head; only a member (AGENT) reports to a manager.
-          ...(role !== "MANAGER" || !team ? { isHead: false } : {}),
+          // A head moved to another department isn't its head (it already has one): unless made head here.
+          ...(role !== "MANAGER" || !team || (team !== before.team && !body.isHead) ? { isHead: false } : {}),
           ...(role !== "AGENT" || (body.team !== undefined && body.team !== before.team && body.managerId === undefined) ? { managerId: null } : {}),
         },
       });

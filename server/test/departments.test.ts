@@ -90,6 +90,15 @@ describe("department changes (PATCH /api/users/:id)", () => {
   });
 
 
+  it("a Head moved to another department isn't that department's Head too", async () => {
+    const other = `${team}-x`;
+    const oh = await mk("otherHead", "MANAGER", other, { isHead: true });
+    const mover = await mk("mover", "MANAGER", `${team}-y`, { isHead: true });
+    expect((await patch(mover.id, { team: other })).statusCode).toBe(200);
+    expect((await t.db.user.findUniqueOrThrow({ where: { id: mover.id } })).isHead).toBe(false);
+    expect((await t.db.user.findUniqueOrThrow({ where: { id: oh.id } })).isHead).toBe(true);
+  });
+
   it("only a manager in a department can be Head", async () => {
     expect((await patch(u["mem1"]!.id, { isHead: true })).statusCode).toBe(400);
   });

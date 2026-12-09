@@ -458,7 +458,12 @@ export async function repairMisattached(db: Db, o: RepairOptions): Promise<Repai
       }
       return true;
     });
-    if (!done) { skip("changed"); continue; }
+    if (!done) {
+      // Its Zoho log may already be deleted above: queue it again so the call isn't left out of Zoho.
+      if (w.crmCallId || w.crmNoteId) await db.call.updateMany({ where: { id: w.id }, data: { crmStatus: null, crmSyncedAt: null, crmAttempts: 0, crmNextAttemptAt: null, crmQueuedAt: now } });
+      skip("changed");
+      continue;
+    }
     used.add(r.id).add(k.id);
     if (fix.kind === "move") { used.add(fix.target); rep.move++; } else rep.meta++;
     if (c.giveKeyTo) rep.swap++;
@@ -569,6 +574,8 @@ export async function repairWrongNumberFiles(db: Db, o: RepairOptions): Promise<
           simKey: w.simKey, simSlot: w.simSlot, simCarrier: w.simCarrier, status: "NO_RECORDING",
           originalSha256: createHash("sha256").update(`calllog:${w.callLogKey}`).digest("hex"),
           callLogKey: w.callLogKey, logType: w.logType,
+          // The real call to this number: its Zoho log was deleted above (it carried the other call's recording).
+          crmQueuedAt: now,
         },
       });
       await tx.$executeRaw`UPDATE activities SET call_id = ${back.id}::uuid WHERE call_id = ${w.id}::uuid`;
@@ -590,7 +597,12 @@ export async function repairWrongNumberFiles(db: Db, o: RepairOptions): Promise<
       });
       return true;
     });
-    if (!done) { skip("changed"); continue; }
+    if (!done) {
+      // Its Zoho log may already be deleted above: queue it again so the call isn't left out of Zoho.
+      if (w.crmCallId || w.crmNoteId) await db.call.updateMany({ where: { id: w.id }, data: { crmStatus: null, crmSyncedAt: null, crmAttempts: 0, crmNextAttemptAt: null, crmQueuedAt: now } });
+      skip("changed");
+      continue;
+    }
     rep.fixed++;
     if (rep.samples.length < 20) {
       const after = await db.call.findUnique({ where: { id: w.id } });
