@@ -160,6 +160,8 @@ function FollowUpPick({ contact }: { contact: Contact }) {
       setPicking(false);
       void qc.invalidateQueries({ queryKey: ["contact", contact.id] });
       void qc.invalidateQueries({ queryKey: ["contacts"] });
+      void qc.invalidateQueries({ queryKey: ["followups-today"] });
+      void qc.invalidateQueries({ queryKey: ["me-today"] });
     },
   });
   const fu = contact.nextFollowUpAt;
