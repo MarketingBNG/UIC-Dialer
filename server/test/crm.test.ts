@@ -340,6 +340,41 @@ describe("CrmSync", () => {
     await t.db.call.deleteMany({ where: { id: { in: [dialed.id, native.id, waiting.id, stale.id, old.id, tooOld.id] } } });
   });
 
+  it("sends recent missed calls to Zoho as Missed (never creating a Lead), unless switched off", async () => {
+    const mk = (phone: string, minsAgo = 1) =>
+      t.db.call.create({
+        data: {
+          id: randomUUID(), userId, phoneE164: phone, direction: "MISSED", startedAt: new Date(Date.now() - minsAgo * 60_000),
+          durationS: 0, status: "NO_RECORDING", originalSha256: sha256(randomBytes(8)),
+        },
+      });
+    const known = await mk("+919833333333");
+    const unknown = await mk("+919844444444");
+    const old = await mk("+919855555555", 3 * 24 * 60);
+    sync = new CrmSync(t.db, client(f), { publicUrl: "https://rec.example.com", summarizeEnabled: false, createUnknownLeads: true });
+    const ready = await sync.candidates(1_000_000);
+    expect(ready).toEqual(expect.arrayContaining([known.id, unknown.id]));
+    expect(ready).not.toContain(old.id);
+
+    f.leads = [{ id: "lead-m" }];
+    expect((await sync.syncCall(known.id)).status).toBe("SYNCED");
+    const rec = f.writes("/Calls")[0]!.body.data[0];
+    expect(rec).toMatchObject({ Subject: "Missed call by Rep One", Call_Type: "Missed", Call_Duration: "00:00", What_Id: { id: "lead-m" } });
+    expect(rec.Outgoing_Call_Status).toBeUndefined();
+    expect(rec.Voice_Recording__s).toBeUndefined();
+    expect(rec.Description).toBe(`Call details: https://rec.example.com/calls/${known.id}`);
+
+    // Not in Zoho: skipped even with "create a Lead for unknown numbers" on.
+    f.leads = [];
+    expect((await sync.syncCall(unknown.id)).status).toBe("NO_MATCH");
+    expect(f.writes("/Leads")).toHaveLength(0);
+
+    const again = await mk("+919866666666");
+    const off = new CrmSync(t.db, client(f), { publicUrl: "https://x", summarizeEnabled: false, createUnknownLeads: false, syncMissedCalls: false });
+    expect(await off.candidates(1_000_000)).not.toContain(again.id);
+    await t.db.call.deleteMany({ where: { id: { in: [known.id, unknown.id, old.id, again.id] } } });
+  });
+
   it("stores errors with backoff and retries later", async () => {
     f.contacts = [{ id: "c1" }];
     const call = await newCall();

@@ -80,6 +80,8 @@ export interface CrmLiveOptions {
   fillCallFields?: boolean;
   /** Callbacks both ways with Zoho scheduled Calls (default on; Settings > Zoho CRM). */
   syncFollowUps?: boolean;
+  /** Missed calls from the phone's call log go to Zoho as Missed Calls (default on; Settings > Zoho CRM). */
+  syncMissedCalls?: boolean;
 }
 
 export interface CrmSyncOptions extends CrmLiveOptions {
@@ -304,6 +306,14 @@ export class CrmSync {
           OR c."crm_status" = 'ERROR'
           -- Logged before its recording arrived (and not transcribed, e.g. too short): add the recording link.
           OR (c."crm_status" = 'SYNCED' AND c."uploaded_at" > c."crm_synced_at"))
+      ) OR (
+        -- Missed calls (phone call log, no recording) from the last 48 h: the Zoho CRM phone app logged these, so it can
+        -- be switched off without losing them. Only numbers already in Zoho (no new Lead for a missed call).
+        ${this.cur.syncMissedCalls !== false} AND c."direction" = 'MISSED' AND c."status" = 'NO_RECORDING'
+        AND (
+          c."crm_queued_at" IS NOT NULL
+          OR (c."crm_status" IS NULL AND c."started_at" >= ${recent})
+          OR c."crm_status" = 'ERROR')
       ))`;
   }
 
@@ -429,7 +439,8 @@ export class CrmSync {
         await this.nameContact(call.phoneE164, m.module, m.record).catch(() => {});
         return { module: m.module, id: m.record.id, account: m.module === "Contacts" ? accountOf(m.record) : null };
       }
-      if (phone && this.cur.createUnknownLeads) { // Settings > Zoho CRM; off: unknown numbers are "not in Zoho"
+      // Settings > Zoho CRM; off: unknown numbers are "not in Zoho". Never for a missed call (spam, personal numbers).
+      if (phone && this.cur.createUnknownLeads && call.direction !== "MISSED") {
         const name = call.contactName?.trim() || phone;
         const id = await this.client.create("Leads", { Last_Name: name, Phone: call.phoneE164 ?? phone, Lead_Source: LEAD_SOURCE });
         // Saved before anything else can fail, so a retry reuses this Lead instead of creating another.
@@ -464,7 +475,7 @@ export class CrmSync {
         Call_Start_Time: zohoDateTime(call.startedAt),
         Call_Duration: zohoDuration(call.durationS, missed),
         // The UIC call link also identifies the Call by hand (see the crash-window note below).
-        Description: [outcome?.text, t?.summary, `Recording and transcript: ${link}`].filter(Boolean).join("\n\n"),
+        Description: [outcome?.text, t?.summary, missed ? `Call details: ${link}` : `Recording and transcript: ${link}`].filter(Boolean).join("\n\n"),
         ...(owner ? { Owner: { id: owner } } : {}),
         // A Contact goes in Who_Id, with its Account (when known) in What_Id; a Lead goes in What_Id.
         ...(mod === "Contacts"
@@ -827,7 +838,8 @@ export class CrmSync {
         Subject: `Call scheduled with ${name}`.slice(0, 255),
         Call_Type: "Outbound",
         ...when,
-        Description: "Follow-up set in the UIC Dialer.",
+        // Zoho shows a scheduled call's note as Call Agenda; Description stays empty on scheduled calls.
+        Call_Agenda: "Follow-up set in the UIC Dialer.",
         ...(owner ? { Owner: { id: owner } } : {}),
         ...(rec.module === "Contacts" ? { Who_Id: { id: rec.id } } : { What_Id: { id: rec.id }, $se_module: rec.module }),
       });
@@ -1145,5 +1157,6 @@ export async function crmLiveFromSettings(db: Db, config: Config): Promise<CrmLi
     summaryWaitMin: crm.summaryWaitMin,
     fillCallFields: crm.fillCallFields,
     syncFollowUps: crm.syncFollowUps,
+    syncMissedCalls: crm.syncMissedCalls,
   };
 }

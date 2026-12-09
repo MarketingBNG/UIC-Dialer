@@ -16,6 +16,8 @@ export const CrmSettings = z.object({
   // Callbacks both ways: dialer follow-ups become Zoho scheduled Calls ("Call scheduled with X"), and Zoho scheduled
   // Calls show in the rep's Today day view.
   syncFollowUps: z.boolean(),
+  // Missed calls from the phone's call log (last 48 h) go to Zoho as Missed Calls on the matching Lead / Contact.
+  syncMissedCalls: z.boolean(),
 });
 export type CrmSettings = z.infer<typeof CrmSettings>;
 
@@ -26,6 +28,7 @@ export const defaultsCrm = (env: Pick<Config, "ZOHO_CREATE_UNKNOWN_LEADS">): Crm
   fillNamesFromZoho: true,
   fillCallFields: true,
   syncFollowUps: true,
+  syncMissedCalls: true,
 });
 
 export const getCrmSettings = (db: Tx, env: Pick<Config, "ZOHO_CREATE_UNKNOWN_LEADS">, opts?: GetOpts) =>

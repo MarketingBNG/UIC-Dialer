@@ -302,6 +302,7 @@ describe("Zoho Call fields, Contact accounts and Sales OS leads", () => {
     expect(created.body.data[0]).toMatchObject({
       Call_Type: "Outbound",
       Outgoing_Call_Status: "Scheduled",
+      Call_Agenda: "Follow-up set in the UIC Dialer.",
       Call_Start_Time: zohoDateTime(at),
       Owner: { id: "zu-rep" },
       What_Id: { id: "L-fu" },

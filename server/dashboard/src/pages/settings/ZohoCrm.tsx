@@ -73,6 +73,7 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
     fillNamesFromZoho: initial.fillNamesFromZoho,
     fillCallFields: initial.fillCallFields,
     syncFollowUps: initial.syncFollowUps,
+    syncMissedCalls: initial.syncMissedCalls,
   });
   const save = useSaveGroup("crm");
   const invalid = rangeError([
@@ -110,6 +111,12 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
           hint="A follow-up a rep sets in the dialer becomes a scheduled call in Zoho (moved or cancelled with it), and calls reps schedule in Zoho show in their Today day view."
           checked={v.syncFollowUps}
           onChange={(x) => set("syncFollowUps", x)}
+        />
+        <SwitchRow
+          label="Send missed calls to Zoho"
+          hint="Missed calls on reps' phones (last 48 hours) are logged in Zoho on the matching Lead or Contact, so call logging in the Zoho CRM phone app can be turned off. Numbers not in Zoho are skipped (a missed call never creates a Lead)."
+          checked={v.syncMissedCalls}
+          onChange={(x) => set("syncMissedCalls", x)}
         />
         <NumberField
           label="Wait before sending dialer calls to Zoho"
