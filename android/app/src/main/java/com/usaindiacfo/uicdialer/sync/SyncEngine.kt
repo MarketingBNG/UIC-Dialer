@@ -72,7 +72,10 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
         // keeps the file's first time, so it looked settled mid-call: it was sent before its call-log entry existed
         // and again with a new hash once finished (two rows, the call shown as "No recording"). Recent files wait
         // until no call is in progress; the file's own modified time counts too. The 45 s recheck picks them up.
-        val inCall = runCatching { context.getSystemService(android.telecom.TelecomManager::class.java)?.isInCall == true }.getOrDefault(false)
+        val canReadCalls = context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val inCall = canReadCalls &&
+            runCatching { context.getSystemService(android.telecom.TelecomManager::class.java)?.isInCall == true }.getOrDefault(false)
         val (fresh, ready) = found.partition { f ->
             val changed = maxOf(f.dateModified, f.path?.let { p -> runCatching { java.io.File(p).lastModified() }.getOrNull() } ?: 0L)
             now - changed < SETTLE_MS || (inCall && now - f.dateModified < IN_CALL_HOLD_MS)

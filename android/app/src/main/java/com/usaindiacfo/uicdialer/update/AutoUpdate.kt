@@ -106,7 +106,10 @@ object AutoUpdate {
         val pi = context.packageManager.packageInstaller
         // One install at a time. The background check and the Update button each used to start their own, and every
         // one put its own Play Protect box on screen, so the box came back after "Install anyway".
-        if (installInProgress(pi.mySessions.map { Triple(it.isCommitted, it.isActive, it.updatedMillis) }, System.currentTimeMillis())) {
+        // isCommitted and updatedMillis exist from Android 10 only (they crashed the install on Android 8 and 9);
+        // older phones skip this check, as before it was added.
+        val sessions = if (Build.VERSION.SDK_INT >= 29) pi.mySessions.map { Triple(it.isCommitted, it.isActive, it.updatedMillis) } else emptyList()
+        if (installInProgress(sessions, System.currentTimeMillis())) {
             // In the background: leave the running install alone. From the button: the person is asking now, and the
             // earlier install may be waiting on a prompt they never saw (the button then did nothing for 10 minutes),
             // so drop it and start again with the prompt in front of them.
