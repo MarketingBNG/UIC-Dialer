@@ -309,9 +309,8 @@ describe("settings applied", () => {
     expect(r.json().callbackDefaultHour).toBe(8);
     const row = await t.db.setting.findUniqueOrThrow({ where: { id: 1 } });
     expect(row.deviceConfig).not.toHaveProperty("callbackDefaultHour");
-    // An empty folder list (or only blank lines) is refused: phones would find no recordings.
-    expect((await put("/api/settings/device-config", { ...old, recorderFolders: [] })).statusCode).toBe(400);
-    expect((await put("/api/settings/device-config", { ...old, recorderFolders: ["  ", ""] })).statusCode).toBe(400);
+    // Blank lines are dropped; an empty list stays allowed (phones fall back to their built-in folders).
+    expect((await put("/api/settings/device-config", { ...old, recorderFolders: ["  ", ""] })).json().recorderFolders).toEqual([]);
     const trimmed = await put("/api/settings/device-config", { ...old, recorderFolders: [" Recordings/Call ", "", "Recordings/Call"] });
     expect(trimmed.json().recorderFolders).toEqual(["Recordings/Call"]);
     await t.db.setting.update({ where: { id: 1 }, data: { deviceConfig: DEFAULT_DEVICE_CONFIG } });
