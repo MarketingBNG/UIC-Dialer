@@ -208,6 +208,25 @@ export class ZohoClient {
     return r?.data ?? [];
   }
 
+  /**
+   * Calls matching a search criteria string, e.g. ((Created_By:equals:<id>)and(Call_Start_Time:between:<a>,<b>)).
+   * Covered by the Calls module scope (no COQL scope needed). 204 = none.
+   */
+  async searchCalls(criteria: string, fields: string[], perPage = 20): Promise<ZohoRecord[]> {
+    const r = await this.request<{ data?: ZohoRecord[] }>(
+      "GET",
+      `Calls/search?criteria=${encodeURIComponent(criteria)}&fields=${fields.join(",")}&per_page=${perPage}`,
+    );
+    return r?.data ?? [];
+  }
+
+  /** Records by id (up to 100), with only the given fields. Missing ids are simply absent. */
+  async byIds(module: ZohoModule, ids: string[], fields: string[]): Promise<ZohoRecord[]> {
+    if (ids.length === 0) return [];
+    const r = await this.request<{ data?: ZohoRecord[] }>("GET", `${module}?ids=${ids.slice(0, 100).join(",")}&fields=${fields.join(",")}`);
+    return r?.data ?? [];
+  }
+
   /** Every record of a module, 200 at a time (page_token after the first 2,000), with only the given fields. */
   async *allRecords(module: ZohoModule, fields: string[]): AsyncGenerator<ZohoRecord[]> {
     let token: string | undefined;

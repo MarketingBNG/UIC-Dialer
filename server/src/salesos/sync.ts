@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Deps } from "../context.js";
+import type { AlertSender } from "../alerts/cliq.js";
 import { Prisma, type LeadSource } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
 import { assignLead, leadTokenHash } from "../leads/assign.js";
@@ -191,6 +192,20 @@ export async function salesOsSource(deps: Deps): Promise<LeadSource> {
   }
 }
 
+const when = (s: string | undefined): Date | null => {
+  const d = s ? new Date(s) : null;
+  return d && !Number.isNaN(d.getTime()) ? d : null;
+};
+
+/** Sales OS's own clock for an open lead: given to the rep, call by, taken away at (null: Sales OS didn't say). */
+export function deadlines(a: Pick<SalesOsAssignment, "assignedAt" | "slaDueAt" | "reassignAt">) {
+  return { assignedAt: when(a.assignedAt), slaDueAt: when(a.slaDueAt), reassignAt: when(a.reassignAt) };
+}
+
+type Times = ReturnType<typeof deadlines>;
+const sameTimes = (p: Times, t: Times) =>
+  (["assignedAt", "slaDueAt", "reassignAt"] as const).every((k) => (p[k]?.getTime() ?? null) === (t[k]?.getTime() ?? null));
+
 /** Open Sales OS leads of matched reps become dialer contacts + a "New lead" task + the research note. */
 async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssignment[], reps: RepMatch[], now: Date, limits = new PersonLimits()) {
   const out = { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
@@ -201,12 +216,15 @@ async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssig
   const source = await salesOsSource(deps);
   const prior = await deps.db.leadEvent.findMany({
     where: { sourceId: source.id, externalId: { in: mine.map((a) => a.leadId) } },
-    select: { id: true, externalId: true, status: true, createdAt: true, assignedToId: true, contactId: true },
+    select: { id: true, externalId: true, status: true, createdAt: true, assignedToId: true, contactId: true, assignedAt: true, slaDueAt: true, reassignAt: true },
   });
   const seen = new Map(prior.map((p) => [p.externalId!, p]));
   let fetched = 0;
   for (const a of mine) {
     const p = seen.get(a.leadId);
+    // Sales OS's clock for this lead (a moved lead gets new times): kept current on the filed event.
+    const times = deadlines(a);
+    if (p && p.status !== "INVALID" && !sameTimes(p, times)) await deps.db.leadEvent.update({ where: { id: p.id }, data: times });
     if (p && p.status !== "INVALID") {
       // Sales OS gave the (still uncalled) lead to another rep: follow it, unless the number belongs to someone else.
       const to = repUser.get(a.rep!)!;
@@ -258,13 +276,14 @@ async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssig
     }
     const name = [d.lead.firstName, d.lead.lastName].filter((x) => x?.trim()).join(" ") || a.leadName || null;
     try {
-      await assignLead(
+      const r = await assignLead(
         deps,
         source,
         { phoneE164, name, company: d.lead.company || a.company || null, note: researchNote(a, d), externalId: a.leadId },
         payload,
         repUser.get(a.rep!)!,
       );
+      await deps.db.leadEvent.update({ where: { id: r.leadId }, data: times });
       out.imported++;
     } catch (e) {
       // Another pass (or server) filed it at the same moment.
@@ -284,7 +303,8 @@ async function moveLead(deps: Deps, eventId: string, contactId: string, from: st
     const { count } = await tx.contact.updateMany({ where: { id: contactId, OR: [{ ownerId: from }, { ownerId: null }] }, data: { ownerId: to } });
     if (count === 0) return false;
     await tx.followUpTask.updateMany({ where: { leadEventId: eventId, state: "OPEN" }, data: { userId: to } });
-    await tx.leadEvent.update({ where: { id: eventId }, data: { assignedToId: to, status: "ASSIGNED" } });
+    // A new rep: the manager alert may go out again for them.
+    await tx.leadEvent.update({ where: { id: eventId }, data: { assignedToId: to, status: "ASSIGNED", slaAlertedAt: null } });
     return true;
   });
 }
@@ -451,6 +471,68 @@ export interface SalesOsCallback {
 
 export type ClientFactory = (s: { baseUrl: string; apiKey: string }) => SalesOsClient;
 
+/** Leads older than this (filed by the dialer) are never alerted on: no burst for old leads after a deploy. */
+const ALERT_LOOKBACK_MS = 2 * DAY_MS;
+/** With no reassign time, the alert at the call-by time is still sent up to this late (then it is stale). */
+const ALERT_LATE_MS = 2 * 3600_000;
+
+const istClock = (d: Date) =>
+  d.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true });
+
+/** When the manager alert for this lead is due: N minutes before Sales OS takes it away, else at its call-by time. */
+export function leadAlertAt(e: { slaDueAt: Date | null; reassignAt: Date | null }, minBefore: number): Date | null {
+  if (e.reassignAt) return new Date(e.reassignAt.getTime() - minBefore * 60_000);
+  return e.slaDueAt;
+}
+
+/**
+ * Speed-to-lead manager alert (Settings > Sales OS): a Sales OS lead the dialer filed for a rep whose "New lead" task is
+ * still open (no call yet) gets one Cliq message when its alert time comes. One per lead and rep (sla_alerted_at,
+ * claimed before sending; put back if the channel refuses, so the next tick retries).
+ */
+export async function leadAlerts(deps: Deps, send: AlertSender, s: SalesOsSettings, now = new Date()): Promise<number> {
+  if (!s.leadManagerAlert) return 0;
+  const source = await deps.db.leadSource.findUnique({ where: { name: SALES_OS_SOURCE }, select: { id: true } });
+  if (!source) return 0;
+  const rows = await deps.db.leadEvent.findMany({
+    where: {
+      sourceId: source.id,
+      status: "ASSIGNED",
+      slaAlertedAt: null,
+      createdAt: { gte: new Date(now.getTime() - ALERT_LOOKBACK_MS) },
+      OR: [{ reassignAt: { not: null } }, { slaDueAt: { not: null } }],
+      task: { state: "OPEN" },
+    },
+    select: {
+      id: true,
+      slaDueAt: true,
+      reassignAt: true,
+      contact: { select: { name: true, company: true } },
+      assignedTo: { select: { name: true, email: true, manager: { select: { name: true, email: true } } } },
+    },
+    take: 100,
+  });
+  let sent = 0;
+  for (const e of rows) {
+    const at = leadAlertAt(e, s.leadAlertMinBefore);
+    if (!at || at > now) continue;
+    // Already taken away, or long past its call-by time: too late to help.
+    if (e.reassignAt ? e.reassignAt <= now : now.getTime() - at.getTime() > ALERT_LATE_MS) continue;
+    const { count } = await deps.db.leadEvent.updateMany({ where: { id: e.id, slaAlertedAt: null }, data: { slaAlertedAt: now } });
+    if (count !== 1) continue;
+    const lead = [e.contact?.name ?? "A new lead", e.contact?.company ? `(${e.contact.company})` : ""].filter(Boolean).join(" ");
+    const rep = e.assignedTo?.name ?? e.assignedTo?.email ?? "the rep";
+    const mgr = e.assignedTo?.manager ? ` Manager: ${e.assignedTo.manager.name ?? e.assignedTo.manager.email}.` : "";
+    const when = e.reassignAt
+      ? `Sales OS takes it away at ${istClock(e.reassignAt)} (in ${Math.max(0, Math.round((e.reassignAt.getTime() - now.getTime()) / 60_000))} min).`
+      : `It was due to be called by ${istClock(e.slaDueAt!)}.`;
+    const ok = await send(`Sales OS lead not called yet: ${lead}, given to ${rep}. ${when}${mgr}`);
+    if (ok) sent++;
+    else await deps.db.leadEvent.updateMany({ where: { id: e.id, slaAlertedAt: now }, data: { slaAlertedAt: null } });
+  }
+  return sent;
+}
+
 /**
  * Sales OS sync, one pass at a time (single server instance, like the CRM loop). Ticks every minute and runs when
  * Settings > Sales OS is on, set up, and syncEveryMin has passed since the last run (or a run is asked for).
@@ -467,7 +549,7 @@ export class SalesOsLoop {
 
   constructor(
     private readonly deps: Deps,
-    private readonly opts: { clientFor?: ClientFactory; onError?: (err: unknown) => void } = {},
+    private readonly opts: { clientFor?: ClientFactory; onError?: (err: unknown) => void; alert?: AlertSender } = {},
   ) {}
 
   /** The Sales OS client for these settings (tests pass a fake through clientFor). */
@@ -632,6 +714,7 @@ export class SalesOsLoop {
     } else {
       await this.sendOnce();
     }
+    if (this.opts.alert) await leadAlerts(this.deps, this.opts.alert, s).catch((e: unknown) => this.opts.onError?.(e));
   }
 
   /** Ticks every 20 s: calls and outcomes go out at once; leads come in every syncEveryMin. */

@@ -50,7 +50,7 @@ export function DayView() {
       {salesOs.state === "waiting" && <p className="text-sm text-muted-foreground">Sales OS callbacks show here after the next sync (within a minute).</p>}
       {items.length === 0 && (
         <EmptyState icon={<CalendarDays />} title="Nothing booked today">
-          Follow-ups, missed calls, new leads and Sales OS callbacks for today show up here.
+          Follow-ups, missed calls, new leads, and Sales OS and Zoho callbacks for today show up here.
         </EmptyState>
       )}
       {overdue.length > 0 && (
@@ -119,8 +119,18 @@ function NowLine({ now }: { now: number }) {
   );
 }
 
+/** "Call within 4 min" / "Call-by time passed 6 min ago" for a new Sales OS lead (minutes, rounded). */
+export function leadClock(item: DayItem, now: number): { text: string; late: boolean } | null {
+  if (item.kind !== "NEW_LEAD" || !item.slaDueAt) return null;
+  const due = Date.parse(item.slaDueAt);
+  const min = Math.round(Math.abs(due - now) / 60_000);
+  const away = item.reassignAt && Date.parse(item.reassignAt) > now ? ` · Sales OS reassigns at ${timeFmt.format(new Date(item.reassignAt))}` : "";
+  return due > now ? { text: `Call within ${min} min${away}`, late: false } : { text: `Call-by time passed ${min} min ago${away}`, late: true };
+}
+
 function Label({ item }: { item: DayItem }) {
   if (item.kind === "SALES_OS_CALLBACK") return <Pill tone="info">Sales OS callback{item.tier ? ` · Tier ${item.tier}` : ""}</Pill>;
+  if (item.kind === "ZOHO_CALLBACK") return <Pill tone={item.overdue ? "danger" : "info"}>{item.overdue ? "Overdue · " : ""}Zoho callback</Pill>;
   if (item.overdue && item.kind !== "MISSED_CALL") return <Pill tone="danger">Overdue</Pill>;
   if (item.kind === "MISSED_CALL") return <Pill tone="warning">Missed call</Pill>;
   if (item.kind === "NEW_LEAD") return <Pill tone="success">New lead</Pill>;
@@ -130,6 +140,7 @@ function Label({ item }: { item: DayItem }) {
 function DayCard({ item, when, late }: { item: DayItem; when: string; late?: boolean }) {
   const dialer = useDialer();
   const label = item.name || item.phoneE164 || "Unknown";
+  const clock = leadClock(item, Date.now());
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-card px-3 py-2">
       <div className="w-full whitespace-nowrap text-sm font-medium tabular-nums sm:w-auto sm:min-w-20 sm:shrink-0">{when}</div>
@@ -141,6 +152,8 @@ function DayCard({ item, when, late }: { item: DayItem; when: string; late?: boo
         </div>
         {item.company && <div className="truncate text-sm text-muted-foreground">{item.company}</div>}
         {item.kind === "SALES_OS_CALLBACK" && !item.phoneE164 && <div className="text-sm text-muted-foreground">Not in the dialer yet: call it from Sales OS.</div>}
+        {item.kind === "ZOHO_CALLBACK" && !item.phoneE164 && <div className="text-sm text-muted-foreground">No number on the Zoho record: call it from Zoho.</div>}
+        {clock && <div className={`text-sm font-medium ${clock.late ? "text-danger-text" : "text-warning-text"}`}>{clock.text}</div>}
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {item.kind === "SALES_OS_CALLBACK" && <CallbackActions item={item} label={label} />}

@@ -7,6 +7,7 @@ import { istKey } from "../activity/stats.js";
 import type { Config } from "../config.js";
 import type { Db } from "../db.js";
 import { numberKey } from "../privacy/clientNumbers.js";
+import { toE164 } from "../phone.js";
 import { type AlertSender, resolveAlert, sendAlert } from "../alerts/cliq.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { getLeadSettings } from "../leads/tags.js";
@@ -23,8 +24,12 @@ export const CRM_RECENT_MS = 48 * 60 * MIN;
 /** Default: with summaries on, wait this long after the transcript for the summary (Settings > Zoho CRM). */
 export const CRM_SUMMARY_WAIT_MS = 30 * MIN;
 export const CRM_MAX_ATTEMPTS = 8;
-/** Default: a dialer call still waiting for its recording is logged without it after this long (Settings > Zoho CRM). */
-export const CRM_DIALER_SETTLE_MS = 2 * 60 * MIN;
+/**
+ * Default: a dialer call still waiting for its recording is logged without it after this long (Settings > Zoho CRM),
+ * and updated when the recording / transcript arrives. 15 min: managers see calls in Zoho soon, and the Zoho CRM phone
+ * app has (in ~95% of cases) logged its own copy by then, which the dialer then updates instead of adding a second.
+ */
+export const CRM_DIALER_SETTLE_MS = 15 * MIN;
 export const CRM_BATCH = 20;
 export const CRM_BACKFILL_DAYS = 30;
 /** How long a claimed call stays locked to this server (a crashed server frees it after this). */
@@ -39,6 +44,21 @@ export const CRM_ALERT_KEY = "zoho-crm-sync";
 export const CRM_FIELDS_PER_TICK = 5;
 /** alert_states row: resolved_at = the cutoff (calls synced before it are filled once). */
 export const CRM_FIELDS_BACKFILL_KEY = "backfill:zoho-call-fields-v1";
+/** Dialer follow-ups sent to Zoho as scheduled Calls per pass (one Zoho write each, plus a phone search the first time). */
+export const CRM_FOLLOW_UPS_PER_TICK = 10;
+/** Zoho scheduled Calls (the reps' callbacks set in Zoho) are read this often, for this window around now. */
+export const ZOHO_CALLBACKS_EVERY_MS = 3 * MIN;
+const ZOHO_CALLBACK_BACK_MS = 2 * 24 * 60 * MIN;
+const ZOHO_CALLBACK_AHEAD_MS = 2 * 24 * 60 * MIN;
+
+/** A callback a rep scheduled in Zoho ("Call scheduled with X"), for the Today day view. */
+export interface ZohoCallback {
+  id: string;
+  dueAt: Date;
+  name: string | null;
+  /** The linked Zoho Lead / Contact's number (null: none on the record). */
+  phoneE164: string | null;
+}
 const USERS_TTL_MS = 60 * MIN;
 /** Zoho does not publish a Note_Content limit; stay well under the 32k long-text size. */
 export const NOTE_MAX_CHARS = 30_000;
@@ -56,6 +76,8 @@ export interface CrmLiveOptions {
   summaryWaitMin?: number;
   /** Call_Result + Voice_Recording__s on each Zoho Call (default on; Settings > Zoho CRM). */
   fillCallFields?: boolean;
+  /** Callbacks both ways with Zoho scheduled Calls (default on; Settings > Zoho CRM). */
+  syncFollowUps?: boolean;
 }
 
 export interface CrmSyncOptions extends CrmLiveOptions {
@@ -64,6 +86,8 @@ export interface CrmSyncOptions extends CrmLiveOptions {
   live?: () => Promise<CrmLiveOptions>;
   /** Zoho CRM web UI base, for record links. */
   crmWebUrl?: string;
+  /** Region for numbers read from Zoho without a country code (default IN). */
+  phoneRegion?: string;
   now?: () => Date;
 }
 
@@ -165,6 +189,19 @@ function accountOf(r: ZohoRecord): string | null {
 /** Zoho record ids are long numbers; anything else from Sales OS is not used as one. */
 const ZOHO_ID = /^\d{6,25}$/;
 
+/** The Zoho CRM phone app's copy of a call starts within this much of ours (seen: same second, or a few seconds off). */
+export const ZOHO_APP_MATCH_MS = 2 * MIN;
+
+/** Last 10 digits of the number in the last "(...)" of a Zoho app Subject ("Outgoing call to X (+919876543210)"). */
+function subjectNumber(subject: unknown): string | null {
+  const m = typeof subject === "string" ? /\(([^()]*)\)\s*$/.exec(subject) : null;
+  const key = m ? numberKey(m[1]!) : "";
+  return key.length >= 6 ? key : null;
+}
+
+/** Zoho datetime for a search criteria value (IST offset, no millis). */
+const criteriaTime = (d: Date) => zohoDateTime(d);
+
 /** Thrown out of a tick when Zoho is unusable for every call (auth, scopes, outage). */
 export class CrmGlobalError extends Error {}
 
@@ -262,7 +299,9 @@ export class CrmSync {
         AND (
           c."crm_queued_at" IS NOT NULL
           OR (c."crm_status" IS NULL AND c."started_at" >= ${dialerWindow})
-          OR c."crm_status" = 'ERROR')
+          OR c."crm_status" = 'ERROR'
+          -- Logged before its recording arrived (and not transcribed, e.g. too short): add the recording link.
+          OR (c."crm_status" = 'SYNCED' AND c."uploaded_at" > c."crm_synced_at"))
       ))`;
   }
 
@@ -439,9 +478,20 @@ export class CrmSync {
     // Crash window: if the server dies after Zoho creates the Call but before crm_call_id is saved below, the
     // retry creates a second Call. Accepted (rare; both carry the same UIC link in Description) rather than
     // searching Zoho before every create.
+    // First write: the rep's Zoho CRM phone app may already have logged this call ("Outgoing call to X"). Update that
+    // Call instead of adding a second one.
+    const app = !call.crmCallId && owner ? await this.zohoAppCall(call, owner).catch(() => null) : null;
+    const firstRecord = (mod: ZohoModule, id: string, acct: string | null) => {
+      const rec = callRecord(mod, id, acct);
+      if (!app) return rec;
+      // The app may have linked another record: clear its link so the Call carries only ours.
+      if (mod === "Contacts" && !acct && app.what && app.what !== id) rec["What_Id"] = null;
+      if (mod !== "Contacts" && app.who) rec["Who_Id"] = null;
+      return rec;
+    };
     let crmCallId: string;
     try {
-      crmCallId = await this.writeCall(call.crmCallId, callRecord(linked.module, linked.id, linked.account));
+      crmCallId = await this.writeCall(call.crmCallId ?? app?.id ?? null, firstRecord(linked.module, linked.id, linked.account));
     } catch (err) {
       if (!(err instanceof ZohoError && err.code === "INVALID_DATA" && ["Who_Id", "What_Id"].includes(String(err.details?.["api_name"])))) throw err;
       // The linked Contact / Lead was deleted or converted in Zoho: forget it so the retry matches again
@@ -451,7 +501,7 @@ export class CrmSync {
       if (!salesOsLead || stored) throw err;
       linked = await matchByPhone();
       if (!linked) return noMatch();
-      crmCallId = await this.writeCall(call.crmCallId, callRecord(linked.module, linked.id, linked.account));
+      crmCallId = await this.writeCall(call.crmCallId ?? app?.id ?? null, firstRecord(linked.module, linked.id, linked.account));
     }
     const module = linked.module;
     const record = linked;
@@ -499,6 +549,46 @@ export class CrmSync {
     return ev?.externalId && ZOHO_ID.test(ev.externalId) ? ev.externalId : null;
   }
 
+  /**
+   * The Call the rep's Zoho CRM phone app logged for this same call: created by the rep's Zoho user, same call type,
+   * starting within ZOHO_APP_MATCH_MS (closest wins; the number in its Subject breaks ties), and not already another
+   * dialer call's Zoho Call. what / who: the records the app linked it to.
+   */
+  private async zohoAppCall(
+    call: { id: string; startedAt: Date; direction: keyof typeof CALL_TYPE; phoneE164: string | null; phoneRaw: string | null },
+    ownerZohoId: string,
+  ): Promise<{ id: string; what: string | null; who: string | null } | null> {
+    const from = new Date(call.startedAt.getTime() - ZOHO_APP_MATCH_MS);
+    const to = new Date(call.startedAt.getTime() + ZOHO_APP_MATCH_MS);
+    const found = await this.client.searchCalls(
+      `((Created_By:equals:${ownerZohoId})and(Call_Start_Time:between:${criteriaTime(from)},${criteriaTime(to)}))`,
+      ["Subject", "Call_Start_Time", "Call_Type", "What_Id", "Who_Id"],
+    );
+    const type = CALL_TYPE[call.direction];
+    const key = numberKey(call.phoneE164 ?? call.phoneRaw ?? "");
+    const lookupId = (v: unknown) => (v && typeof v === "object" && typeof (v as { id?: unknown }).id === "string" ? (v as { id: string }).id : null);
+    const cands = found
+      .filter((r) => r["Call_Type"] === type && typeof r["Call_Start_Time"] === "string")
+      .map((r) => {
+        const num = subjectNumber(r["Subject"]);
+        return {
+          id: r.id,
+          what: lookupId(r["What_Id"]),
+          who: lookupId(r["Who_Id"]),
+          gap: Math.abs(Date.parse(r["Call_Start_Time"] as string) - call.startedAt.getTime()),
+          // Another number in the Subject: a different call.
+          sameNumber: num === null ? null : key.length >= 6 && num === key,
+        };
+      })
+      .filter((c) => c.gap <= ZOHO_APP_MATCH_MS && c.sameNumber !== false)
+      .sort((a, b) => Number(b.sameNumber === true) - Number(a.sameNumber === true) || a.gap - b.gap);
+    for (const c of cands) {
+      const taken = await this.db.call.findFirst({ where: { crmCallId: c.id, NOT: { id: call.id } }, select: { id: true } });
+      if (!taken) return { id: c.id, what: c.what, who: c.who };
+    }
+    return null;
+  }
+
   /** Updates an existing record; creates a new one only when Zoho says the old one no longer exists. */
   private async upsert(module: string, id: string | null, data: Record<string, unknown>): Promise<string> {
     if (id) {
@@ -519,7 +609,14 @@ export class CrmSync {
     await this.syncAll(ids);
     const room = Math.min(CRM_FIELDS_PER_TICK, CRM_BATCH - ids.length);
     const old = room > 0 ? await this.fillOldCalls(room) : 0;
-    return ids.length + old + (await this.contactTick());
+    const n = ids.length + old + (await this.contactTick()) + (await this.followUpTick());
+    // Zoho callbacks for the day view: refreshed every few minutes; a failure keeps the last list.
+    if (this.cur.syncFollowUps !== false && (!this.zohoScheduled || this.now().getTime() - this.zohoScheduled.at >= ZOHO_CALLBACKS_EVERY_MS)) {
+      await this.refreshZohoCallbacks().catch((e: unknown) => {
+        if (isGlobalError(e)) throw new CrmGlobalError((e instanceof Error ? e.message : String(e)).slice(0, 500));
+      });
+    }
+    return n;
   }
 
   /** Older-calls fill: rewrites up to `limit` Calls synced before it started (the Call only, not the Note). */
@@ -580,6 +677,163 @@ export class CrmSync {
 
   private async releaseContacts(ids: string[]) {
     if (ids.length) await this.db.contact.updateMany({ where: { id: { in: ids } }, data: { crmLockedUntil: null } });
+  }
+
+  // ---- Callbacks both ways with Zoho scheduled Calls ----
+
+  /** Last read of Zoho's scheduled Calls (the reps' own callbacks set in Zoho), by owner email (lower case). */
+  private zohoScheduled: { at: number; byEmail: Map<string, ZohoCallback[]> } | null = null;
+
+  /** The rep's Zoho callbacks as of the last read (null: never read, or the switch is off). */
+  zohoCallbacksFor(email: string): ZohoCallback[] | null {
+    if (this.cur.syncFollowUps === false || !this.zohoScheduled) return null;
+    return this.zohoScheduled.byEmail.get(email.toLowerCase()) ?? [];
+  }
+
+  /**
+   * Reads the reps' scheduled Zoho Calls ("Call scheduled with X", no duration yet) from 2 days back to 2 days ahead,
+   * with the linked record's phone. Calls the dialer itself scheduled (a contact's crm_follow_up_call_id) are left
+   * out: the dialer follow-up already shows.
+   */
+  async refreshZohoCallbacks(now = this.now()): Promise<void> {
+    const from = new Date(now.getTime() - ZOHO_CALLBACK_BACK_MS);
+    const to = new Date(now.getTime() + ZOHO_CALLBACK_AHEAD_MS);
+    const rows = (
+      await this.client.searchCalls(
+        `((Call_Start_Time:between:${criteriaTime(from)},${criteriaTime(to)})and(Subject:starts_with:Call scheduled))`,
+        ["Subject", "Call_Start_Time", "Call_Duration", "Owner", "What_Id", "Who_Id"],
+        200,
+      )
+    ).filter((r) => !r["Call_Duration"] && typeof r["Call_Start_Time"] === "string");
+    const ours = new Set(
+      (await this.db.contact.findMany({ where: { crmFollowUpCallId: { in: rows.map((r) => r.id) } }, select: { crmFollowUpCallId: true } })).map((c) => c.crmFollowUpCallId),
+    );
+    const link = (r: ZohoRecord) => {
+      const who = r["Who_Id"] as { id?: string; name?: string } | null;
+      const what = r["What_Id"] as { id?: string; name?: string } | null;
+      if (who?.id) return { module: "Contacts" as const, id: who.id, name: who.name ?? null };
+      if (what?.id && r["$se_module"] === "Leads") return { module: "Leads" as const, id: what.id, name: what.name ?? null };
+      return null;
+    };
+    const mine = rows.filter((r) => !ours.has(r.id));
+    const ids = { Leads: new Set<string>(), Contacts: new Set<string>() };
+    for (const r of mine) {
+      const l = link(r);
+      if (l) ids[l.module].add(l.id);
+    }
+    const phones = new Map<string, string>();
+    for (const module of ["Leads", "Contacts"] as const) {
+      for (const rec of await this.client.byIds(module, [...ids[module]], ["Phone", "Mobile"])) {
+        const p = [rec["Mobile"], rec["Phone"]].find((x): x is string => typeof x === "string" && !!x.trim());
+        const e164 = p ? toE164(p, this.o.phoneRegion ?? "IN") : null;
+        if (e164) phones.set(rec.id, e164);
+      }
+    }
+    const byEmail = new Map<string, ZohoCallback[]>();
+    for (const r of mine) {
+      const owner = (r["Owner"] as { email?: string } | null)?.email?.toLowerCase();
+      if (!owner) continue;
+      const l = link(r);
+      const list = byEmail.get(owner) ?? [];
+      list.push({
+        id: r.id,
+        dueAt: new Date(r["Call_Start_Time"] as string),
+        name: l?.name ?? String(r["Subject"]).replace(/^Call scheduled with\s*/i, "") ?? null,
+        phoneE164: l ? (phones.get(l.id) ?? null) : null,
+      });
+      byEmail.set(owner, list);
+    }
+    this.zohoScheduled = { at: now.getTime(), byEmail };
+  }
+
+  /**
+   * Dialer follow-ups to Zoho: a contact whose next follow-up changed gets a scheduled Call on its Zoho Lead / Contact
+   * (created, moved, or set to Cancelled when the follow-up is cleared). A few per pass. Not in Zoho, or refused: noted
+   * on the contact and not retried until the follow-up changes again. Auth / outage errors stop the pass (loop backoff).
+   */
+  async followUpTick(limit = CRM_FOLLOW_UPS_PER_TICK): Promise<number> {
+    if (this.cur.syncFollowUps === false) return 0;
+    const now = this.now();
+    const rows = await this.db.$queryRaw<{ id: string }[]>`
+      UPDATE "contacts" SET "crm_locked_until" = ${new Date(now.getTime() + CRM_LEASE_MS)}
+      WHERE "id" IN (
+        SELECT "id" FROM "contacts"
+        WHERE "owner_id" IS NOT NULL
+          AND "next_follow_up_at" IS DISTINCT FROM "crm_follow_up_at"
+          AND ("crm_follow_up_call_id" IS NOT NULL OR "next_follow_up_at" > ${now})
+          AND ("crm_locked_until" IS NULL OR "crm_locked_until" <= ${now})
+        ORDER BY "next_follow_up_at" ASC NULLS FIRST LIMIT ${limit}
+        FOR UPDATE SKIP LOCKED)
+      RETURNING "id"`;
+    const ids = rows.map((r) => r.id);
+    for (let i = 0; i < ids.length; i++) {
+      try {
+        await this.syncFollowUp(ids[i]!, now);
+      } catch (err) {
+        await this.releaseContacts(ids.slice(i));
+        if (isGlobalError(err)) throw new CrmGlobalError((err instanceof Error ? err.message : String(err)).slice(0, 500));
+        throw err;
+      }
+      await this.releaseContacts([ids[i]!]);
+    }
+    return ids.length;
+  }
+
+  private async syncFollowUp(contactId: string, now: Date): Promise<void> {
+    const c = await this.db.contact.findUnique({ where: { id: contactId }, include: { owner: { select: { email: true } } } });
+    if (!c) return;
+    const next = c.nextFollowUpAt;
+    const mark = (data: { crmFollowUpCallId?: string | null; crmFollowUpError?: string | null }) =>
+      this.db.contact.update({ where: { id: c.id }, data: { crmFollowUpAt: next, crmFollowUpError: null, ...data } });
+    try {
+      if (!next) {
+        // Cleared (done, or the outcome needs no follow-up): the Zoho one stops being a pending callback.
+        if (c.crmFollowUpCallId) {
+          await this.client.update("Calls", c.crmFollowUpCallId, { Outbound_Call_Status: "Cancelled" }).catch((e: unknown) => {
+            if (isGlobalError(e)) throw e; // refused (picklist) or gone: nothing more to do
+          });
+        }
+        await mark({ crmFollowUpCallId: null });
+        return;
+      }
+      const when = { Call_Start_Time: zohoDateTime(next), Outbound_Call_Status: "Scheduled" };
+      if (c.crmFollowUpCallId) {
+        try {
+          await this.client.update("Calls", c.crmFollowUpCallId, when);
+          await mark({});
+          return;
+        } catch (e) {
+          if (!isNotFound(e)) throw e; // deleted in Zoho: schedule a new one below
+        }
+      }
+      if (next <= now) {
+        await mark({ crmFollowUpCallId: null });
+        return;
+      }
+      let rec = c.crmRecordModule && c.crmRecordId ? { module: c.crmRecordModule as ZohoModule, id: c.crmRecordId } : null;
+      if (!rec) {
+        const m = await matchLeadFirst(this.client, c.phoneE164);
+        rec = m ? { module: m.module, id: m.record.id } : null;
+      }
+      if (!rec) {
+        await mark({ crmFollowUpCallId: null, crmFollowUpError: "Not in Zoho" });
+        return;
+      }
+      const owner = c.owner ? await this.ownerId(c.owner.email) : undefined;
+      const name = c.name?.trim() || c.phoneE164;
+      const id = await this.client.create("Calls", {
+        Subject: `Call scheduled with ${name}`.slice(0, 255),
+        Call_Type: "Outbound",
+        ...when,
+        Description: "Follow-up set in the UIC Dialer.",
+        ...(owner ? { Owner: { id: owner } } : {}),
+        ...(rec.module === "Contacts" ? { Who_Id: { id: rec.id } } : { What_Id: { id: rec.id }, $se_module: rec.module }),
+      });
+      await mark({ crmFollowUpCallId: id });
+    } catch (e) {
+      if (isGlobalError(e)) throw e;
+      await mark({ crmFollowUpError: (e instanceof Error ? e.message : String(e)).slice(0, 500) });
+    }
   }
 
   async contactTick(): Promise<number> {
@@ -874,6 +1128,7 @@ export function crmFromConfig(db: Db, config: Config, client: ZohoClient) {
     publicUrl: config.PUBLIC_URL,
     summarizeEnabled: config.SUMMARIZE_ENABLED,
     createUnknownLeads: config.ZOHO_CREATE_UNKNOWN_LEADS,
+    phoneRegion: config.DEFAULT_PHONE_REGION,
     live: () => crmLiveFromSettings(db, config),
   });
 }
@@ -887,5 +1142,6 @@ export async function crmLiveFromSettings(db: Db, config: Config): Promise<CrmLi
     dialerSettleMin: crm.dialerSettleMin,
     summaryWaitMin: crm.summaryWaitMin,
     fillCallFields: crm.fillCallFields,
+    syncFollowUps: crm.syncFollowUps,
   };
 }

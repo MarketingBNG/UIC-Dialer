@@ -72,6 +72,7 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
     summaryWaitMin: initial.summaryWaitMin,
     fillNamesFromZoho: initial.fillNamesFromZoho,
     fillCallFields: initial.fillCallFields,
+    syncFollowUps: initial.syncFollowUps,
   });
   const save = useSaveGroup("crm");
   const invalid = rangeError([
@@ -104,9 +105,15 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
           checked={v.fillCallFields}
           onChange={(x) => set("fillCallFields", x)}
         />
+        <SwitchRow
+          label="Share callbacks with Zoho"
+          hint="A follow-up a rep sets in the dialer becomes a scheduled call in Zoho (moved or cancelled with it), and calls reps schedule in Zoho show in their Today day view."
+          checked={v.syncFollowUps}
+          onChange={(x) => set("syncFollowUps", x)}
+        />
         <NumberField
           label="Wait before sending dialer calls to Zoho"
-          hint="Gives reps time to pick an outcome and add notes."
+          hint="Gives reps time to pick an outcome, and the Zoho CRM phone app time to log its own copy (the dialer then fills that one in instead of adding a second). The call is updated when the recording and summary arrive. Recommended: 15."
           suffix="minutes"
           min={0}
           max={1440}

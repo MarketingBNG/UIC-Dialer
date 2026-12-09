@@ -26,6 +26,9 @@ interface SalesOsView {
     importLeads: boolean;
     pushCalls: boolean;
     syncEveryMin: number;
+    leadReminder: boolean;
+    leadManagerAlert: boolean;
+    leadAlertMinBefore: number;
     webhookToken: { set: boolean; hint: string | null };
     /** The dialer's last try at setting itself as Sales OS's Dialer link (instant updates). */
     link: { at: string; ok: boolean; status: number; message: string } | null;
@@ -95,8 +98,10 @@ function Form({ view }: { view: SalesOsView }) {
   const [url, setUrl] = useState(s.baseUrl ?? "");
   const [key, setKey] = useState("");
   const [every, setEvery] = useState(s.syncEveryMin);
+  const [before, setBefore] = useState(s.leadAlertMinBefore);
   useEffect(() => setUrl(s.baseUrl ?? ""), [s.baseUrl]);
   useEffect(() => setEvery(s.syncEveryMin), [s.syncEveryMin]);
+  useEffect(() => setBefore(s.leadAlertMinBefore), [s.leadAlertMinBefore]);
   const ready = !!s.baseUrl && s.apiKey.set;
   // The last answer from Sales OS (key save or Check connection), shown under the key.
   const [last, setLast] = useState<Check | null>(null);
@@ -216,6 +221,33 @@ function Form({ view }: { view: SalesOsView }) {
           <NumberField label="Check Sales OS for new leads every" suffix="minutes" min={1} max={60} value={every} onChange={setEvery} />
           {every !== s.syncEveryMin && (
             <Button type="submit" size="sm" className="mb-3" disabled={save.isPending || every < 1 || every > 60}>
+              Save
+            </Button>
+          )}
+        </form>
+        <SwitchRow
+          label="Remind the rep when a new lead is due"
+          hint="New Sales OS leads show a countdown to Sales OS's call-by time in Today. If the lead still isn't called by then, the rep's phone alerts again."
+          disabled={save.isPending}
+          checked={s.leadReminder}
+          onChange={(v) => save.mutate({ leadReminder: v })}
+        />
+        <SwitchRow
+          label="Alert managers about new leads not called"
+          hint="One message in the Settings > Alerts Cliq channel per lead still not called, before Sales OS gives it to someone else (or at its call-by time when Sales OS sets no reassign time). It names the rep and their manager."
+          disabled={save.isPending}
+          checked={s.leadManagerAlert}
+          onChange={(v) => save.mutate({ leadManagerAlert: v })}
+        />
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (before !== s.leadAlertMinBefore && before >= 0 && before <= 240) save.mutate({ leadAlertMinBefore: before });
+          }}
+        >
+          <NumberField label="Alert this long before Sales OS takes the lead away" suffix="minutes" min={0} max={240} value={before} onChange={setBefore} />
+          {before !== s.leadAlertMinBefore && (
+            <Button type="submit" size="sm" className="mb-3" disabled={save.isPending || before < 0 || before > 240}>
               Save
             </Button>
           )}

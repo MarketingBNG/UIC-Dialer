@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { CRM_FIELDS_BACKFILL_KEY, CrmSync } from "../src/crm/sync.js";
+import { CRM_FIELDS_BACKFILL_KEY, CrmSync, zohoDateTime } from "../src/crm/sync.js";
+import { dayPlan } from "../src/activity/day.js";
+import { istDay } from "../src/activity/service.js";
 import { ZohoClient } from "../src/crm/zoho.js";
 import { salesOsSource } from "../src/salesos/sync.js";
 import type { Deps } from "../src/context.js";
@@ -13,6 +15,10 @@ interface FakeZoho {
   contacts: any[];
   leads: any[];
   users: any[];
+  /** Calls/search answers (the Zoho CRM phone app's own Calls). */
+  appCalls: any[];
+  /** GET Leads / Contacts ?ids= answers. */
+  records: any[];
   nextId: number;
   recordError: { path: string; code: string; apiName: string } | null;
   fetch: typeof fetch;
@@ -25,6 +31,8 @@ function fakeZoho() {
     contacts: [] as any[],
     leads: [] as any[],
     users: [] as any[],
+    appCalls: [] as any[],
+    records: [] as any[],
     nextId: 100,
     /** Per-record error for the next write to a path starting like this (e.g. "/Calls"). */
     recordError: null as { path: string; code: string; apiName: string } | null,
@@ -38,6 +46,12 @@ function fakeZoho() {
       if (path === "Contacts/search") return f.contacts.length ? Response.json({ data: f.contacts }) : new Response(null, { status: 204 });
       if (path === "Leads/search") return f.leads.length ? Response.json({ data: f.leads }) : new Response(null, { status: 204 });
       if (path === "users") return Response.json({ users: f.users, info: { more_records: false } });
+      if (path === "Calls/search") return f.appCalls.length ? Response.json({ data: f.appCalls }) : new Response(null, { status: 204 });
+      if (method === "GET" && (path === "Leads" || path === "Contacts")) {
+        const ids = (new URL(url).searchParams.get("ids") ?? "").split(",");
+        const data = f.records.filter((r) => ids.includes(r.id));
+        return data.length ? Response.json({ data }) : new Response(null, { status: 204 });
+      }
       if (method !== "GET" && f.recordError && new URL(url).pathname.startsWith(`/crm/v8${f.recordError.path}`)) {
         const e = f.recordError;
         f.recordError = null;
@@ -217,6 +231,129 @@ describe("Zoho Call fields, Contact accounts and Sales OS leads", () => {
       await t.db.alertState.delete({ where: { key: CRM_FIELDS_BACKFILL_KEY } });
       await t.db.call.update({ where: { id: call.id }, data: { startedAt: new Date() } });
     }
+  });
+
+  it("a call the Zoho CRM phone app already logged is filled in, not added a second time", async () => {
+    const email = (await t.db.user.findUniqueOrThrow({ where: { id: userId } })).email;
+    f.users = [{ id: "zu-rep", email }];
+    f.leads = [{ id: "L-app" }];
+    const phone = randomPhone();
+    const call = await newCall({ phone, outcome: "INTERESTED" });
+    const at = (ms: number) => new Date(call.startedAt.getTime() + ms).toISOString();
+    f.appCalls = [
+      // Another number at almost the same time: a different call.
+      { id: "app-other", Subject: "Outgoing call to Someone (+919000000001)", Call_Type: "Outbound", Call_Start_Time: at(1_000) },
+      // Inbound: not this call.
+      { id: "app-in", Subject: `Incoming call from X (${phone})`, Call_Type: "Inbound", Call_Start_Time: at(0) },
+      { id: "app-mine", Subject: `Outgoing call to Y (${phone.slice(3)})`, Call_Type: "Outbound", Call_Start_Time: at(20_000), Who_Id: { id: "C-app" } },
+    ];
+    expect((await sync().syncCall(call.id)).status).toBe("SYNCED");
+    expect(f.calls.some((c) => c.method === "POST" && new URL(c.url).pathname.endsWith("/Calls"))).toBe(false);
+    const put = f.writes("/Calls/app-mine");
+    expect(put).toHaveLength(1);
+    // Ours replaces the app's link (it had linked a Contact; the dialer matched the Lead).
+    expect(put[0]!.body.data[0]).toMatchObject({ What_Id: { id: "L-app" }, $se_module: "Leads", Who_Id: null, Call_Result: "Interested" });
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: call.id } })).crmCallId).toBe("app-mine");
+    const search = f.calls.find((c) => c.url.includes("/Calls/search"))!;
+    expect(decodeURIComponent(new URL(search.url).searchParams.get("criteria")!)).toContain("Created_By:equals:zu-rep");
+
+    // A second dialer call at the same moment can't take the same Zoho Call: it gets its own.
+    f.calls.length = 0;
+    const twin = await newCall({ phone });
+    await t.db.call.update({ where: { id: twin.id }, data: { startedAt: call.startedAt } });
+    f.appCalls = [f.appCalls[2]];
+    expect((await sync().syncCall(twin.id)).status).toBe("SYNCED");
+    expect(f.calls.some((c) => c.method === "POST" && new URL(c.url).pathname.endsWith("/Calls"))).toBe(true);
+    expect(f.writes("/Calls/app-mine")).toHaveLength(0);
+
+    // No app copy: the call is simply added.
+    f.calls.length = 0;
+    f.appCalls = [];
+    const third = await newCall();
+    expect((await sync().syncCall(third.id)).status).toBe("SYNCED");
+  });
+
+  it("a dialer call logged before its recording arrived is sent again once the recording is in (even untranscribed)", async () => {
+    const call = await newCall({ recording: false });
+    const synced = new Date(Date.now() - 3600_000);
+    await t.db.call.update({
+      where: { id: call.id },
+      data: { startedAt: new Date(Date.now() - 2 * 3600_000), crmStatus: "SYNCED", crmCallId: "zc-late", crmSyncedAt: synced },
+    });
+    expect(await sync().candidates(1_000_000)).not.toContain(call.id);
+    await t.db.call.update({ where: { id: call.id }, data: { status: "UPLOADED", filePath: `rec/${randomUUID()}.m4a`, uploadedAt: new Date() } });
+    expect(await sync().candidates(1_000_000)).toContain(call.id);
+    f.leads = [{ id: "L-late" }];
+    await t.db.call.update({ where: { id: call.id }, data: { crmRecordModule: "Leads", crmRecordId: "L-late" } });
+    expect((await sync().syncCall(call.id)).status).toBe("SYNCED");
+    expect(f.writes("/Calls/zc-late")[0]!.body.data[0].Voice_Recording__s).toBe(`https://rec.example.com/calls/${call.id}`);
+    expect(await sync().candidates(1_000_000)).not.toContain(call.id);
+  });
+
+  it("a dialer follow-up becomes a Zoho scheduled call: moved with it, cancelled when cleared", async () => {
+    const email = (await t.db.user.findUniqueOrThrow({ where: { id: userId } })).email;
+    f.users = [{ id: "zu-rep", email }];
+    const at = new Date(Date.now() + 3 * 3600_000);
+    const c = await t.db.contact.create({
+      data: { phoneE164: randomPhone(), name: "Meera Shah", ownerId: userId, nextFollowUpAt: at, crmRecordModule: "Leads", crmRecordId: "L-fu" },
+    });
+    await sync().followUpTick(500);
+    const created = f.calls.find((x) => x.method === "POST" && x.body?.data?.[0]?.Subject === "Call scheduled with Meera Shah")!;
+    expect(created.body.data[0]).toMatchObject({
+      Call_Type: "Outbound",
+      Outbound_Call_Status: "Scheduled",
+      Call_Start_Time: zohoDateTime(at),
+      Owner: { id: "zu-rep" },
+      What_Id: { id: "L-fu" },
+      $se_module: "Leads",
+    });
+    const id = (await t.db.contact.findUniqueOrThrow({ where: { id: c.id } })).crmFollowUpCallId!;
+    expect(id).toBeTruthy();
+
+    // Unchanged: nothing sent again. Moved: the same Zoho call moves.
+    f.calls.length = 0;
+    await sync().followUpTick(500);
+    expect(f.writes(`/Calls/${id}`)).toHaveLength(0);
+    const later = new Date(at.getTime() + 3600_000);
+    await t.db.contact.update({ where: { id: c.id }, data: { nextFollowUpAt: later } });
+    await sync().followUpTick(500);
+    expect(f.writes(`/Calls/${id}`)[0]!.body.data[0]).toMatchObject({ Call_Start_Time: zohoDateTime(later), Outbound_Call_Status: "Scheduled" });
+
+    // Cleared: the Zoho call is cancelled and forgotten.
+    await t.db.contact.update({ where: { id: c.id }, data: { nextFollowUpAt: null } });
+    await sync().followUpTick(500);
+    expect(f.writes(`/Calls/${id}`).at(-1)!.body.data[0]).toEqual({ Outbound_Call_Status: "Cancelled" });
+    expect(await t.db.contact.findUniqueOrThrow({ where: { id: c.id } })).toMatchObject({ crmFollowUpCallId: null, crmFollowUpAt: null });
+
+    // Switched off in Settings: nothing.
+    await t.db.contact.update({ where: { id: c.id }, data: { nextFollowUpAt: later } });
+    expect(await new CrmSync(t.db, client(f), { publicUrl: "https://x", summarizeEnabled: false, createUnknownLeads: false, syncFollowUps: false }).followUpTick(500)).toBe(0);
+    await t.db.contact.update({ where: { id: c.id }, data: { nextFollowUpAt: null } });
+  });
+
+  it("callbacks reps schedule in Zoho show in their day view, unless the dialer already has one for the number", async () => {
+    const email = (await t.db.user.findUniqueOrThrow({ where: { id: userId } })).email;
+    const now = new Date();
+    const { start, end } = istDay(now);
+    const due = new Date(Math.max(start.getTime() + 60_000, Math.min(now.getTime() + 60_000, end.getTime() - 60_000)));
+    const [p1, p2] = [randomPhone(), randomPhone()];
+    f.appCalls = [
+      { id: "zs1", Subject: "Call scheduled with Kiran", Call_Start_Time: due.toISOString(), Call_Duration: null, Owner: { email: email.toUpperCase() }, What_Id: { id: "L-k", name: "Kiran" }, $se_module: "Leads" },
+      { id: "zs2", Subject: "Call scheduled with Done", Call_Start_Time: due.toISOString(), Call_Duration: "01:10", Owner: { email }, What_Id: { id: "L-d" }, $se_module: "Leads" },
+      { id: "zs3", Subject: "Call scheduled with Dup", Call_Start_Time: due.toISOString(), Call_Duration: null, Owner: { email }, Who_Id: { id: "C-dup", name: "Dup" } },
+    ];
+    f.records = [{ id: "L-k", Mobile: p1 }, { id: "C-dup", Phone: p2 }];
+    // The dialer already has a follow-up today for the second number: it wins.
+    await t.db.contact.create({ data: { phoneE164: p2, ownerId: userId, nextFollowUpAt: due } });
+    const s = sync();
+    await s.refreshZohoCallbacks(now);
+    expect(s.zohoCallbacksFor(email)?.map((z) => z.id).sort()).toEqual(["zs1", "zs3"]);
+    const plan = await dayPlan({ db: t.db, config: t.config } as unknown as Deps, userId, now, null, (e) => s.zohoCallbacksFor(e));
+    const zoho = plan.items.filter((i) => i.kind === "ZOHO_CALLBACK");
+    expect(zoho).toEqual([expect.objectContaining({ key: "zoho:zs1", phoneE164: p1, name: "Kiran", dueAt: due })]);
+    // Switched off: none.
+    const off = new CrmSync(t.db, client(f), { publicUrl: "https://x", summarizeEnabled: false, createUnknownLeads: false, syncFollowUps: false });
+    expect(off.zohoCallbacksFor(email)).toBeNull();
   });
 
   it("an id from Sales OS that isn't a Zoho id is not used", async () => {

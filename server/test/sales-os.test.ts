@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SALES_OS_URL, saveSalesOsSettings, defaultsSalesOs, getSalesOsSettings } from "../src/adminSettings/salesOs.js";
 import { SalesOsError, type DialerCallPush, type SalesOsAssignment, type SalesOsClient, type SalesOsLeadDetail, type SalesOsRep } from "../src/salesos/client.js";
-import { SALES_OS_SOURCE, SalesOsLoop, researchNote } from "../src/salesos/sync.js";
+import { SALES_OS_SOURCE, SalesOsLoop, leadAlerts, researchNote } from "../src/salesos/sync.js";
+import { followUpsToday } from "../src/activity/followups.js";
 import { dayPlan, markCallback } from "../src/activity/day.js";
 import { istDay } from "../src/activity/service.js";
 import type { Deps } from "../src/context.js";
@@ -502,6 +503,73 @@ describe("Sales OS rate limits and refusals", () => {
     fake.callbackStatus = 409;
     expect(await markCallback(d, rep.id, a, { action: "done" }, now)).toEqual({ ok: true, salesOs: false });
     expect((await dayPlan(d, rep.id, now, loop.callbacksFor(rep.id))).items.some((i) => i.key === `salesos:${a}`)).toBe(false);
+  });
+});
+
+describe("Sales OS speed-to-lead", () => {
+  const on = (o: Partial<ReturnType<typeof defaultsSalesOs>> = {}) =>
+    saveSalesOsSettings(t.db, { ...defaultsSalesOs(), enabled: true, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234", ...o });
+
+  async function filed(fake: FakeSalesOs, rep: { id: string; email: string }, key: string, times: { slaDueAt?: string; reassignAt?: string }) {
+    const mobile = randomMobile();
+    const leadId = `zl_${randomUUID().slice(0, 8)}`;
+    fake.leads.set(leadId, { lead: { id: leadId, firstName: "Asha", lastName: "Rao", company: "Rao Exports", phone: `+91${mobile}` }, research: null });
+    fake.open.push({ leadId, tier: "A", rep: key, assignedAt: new Date().toISOString(), ...times });
+    return { leadId, phone: `+91${mobile}` };
+  }
+
+  it("keeps Sales OS's call-by / reassign times on the lead and shows them (with the reminder time) in Today", async () => {
+    await on();
+    const rep = await t.db.user.create({ data: { email: uniqueEmail("sossla") } });
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "sla1", name: "S", email: rep.email }];
+    const due = new Date(Date.now() + 5 * 60_000);
+    const away = new Date(Date.now() + 60 * 60_000);
+    const { leadId } = await filed(fake, rep, "sla1", { slaDueAt: due.toISOString(), reassignAt: away.toISOString() });
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    await loop.runOnce();
+    const ev = await t.db.leadEvent.findFirstOrThrow({ where: { externalId: leadId } });
+    expect(ev.slaDueAt?.getTime()).toBe(due.getTime());
+    expect(ev.reassignAt?.getTime()).toBe(away.getTime());
+    const item = (await followUpsToday(deps(), rep.id, new Date(), { v2: true })).items.find((i) => i.kind === "NEW_LEAD")!;
+    expect(item).toMatchObject({ slaDueAt: due, reassignAt: away, remindAt: due });
+
+    // Sales OS moves the clock: the next pass picks it up. Reminders off: no remindAt.
+    const later = new Date(due.getTime() + 10 * 60_000);
+    fake.open[0]!.slaDueAt = later.toISOString();
+    await loop.runOnce();
+    expect((await t.db.leadEvent.findUniqueOrThrow({ where: { id: ev.id } })).slaDueAt?.getTime()).toBe(later.getTime());
+    await on({ leadReminder: false });
+    const off = (await followUpsToday(deps(), rep.id, new Date(), { v2: true })).items.find((i) => i.kind === "NEW_LEAD")!;
+    expect(off).toMatchObject({ slaDueAt: later, remindAt: null });
+  });
+
+  it("alerts the channel once for a lead still not called before Sales OS takes it away; a called lead gets none", async () => {
+    await on();
+    const manager = await t.db.user.create({ data: { email: uniqueEmail("sosmgr"), name: "Mona Manager" } });
+    const rep = await t.db.user.create({ data: { email: uniqueEmail("sosalert"), name: "Ravi Rep", managerId: manager.id } });
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "al1", name: "R", email: rep.email }];
+    const now = new Date();
+    // Taken away in 8 min (alert 10 min before: due now); another in 30 min (not yet); a third called already.
+    const soon = await filed(fake, rep, "al1", { reassignAt: new Date(now.getTime() + 8 * 60_000).toISOString() });
+    await filed(fake, rep, "al1", { reassignAt: new Date(now.getTime() + 30 * 60_000).toISOString() });
+    const called = await filed(fake, rep, "al1", { reassignAt: new Date(now.getTime() + 5 * 60_000).toISOString() });
+    await new SalesOsLoop(deps(), { clientFor: () => fake.asClient() }).runOnce(now);
+    await t.db.followUpTask.updateMany({ where: { userId: rep.id, phoneE164: called.phone }, data: { state: "DONE", doneAt: now } });
+
+    const sent: string[] = [];
+    const s = await getSalesOsSettings(t.db, { fresh: true });
+    // The channel refuses first: retried next time.
+    expect(await leadAlerts(deps(), async () => false, s, now)).toBe(0);
+    expect(await leadAlerts(deps(), async (m) => (sent.push(m), true), s, now)).toBe(1);
+    expect(sent[0]).toMatch(/^Sales OS lead not called yet: Asha Rao \(Rao Exports\), given to Ravi Rep\. Sales OS takes it away at .* \(in 8 min\)\. Manager: Mona Manager\.$/);
+    expect((await t.db.leadEvent.findFirstOrThrow({ where: { externalId: soon.leadId } })).slaAlertedAt).not.toBeNull();
+    // Once only.
+    expect(await leadAlerts(deps(), async (m) => (sent.push(m), true), s, new Date(now.getTime() + 60_000))).toBe(0);
+    // Switched off: nothing.
+    expect(await leadAlerts(deps(), async (m) => (sent.push(m), true), { ...s, leadManagerAlert: false }, new Date(now.getTime() + 25 * 60_000))).toBe(0);
+    expect(sent).toHaveLength(1);
   });
 });
 

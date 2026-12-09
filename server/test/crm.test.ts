@@ -268,8 +268,9 @@ describe("CrmSync", () => {
     expect(puts.map((p) => new URL(p.url).pathname)).toEqual([`/crm/v8/Calls/${first.crmCallId}`, `/crm/v8/Notes/${first.crmNoteId}`]);
     expect(puts[1]!.body.data[0].Note_Content).toContain("hello again");
     expect(puts[1]!.body.data[0].Parent_Id).toBeUndefined();
-    // The same record is reused without searching again.
-    expect(f.calls.filter((c) => c.url.includes("/search")).length).toBe(1);
+    // The same record is reused without searching again (the one Calls search is the first write's Zoho-app check).
+    expect(f.calls.filter((c) => c.url.includes("/search") && !c.url.includes("/Calls/search")).length).toBe(1);
+    expect(f.calls.filter((c) => c.url.includes("/Calls/search")).length).toBeLessThanOrEqual(1);
   });
 
   it("recreates a Call deleted in Zoho", async () => {

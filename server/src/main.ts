@@ -71,7 +71,11 @@ const deps: Deps = {
   crm,
   crmLoop,
 };
-deps.salesOs = new SalesOsLoop(deps, { onError: (err) => logWarn(`Sales OS sync: ${err instanceof Error ? err.message : String(err)}`) });
+deps.salesOs = new SalesOsLoop(deps, {
+  onError: (err) => logWarn(`Sales OS sync: ${err instanceof Error ? err.message : String(err)}`),
+  // Speed-to-lead manager alerts (Settings > Sales OS) go to the Settings > Alerts channel.
+  alert: settingsSender,
+});
 const app = await buildApp(
   deps,
   {

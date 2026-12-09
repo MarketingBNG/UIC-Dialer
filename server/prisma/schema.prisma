@@ -562,6 +562,11 @@ model Contact {
   crmSyncedAt      DateTime? @map("crm_synced_at")
   // Tags last pushed to Zoho (to know which ones to remove there).
   crmSyncedTags    String[]  @default([]) @map("crm_synced_tags")
+  // The follow-up mirrored to Zoho as a scheduled Call (src/crm/sync.ts followUpTick): its Call id, the time last
+  // sent (differs from nextFollowUpAt = to send) and the last refusal.
+  crmFollowUpCallId String?   @map("crm_follow_up_call_id")
+  crmFollowUpAt     DateTime? @map("crm_follow_up_at")
+  crmFollowUpError  String?   @map("crm_follow_up_error")
   createdAt      DateTime      @default(now()) @map("created_at")
   updatedAt      DateTime      @updatedAt @map("updated_at")
 
@@ -577,6 +582,7 @@ model Contact {
   @@index([nextFollowUpAt])
   @@index([lastActivityAt(sort: Desc)])
   @@index([crmQueuedAt])
+  @@index([crmFollowUpCallId])
   @@map("contacts")
 }
 
@@ -865,6 +871,12 @@ model LeadEvent {
   status       String // ASSIGNED | EXISTING_OWNER | DNC | NO_REP | INVALID
   payload      Json
   createdAt    DateTime @default(now()) @map("created_at")
+  // Sales OS leads (src/salesos/sync.ts): when Sales OS gave it to the rep, its call-by time and when it takes the
+  // lead away again (refreshed every pass); sla_alerted_at: the manager alert for a lead still not called went out.
+  assignedAt   DateTime? @map("assigned_at")
+  slaDueAt     DateTime? @map("sla_due_at")
+  reassignAt   DateTime? @map("reassign_at")
+  slaAlertedAt DateTime? @map("sla_alerted_at")
 
   source     LeadSource?   @relation(fields: [sourceId], references: [id], onDelete: SetNull)
   contact    Contact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)

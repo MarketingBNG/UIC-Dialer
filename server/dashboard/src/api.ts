@@ -556,6 +556,9 @@ export interface FollowUpItem {
   lastNote: string | null;
   /** Contact source ("Website", "csv", "manual"); absent on older servers. */
   source?: string | null;
+  /** New Sales OS leads: Sales OS's call-by time and when it takes the lead away (absent otherwise). */
+  slaDueAt?: string | null;
+  reassignAt?: string | null;
 }
 export interface FollowUpsToday {
   items: FollowUpItem[];
@@ -576,7 +579,20 @@ export interface SalesOsCallbackItem {
   dueAt: string;
   overdue: boolean;
 }
-export type DayItem = FollowUpItem | SalesOsCallbackItem;
+/** A callback the rep scheduled in Zoho ("Call scheduled with X") that the dialer has no follow-up for (day view). */
+export interface ZohoCallbackItem {
+  key: string;
+  kind: "ZOHO_CALLBACK";
+  zohoCallId: string;
+  contactId: string | null;
+  /** Null when the Zoho record has no number. */
+  phoneE164: string | null;
+  name: string | null;
+  company: string | null;
+  dueAt: string;
+  overdue: boolean;
+}
+export type DayItem = FollowUpItem | SalesOsCallbackItem | ZohoCallbackItem;
 /** GET /api/my/day: today's follow-ups and Sales OS callbacks, oldest first. */
 export interface DayPlan {
   date: string;

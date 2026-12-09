@@ -180,9 +180,9 @@ describe("PUT validation and access", () => {
 describe("cache", () => {
   it("serves cached values for the TTL and drops them on save", async () => {
     settingsCache.ttlMs = 30_000;
-    expect((await getCrmSettings(t.db, t.config)).dialerSettleMin).toBe(120);
+    expect((await getCrmSettings(t.db, t.config)).dialerSettleMin).toBe(15);
     await t.db.setting.updateMany({ data: { crm: { dialerSettleMin: 5 } } });
-    expect((await getCrmSettings(t.db, t.config)).dialerSettleMin).toBe(120); // cached
+    expect((await getCrmSettings(t.db, t.config)).dialerSettleMin).toBe(15); // cached
     expect((await getCrmSettings(t.db, t.config, { fresh: true })).dialerSettleMin).toBe(5);
     await saveCrmSettings(t.db, { ...defaultsCrm(t.config), dialerSettleMin: 7 });
     expect((await getCrmSettings(t.db, t.config)).dialerSettleMin).toBe(7);
@@ -195,7 +195,7 @@ describe("settings applied", () => {
     const call = await t.db.call.create({
       data: {
         id: randomUUID(), userId: user.id, phoneE164: "+919811111111", direction: "OUTGOING",
-        startedAt: new Date(Date.now() - 60 * 60_000), durationS: 40, status: "UPLOADED", via: "APP",
+        startedAt: new Date(Date.now() - 10 * 60_000), durationS: 40, status: "UPLOADED", via: "APP",
         originalSha256: sha256(randomBytes(8)),
       },
     });
@@ -203,8 +203,8 @@ describe("settings applied", () => {
       publicUrl: "https://x", summarizeEnabled: false, createUnknownLeads: false,
       live: () => crmLiveFromSettings(t.db, t.config),
     });
-    expect(await sync.candidates(1000)).not.toContain(call.id); // default 120 min
-    await put("/api/settings/crm", { dialerSettleMin: 30 });
+    expect(await sync.candidates(1000)).not.toContain(call.id); // default 15 min
+    await put("/api/settings/crm", { dialerSettleMin: 5 });
     expect(await sync.candidates(1000)).toContain(call.id);
     await t.db.call.delete({ where: { id: call.id } });
   });

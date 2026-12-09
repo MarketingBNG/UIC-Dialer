@@ -13,15 +13,19 @@ export const CrmSettings = z.object({
   fillNamesFromZoho: z.boolean(),
   // Each Zoho Call also gets Call_Result (from the rep's outcome) and Voice_Recording__s (the UIC recording link).
   fillCallFields: z.boolean(),
+  // Callbacks both ways: dialer follow-ups become Zoho scheduled Calls ("Call scheduled with X"), and Zoho scheduled
+  // Calls show in the rep's Today day view.
+  syncFollowUps: z.boolean(),
 });
 export type CrmSettings = z.infer<typeof CrmSettings>;
 
 export const defaultsCrm = (env: Pick<Config, "ZOHO_CREATE_UNKNOWN_LEADS">): CrmSettings => ({
   createUnknownLeads: env.ZOHO_CREATE_UNKNOWN_LEADS,
-  dialerSettleMin: 120,
+  dialerSettleMin: 15,
   summaryWaitMin: 30,
   fillNamesFromZoho: true,
   fillCallFields: true,
+  syncFollowUps: true,
 });
 
 export const getCrmSettings = (db: Tx, env: Pick<Config, "ZOHO_CREATE_UNKNOWN_LEADS">, opts?: GetOpts) =>

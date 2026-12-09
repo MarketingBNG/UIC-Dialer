@@ -46,6 +46,13 @@ export interface FollowUpItem {
   tags: string[];
   /** Short call brief for the phone's heads-up: next call plan goal/opener and Sales OS tier/why/opener (null: none). */
   brief: string | null;
+  /**
+   * New Sales OS leads (speed-to-lead): Sales OS's call-by time and when it takes the lead away; remindAt: when the
+   * phone shows a second "call now" alert if the lead is still not called (Settings > Sales OS). Null otherwise.
+   */
+  slaDueAt?: Date | null;
+  reassignAt?: Date | null;
+  remindAt?: Date | null;
 }
 
 /** Sort by due time, then key (stable across refreshes). */
@@ -61,7 +68,10 @@ export function countItems(items: FollowUpItem[]) {
 
 const contactSelect = { id: true, phoneE164: true, name: true, company: true, status: true, nextFollowUpAt: true, source: true, leadStatus: true, tags: true } as const;
 type ContactLite = Prisma.ContactGetPayload<{ select: typeof contactSelect }>;
-const taskInclude = { contact: { select: contactSelect } } as const;
+const taskInclude = {
+  contact: { select: contactSelect },
+  leadEvent: { select: { slaDueAt: true, reassignAt: true } },
+} as const;
 type TaskRow = Prisma.FollowUpTaskGetPayload<{ include: typeof taskInclude }>;
 
 /** Newest non-empty note per contact. */
@@ -114,7 +124,15 @@ function taskItem(t: TaskRow, notes: Map<string, string>, start: Date = istDay()
     leadStatus: t.contact?.leadStatus ?? null,
     tags: t.contact?.tags ?? [],
     brief: null,
+    ...(t.kind === "NEW_LEAD" && (t.leadEvent?.slaDueAt || t.leadEvent?.reassignAt)
+      ? { slaDueAt: t.leadEvent.slaDueAt, reassignAt: t.leadEvent.reassignAt, remindAt: null }
+      : {}),
   };
+}
+
+/** The phone's second "call now" alert for a new Sales OS lead: at its call-by time (Settings > Sales OS). */
+export function applyLeadReminders(items: FollowUpItem[], on: boolean) {
+  for (const i of items) if (i.kind === "NEW_LEAD" && i.slaDueAt !== undefined) i.remindAt = on ? (i.slaDueAt ?? null) : null;
 }
 
 /**
@@ -195,6 +213,7 @@ export async function followUpsToday(deps: Deps, userId: string, now = new Date(
   const all = [...items, ...upcomingItems].filter((i) => i.contactId);
   const briefs = await briefsFor(deps, userId, [...new Map(all.map((i) => [i.contactId!, { id: i.contactId!, phoneE164: i.phoneE164 }])).values()]);
   for (const i of all) i.brief = briefs.get(i.contactId!) ?? null;
+  applyLeadReminders(items, sos.leadReminder);
   return {
     items,
     upcoming: upcomingItems,

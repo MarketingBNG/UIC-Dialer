@@ -30,6 +30,12 @@ export const SalesOsSettings = z.object({
   // Dialer calls to Sales OS leads are sent to Sales OS's dialer webhook.
   pushCalls: z.boolean(),
   syncEveryMin: z.number().int().min(1).max(60),
+  // Speed-to-lead: a second phone alert when a new Sales OS lead reaches its call-by time still not called.
+  leadReminder: z.boolean(),
+  // Speed-to-lead: a Zoho Cliq alert (Settings > Alerts channel) when a new Sales OS lead is still not called this many
+  // minutes before Sales OS takes it away (or at its call-by time when Sales OS sends no reassign time).
+  leadManagerAlert: z.boolean(),
+  leadAlertMinBefore: z.number().int().min(0).max(240),
   // Token Sales OS sends with its event webhook (sha256 hex + last 4; made by "New token", never by a settings save).
   webhookTokenHash: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
   webhookTokenHint: z.string().max(8).nullable(),
@@ -52,6 +58,9 @@ export const defaultsSalesOs = (): SalesOsSettings => ({
   importLeads: true,
   pushCalls: true,
   syncEveryMin: 1,
+  leadReminder: true,
+  leadManagerAlert: true,
+  leadAlertMinBefore: 10,
   webhookTokenHash: null,
   webhookTokenHint: null,
   link: null,

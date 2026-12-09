@@ -4,6 +4,7 @@ import { istDay, repContactScope } from "./service.js";
 import { followUpsToday, type FollowUpItem } from "./followups.js";
 import { getSalesOsSettings } from "../adminSettings/salesOs.js";
 import { SALES_OS_SOURCE, type SalesOsCallback } from "../salesos/sync.js";
+import type { ZohoCallback } from "../crm/sync.js";
 
 /** Sales OS callbacks read longer ago than this are shown with a "may be out of date" note. */
 export const SALES_OS_STALE_MS = 10 * 60_000;
@@ -23,7 +24,21 @@ export interface SalesOsCallbackItem {
   overdue: boolean;
 }
 
-export type DayItem = FollowUpItem | SalesOsCallbackItem;
+/** A callback the rep scheduled in Zoho ("Call scheduled with X") that the dialer has no follow-up for. */
+export interface ZohoCallbackItem {
+  key: string;
+  kind: "ZOHO_CALLBACK";
+  zohoCallId: string;
+  contactId: string | null;
+  /** The Zoho record's number (null: none there). */
+  phoneE164: string | null;
+  name: string | null;
+  company: string | null;
+  dueAt: Date;
+  overdue: boolean;
+}
+
+export type DayItem = FollowUpItem | SalesOsCallbackItem | ZohoCallbackItem;
 
 export interface DayPlan {
   /** Start of today (India time). */
@@ -44,6 +59,7 @@ export async function dayPlan(
   userId: string,
   now = new Date(),
   callbacks: { items: SalesOsCallback[]; at: Date } | null = deps.salesOs?.callbacksFor(userId) ?? null,
+  zohoFor: ((email: string) => ZohoCallback[] | null) | null = deps.crm ? (e) => deps.crm!.zohoCallbacksFor(e) : null,
 ): Promise<DayPlan> {
   const { start, end } = istDay(now);
   const fu = await followUpsToday(deps, userId, now, { v2: true });
@@ -96,8 +112,54 @@ export async function dayPlan(
     dialer = dialer.filter((i) => !(i.kind === "NEW_LEAD" && i.contactId && replaced.has(i.contactId)));
   }
 
-  const items: DayItem[] = [...dialer, ...extra].sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.key.localeCompare(b.key));
+  const zoho = await zohoItems(deps, userId, zohoFor, start, end, dialer, extra);
+  const items: DayItem[] = [...dialer, ...extra, ...zoho].sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.key.localeCompare(b.key));
   return { date: start, items, salesOs: { state, at: callbacks?.at ?? null } };
+}
+
+/**
+ * The rep's Zoho callbacks due by the end of today. A dialer follow-up or Sales OS callback on the same number wins (it
+ * shows already); another rep's dialer contact is not shown.
+ */
+async function zohoItems(
+  deps: Deps,
+  userId: string,
+  zohoFor: ((email: string) => ZohoCallback[] | null) | null,
+  start: Date,
+  end: Date,
+  dialer: FollowUpItem[],
+  extra: SalesOsCallbackItem[],
+): Promise<ZohoCallbackItem[]> {
+  if (!zohoFor) return [];
+  const user = await deps.db.user.findUnique({ where: { id: userId }, select: { email: true } });
+  const due = (user ? (zohoFor(user.email) ?? []) : []).filter((z) => z.dueAt < end);
+  if (due.length === 0) return [];
+  const phones = [...new Set(due.map((z) => z.phoneE164).filter((p): p is string => !!p))];
+  const [mine, anyone] = await Promise.all([
+    deps.db.contact.findMany({ where: { AND: [repContactScope(userId), { phoneE164: { in: phones } }] }, select: { id: true, phoneE164: true, name: true, company: true, nextFollowUpAt: true } }),
+    deps.db.contact.findMany({ where: { phoneE164: { in: phones } }, select: { phoneE164: true } }),
+  ]);
+  const byPhone = new Map(mine.map((c) => [c.phoneE164, c]));
+  const known = new Set(anyone.map((c) => c.phoneE164));
+  const shown = new Set([...dialer, ...extra].map((i) => i.phoneE164).filter(Boolean));
+  const out: ZohoCallbackItem[] = [];
+  for (const z of due) {
+    const c = z.phoneE164 ? byPhone.get(z.phoneE164) : undefined;
+    if (z.phoneE164 && (shown.has(z.phoneE164) || c?.nextFollowUpAt)) continue;
+    if (z.phoneE164 && !c && known.has(z.phoneE164)) continue; // another rep's dialer contact
+    out.push({
+      key: `zoho:${z.id}`,
+      kind: "ZOHO_CALLBACK",
+      zohoCallId: z.id,
+      contactId: c?.id ?? null,
+      phoneE164: z.phoneE164,
+      name: c?.name ?? z.name,
+      company: c?.company ?? null,
+      dueAt: z.dueAt,
+      overdue: z.dueAt < start,
+    });
+  }
+  return out;
 }
 
 /** Snooze no further ahead than this. */
