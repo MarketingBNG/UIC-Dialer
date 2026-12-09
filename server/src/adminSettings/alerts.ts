@@ -43,6 +43,8 @@ export const AlertSettings = z.object({
   firefliesBudgetPcts: Pcts,
   callingReport: Report,
   systemReport: Report,
+  // Yesterday's own calls in each rep's morning phone notification (managers also get their team's). Not Cliq.
+  repReport: z.object({ enabled: z.boolean() }),
 });
 export type AlertSettings = z.infer<typeof AlertSettings>;
 
@@ -59,6 +61,7 @@ export const defaultsAlerts = (env: Pick<Config, "CLIQ_WEBHOOK_URL">): AlertSett
   firefliesBudgetPcts: [80, 100],
   callingReport: { enabled: true, hour: 9 },
   systemReport: { enabled: true, hour: 10 },
+  repReport: { enabled: true },
 });
 
 export const getAlertSettings = (db: Tx, env: Pick<Config, "CLIQ_WEBHOOK_URL">, opts?: GetOpts) =>

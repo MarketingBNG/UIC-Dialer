@@ -6,6 +6,8 @@ import { repUserScope } from "../activity/service.js";
 import { daysBetween, meToday, rangeBounds, teamStats } from "../activity/stats.js";
 import { queueScoreBackfill } from "../jobs/queue.js";
 import { audit } from "../audit.js";
+import { getAlertSettings } from "../adminSettings/alerts.js";
+import { meReport } from "../alerts/repReport.js";
 import { getAiSettings } from "../ai/settings.js";
 
 const StatsQuery = z.object({
@@ -64,6 +66,10 @@ export async function teamRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.get("/v1/me/today", device, async (req) => meToday(deps.db, currentUser(req)));
+  // Morning notification report; null when an admin switched it off (Settings > Alerts).
+  app.get("/v1/me/report", device, async (req) => ({
+    report: (await getAlertSettings(deps.db, deps.config)).repReport.enabled ? await meReport(deps.db, currentUser(req)) : null,
+  }));
   app.get("/api/me/today", anyone, async (req) => meToday(deps.db, currentUser(req)));
 
   app.put("/api/targets", admins, async (req) => {

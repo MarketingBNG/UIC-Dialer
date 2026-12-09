@@ -50,3 +50,49 @@ describe("daily calling report (database)", () => {
     }
   });
 });
+
+describe("rep report (phone morning notification)", () => {
+  it("gives a rep yesterday's own numbers, a manager their team's, and nothing when switched off", async () => {
+    const { setupTestApp, sha256, uniqueEmail } = await import("./helpers.js");
+    const { randomBytes, randomUUID } = await import("node:crypto");
+    const { meReport } = await import("../src/alerts/repReport.js");
+    const { yesterdayIst } = await import("../src/alerts/callingReport.js");
+    const t = await setupTestApp();
+    try {
+      const team = `rr-${randomUUID().slice(0, 6)}`;
+      // Two reps with the same name: never merged.
+      const a = await t.db.user.create({ data: { email: uniqueEmail("rra"), name: "Same Name", team } });
+      const b = await t.db.user.create({ data: { email: uniqueEmail("rrb"), name: "Same Name", team } });
+      const now = new Date("2026-12-01T05:00:00Z");
+      const at = new Date(yesterdayIst(now).start.getTime() + 3 * 3600_000);
+      const mk = (userId: string, direction: "OUTGOING" | "MISSED", durationS: number, via: "APP" | null) =>
+        t.db.call.create({ data: { id: randomUUID(), userId, phoneE164: "+919800000002", direction, startedAt: at, durationS, via, status: "NO_RECORDING", originalSha256: sha256(randomBytes(8)) } });
+      await mk(a.id, "OUTGOING", 90, "APP");
+      await mk(a.id, "OUTGOING", 0, null);
+      await mk(b.id, "MISSED", 0, null);
+      const ra = await meReport(t.db, a, now);
+      expect(ra).toMatchObject({ day: "2026-11-30", viaUic: 1, viaPhone: 1, answered: 1, notAnswered: 1, missed: 0, talkS: 90, team: null });
+      const mgr = await t.db.user.create({ data: { email: uniqueEmail("rrm"), role: "MANAGER", team } });
+      const rm = await meReport(t.db, mgr, now);
+      expect(rm.team).toMatchObject({ reps: 3, viaUic: 1, viaPhone: 1, missed: 1 });
+      expect(rm.team!.lowest.map((l) => l.calls)).toEqual([0, 0, 2]);
+
+      const dev = await t.loginDevice(uniqueEmail("rrd"));
+      const res = await t.app.inject({ method: "GET", url: "/v1/me/report", headers: dev.headers });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().report).toMatchObject({ viaUic: 0, followUpsOverdue: 0 });
+      const { getAlertSettings, saveAlertSettings } = await import("../src/adminSettings/alerts.js");
+      const cur = await getAlertSettings(t.db, t.config, { fresh: true });
+      try {
+        await saveAlertSettings(t.db, { ...cur, repReport: { enabled: false } });
+        const off = await t.app.inject({ method: "GET", url: "/v1/me/report", headers: dev.headers });
+        expect(off.json().report).toBeNull();
+      } finally {
+        await saveAlertSettings(t.db, cur);
+      }
+    } finally {
+      await t.app.close();
+      await t.db.$disconnect();
+    }
+  });
+});

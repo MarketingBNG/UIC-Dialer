@@ -60,12 +60,25 @@ export async function dailyCallingReport(
   // Sent already today? Only a row that was really sent counts: one left by a failed send (Cliq timed out)
   // used to stop the report for the whole day.
   if ((await db.alertState.findUnique({ where: { key } }))?.lastSentAt) return false;
-  // Yesterday 00:00–24:00 IST, as UTC instants.
+  const { start, end, day } = yesterdayIst(now);
+  return sendAlert(db, send, key, callingReportText(day, await repDays(db, start, end)), now, { repeat: false });
+}
+
+/** Yesterday 00:00–24:00 IST, as UTC instants, and its IST date. */
+export function yesterdayIst(now = new Date()) {
+  const today = new Date(now.getTime() + IST_MS).toISOString().slice(0, 10);
   const end = new Date(Date.parse(`${today}T00:00:00Z`) - IST_MS);
   const start = new Date(end.getTime() - DAY);
-  const day = new Date(start.getTime() + IST_MS).toISOString().slice(0, 10);
-  const rows = await db.$queryRaw<(Omit<RepDay, "name"> & { name: string })[]>`
-    SELECT coalesce(u.name, u.email) AS name,
+  return { start, end, day: new Date(start.getTime() + IST_MS).toISOString().slice(0, 10) };
+}
+
+/**
+ * Per-rep call numbers over [start, end), one row per user (grouped by id, so two reps with the same name are never
+ * merged). The Cliq report and the phone's morning report both use it, so they always agree. userIds limits the reps.
+ */
+export async function repDays(db: Db, start: Date, end: Date, userIds?: string[]): Promise<(RepDay & { userId: string })[]> {
+  return db.$queryRaw<(RepDay & { userId: string })[]>`
+    SELECT u.id::text AS "userId", coalesce(u.name, u.email) AS name,
       count(*) FILTER (WHERE c.direction = 'OUTGOING' AND c.via IN ('LAPTOP', 'APP'))::int AS "viaUic",
       count(*) FILTER (WHERE c.direction = 'OUTGOING' AND (c.via IS NULL OR c.via NOT IN ('LAPTOP', 'APP')))::int AS "viaPhone",
       count(*) FILTER (WHERE c.direction IN ('OUTGOING', 'INCOMING') AND coalesce(c.duration_s, 0) > 0)::int AS answered,
@@ -74,6 +87,6 @@ export async function dailyCallingReport(
       coalesce(sum(c.duration_s) FILTER (WHERE c.direction IN ('OUTGOING', 'INCOMING')), 0)::int AS "talkS"
     FROM calls c JOIN users u ON u.id = c.user_id
     WHERE c.started_at >= ${start} AND c.started_at < ${end}
-    GROUP BY 1`;
-  return sendAlert(db, send, key, callingReportText(day, rows), now, { repeat: false });
+      AND (${userIds ?? null}::uuid[] IS NULL OR c.user_id = ANY(${userIds ?? null}::uuid[]))
+    GROUP BY u.id, u.name, u.email`;
 }

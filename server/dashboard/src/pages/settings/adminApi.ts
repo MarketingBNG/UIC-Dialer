@@ -40,6 +40,7 @@ export interface AlertsGroup {
   firefliesBudgetPcts: number[];
   callingReport: ReportTime;
   systemReport: ReportTime;
+  repReport: { enabled: boolean };
 }
 export interface AlertsView extends AlertsGroup {
   cliqWebhook: { set: boolean; host: string | null };

@@ -129,6 +129,7 @@ function AlertsForm({ initial }: { initial: AlertsView }) {
     firefliesBudgetPcts: initial.firefliesBudgetPcts,
     callingReport: initial.callingReport,
     systemReport: initial.systemReport,
+    repReport: initial.repReport,
   };
   const { value: v, set, dirty } = useDraft(start);
   const save = useSaveGroup("alerts");
@@ -156,6 +157,12 @@ function AlertsForm({ initial }: { initial: AlertsView }) {
         />
         <ReportRow label="Daily calling report" value={v.callingReport} onChange={(r) => set("callingReport", r)} />
         <ReportRow label="Daily system report" value={v.systemReport} onChange={(r) => set("systemReport", r)} />
+        <SwitchRow
+          label="Yesterday's calls in each rep's morning phone notification"
+          hint="Each rep sees their own calls; managers also see their team's. Works without Cliq."
+          checked={v.repReport.enabled}
+          onChange={(enabled) => set("repReport", { enabled })}
+        />
         <NumberField
           label="Alert when a phone hasn't synced for"
           suffix="hours"
