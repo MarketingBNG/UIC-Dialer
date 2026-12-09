@@ -1,15 +1,27 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { CrmSync } from "../src/crm/sync.js";
+import { CRM_FIELDS_BACKFILL_KEY, CrmSync } from "../src/crm/sync.js";
 import { ZohoClient } from "../src/crm/zoho.js";
 import { salesOsSource } from "../src/salesos/sync.js";
 import type { Deps } from "../src/context.js";
 import { setupTestApp, sha256, uniqueEmail } from "./helpers.js";
 
 /** Fake Zoho (same shape as crm.test.ts): records every request; searches answer with the given records. */
+type Req = { method: string; url: string; body: any };
+interface FakeZoho {
+  calls: Req[];
+  contacts: any[];
+  leads: any[];
+  users: any[];
+  nextId: number;
+  recordError: { path: string; code: string; apiName: string } | null;
+  fetch: typeof fetch;
+  writes: (path: string) => Req[];
+  searches: () => Req[];
+}
 function fakeZoho() {
-  const f = {
-    calls: [] as { method: string; url: string; body: any }[],
+  const f: FakeZoho = {
+    calls: [] as Req[],
     contacts: [] as any[],
     leads: [] as any[],
     users: [] as any[],
@@ -36,8 +48,8 @@ function fakeZoho() {
       if (method === "PUT") return ok(path.split("/")[1]!);
       return new Response("{}", { status: 404 });
     }) as typeof fetch,
-    writes: (path: string) => f.calls.filter((c) => c.method !== "GET" && new URL(c.url).pathname.endsWith(path)),
-    searches: () => f.calls.filter((c) => c.url.includes("/search?")),
+    writes: (path: string): Req[] => f.calls.filter((c: Req) => c.method !== "GET" && new URL(c.url).pathname.endsWith(path)),
+    searches: (): Req[] => f.calls.filter((c: Req) => c.url.includes("/search?")),
   };
   return f;
 }
@@ -171,6 +183,40 @@ describe("Zoho Call fields, Contact accounts and Sales OS leads", () => {
     const writes = f.writes("/Calls");
     expect(writes.at(-1)!.body.data[0]).toMatchObject({ Who_Id: { id: "C-other" } });
     expect(await t.db.call.findUniqueOrThrow({ where: { id: call2.id } })).toMatchObject({ crmRecordModule: "Contacts", crmRecordId: "C-other", crmStatus: "SYNCED" });
+  });
+
+  it("older calls already in Zoho get the fields: the Call is updated in place, the Note is left alone", async () => {
+    const call = await newCall({ outcome: "INTERESTED" });
+    // Synced before the fill started; started "later" than any other test call so it is first in line.
+    await t.db.call.update({
+      where: { id: call.id },
+      data: {
+        startedAt: new Date(Date.now() + 365 * 86400_000),
+        crmStatus: "SYNCED", crmCallId: "zc-old", crmNoteId: "zn-old", crmRecordModule: "Leads", crmRecordId: "L-old",
+        crmSyncedAt: new Date(Date.now() - 86400_000),
+      },
+    });
+    await t.db.transcript.create({ data: { callId: call.id, text: "hello", provider: "test" } });
+    await t.db.alertState.upsert({ where: { key: CRM_FIELDS_BACKFILL_KEY }, create: { key: CRM_FIELDS_BACKFILL_KEY, resolvedAt: new Date() }, update: { resolvedAt: new Date() } });
+    try {
+      expect(await sync({ fillCallFields: false }).fillOldCalls(1)).toBe(0); // switched off: paused
+      expect(await sync().fillOldCalls(1)).toBe(1);
+      const put = f.writes("/Calls/zc-old");
+      expect(put).toHaveLength(1);
+      expect(put[0]!.method).toBe("PUT");
+      expect(put[0]!.body.data[0]).toMatchObject({ Call_Result: "Interested", What_Id: { id: "L-old" } });
+      expect(f.calls.filter((c) => c.url.includes("/Notes"))).toHaveLength(0);
+      expect(f.searches()).toHaveLength(0);
+      const after = await t.db.call.findUniqueOrThrow({ where: { id: call.id } });
+      expect(after.crmSyncedAt!.getTime()).toBeGreaterThan(Date.now() - 60_000);
+      // Done once: not picked again.
+      f.calls.length = 0;
+      await sync().fillOldCalls(5);
+      expect(f.writes("/Calls/zc-old")).toHaveLength(0);
+    } finally {
+      await t.db.alertState.delete({ where: { key: CRM_FIELDS_BACKFILL_KEY } });
+      await t.db.call.update({ where: { id: call.id }, data: { startedAt: new Date() } });
+    }
   });
 
   it("an id from Sales OS that isn't a Zoho id is not used", async () => {

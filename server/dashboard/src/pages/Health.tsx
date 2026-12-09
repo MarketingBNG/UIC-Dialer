@@ -505,6 +505,11 @@ function CrmPanel({ isAdmin }: { isAdmin: boolean }) {
             <p className="text-sm text-warning-text">Zoho is not answering. Trying again by itself{isAdmin && d.globalError ? ` (${d.globalError})` : ""}.</p>
           )}
           {isAdmin && d.enabled && d.errors > 0 && d.lastError && <p className="text-sm text-danger-text">Couldn't add to Zoho – {d.lastError}</p>}
+          {d.enabled && !!d.oldToFill && (
+            <p className="text-sm text-muted-foreground">
+              {d.oldToFill} older call{d.oldToFill === 1 ? "" : "s"} still getting Call Result and Voice Recording in Zoho (up to 5 a minute, after new calls).
+            </p>
+          )}
         </div>
         {isAdmin && (
           <Button variant="outline" disabled={run.isPending || !d.enabled} onClick={() => run.mutate()}>

@@ -17,7 +17,7 @@ import { startRetentionLoop } from "./privacy/retention.js";
 import { backfillContactsFromCalls } from "./activity/callContacts.js";
 import { backfillJunk } from "./calls/junk.js";
 import { getCrmSettings } from "./adminSettings/crm.js";
-import { CrmLoop, crmFromConfig, startCrmLoop } from "./crm/sync.js";
+import { CrmLoop, crmFromConfig, startCrmLoop, startFieldsBackfill } from "./crm/sync.js";
 import { ZohoClient } from "./crm/zoho.js";
 import { SalesOsLoop } from "./salesos/sync.js";
 
@@ -129,6 +129,8 @@ const crmRunner = crmLoop
 void backfillContactsFromCalls(db, (m) => app.log.info(m)).catch((err) => app.log.error({ err }, "contacts backfill failed"));
 // One-time: tag existing voicemail / no-talk transcripts and cancel queued transcriptions of junk calls (alert_states).
 void backfillJunk(db, (m) => app.log.info(m)).catch((err) => app.log.error({ err }, "junk calls backfill failed"));
+// One-time: calls already in Zoho get Call_Result / Voice Recording from the CRM loop's spare capacity (alert_states).
+if (crmLoop) void startFieldsBackfill(db).catch((err) => app.log.error({ err }, "zoho call fields backfill failed to start"));
 
 // Sales OS link (Settings > Sales OS): reps' open leads in, calls back out. Idle until an admin switches it on.
 const salesOsRunner = deps.salesOs.start();

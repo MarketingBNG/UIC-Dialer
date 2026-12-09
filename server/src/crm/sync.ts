@@ -32,6 +32,13 @@ export const CRM_LEASE_MS = 10 * MIN;
 /** Whole-loop backoff after an auth / outage failure: 5, 10, 20, 40, 60 min. */
 export const CRM_GLOBAL_BACKOFF_MS = [5, 10, 20, 40, 60].map((m) => m * MIN);
 export const CRM_ALERT_KEY = "zoho-crm-sync";
+/**
+ * Calls already in Zoho before Call_Result / Voice_Recording__s were filled get them from spare loop capacity:
+ * at most this many a minute, only when the normal queue leaves room (new calls never wait behind them).
+ */
+export const CRM_FIELDS_PER_TICK = 5;
+/** alert_states row: resolved_at = the cutoff (calls synced before it are filled once). */
+export const CRM_FIELDS_BACKFILL_KEY = "backfill:zoho-call-fields-v1";
 const USERS_TTL_MS = 60 * MIN;
 /** Zoho does not publish a Note_Content limit; stay well under the 32k long-text size. */
 export const NOTE_MAX_CHARS = 30_000;
@@ -304,9 +311,9 @@ export class CrmSync {
    * Syncs one call this server has claimed. Per-call errors are stored on the call with backoff.
    * Global errors (auth, outage) leave the call untouched and are rethrown as CrmGlobalError.
    */
-  private async syncClaimed(callId: string): Promise<CrmStatus | "SKIPPED"> {
+  private async syncClaimed(callId: string, fieldsOnly = false): Promise<CrmStatus | "SKIPPED"> {
     try {
-      return await this.syncInner(callId);
+      return await this.syncInner(callId, fieldsOnly);
     } catch (err) {
       const msg = (err instanceof Error ? err.message : String(err)).slice(0, 500);
       if (isGlobalError(err)) throw new CrmGlobalError(msg);
@@ -342,7 +349,8 @@ export class CrmSync {
     }
   }
 
-  private async syncInner(callId: string): Promise<CrmStatus | "SKIPPED"> {
+  /** fieldsOnly: older-calls fill (see CRM_FIELDS_PER_TICK); the Call is rewritten, an existing Note is left alone. */
+  private async syncInner(callId: string, fieldsOnly = false): Promise<CrmStatus | "SKIPPED"> {
     const call = await this.db.call.findUnique({
       where: { id: callId },
       include: {
@@ -452,7 +460,7 @@ export class CrmSync {
 
     let crmNoteId = call.crmNoteId;
     // Voicemail / no talk / operator message: the Call is logged, but there is nothing worth a Note.
-    if (t && !t.tag) {
+    if (t && !t.tag && !(fieldsOnly && crmNoteId)) {
       const date = istKey(call.startedAt); // India day: a 2 am call is not "yesterday"
       const note = { Note_Title: `Call transcript – ${date}`, Note_Content: noteContent(t, link) };
       crmNoteId = await this.upsert("Notes", crmNoteId, { ...note, Parent_Id: { module: { api_name: module }, id: record.id } });
@@ -508,15 +516,47 @@ export class CrmSync {
   /** One loop pass: claims a batch and syncs it. Throws CrmGlobalError (remaining claims released) on auth / outage. */
   async tick(): Promise<number> {
     const ids = await this.claim();
+    await this.syncAll(ids);
+    const room = Math.min(CRM_FIELDS_PER_TICK, CRM_BATCH - ids.length);
+    const old = room > 0 ? await this.fillOldCalls(room) : 0;
+    return ids.length + old + (await this.contactTick());
+  }
+
+  /** Older-calls fill: rewrites up to `limit` Calls synced before it started (the Call only, not the Note). */
+  async fillOldCalls(limit: number): Promise<number> {
+    const ids = await this.claimOldForFields(limit);
+    await this.syncAll(ids, true);
+    return ids.length;
+  }
+
+  private async syncAll(ids: string[], fieldsOnly = false) {
     for (let i = 0; i < ids.length; i++) {
       try {
-        await this.syncClaimed(ids[i]!);
+        await this.syncClaimed(ids[i]!, fieldsOnly);
       } catch (err) {
         await this.release(ids.slice(i + 1));
         throw err;
       }
     }
-    return ids.length + (await this.contactTick());
+  }
+
+  /** Leases calls synced before the older-calls fill started that still lack Call_Result / Voice_Recording__s. */
+  private async claimOldForFields(limit: number): Promise<string[]> {
+    await this.refresh();
+    if (this.cur.fillCallFields === false) return [];
+    const cutoff = await fieldsBackfillCutoff(this.db);
+    if (!cutoff) return [];
+    const now = this.now();
+    const rows = await this.db.$queryRaw<{ id: string }[]>`
+      UPDATE "calls" SET "crm_locked_until" = ${new Date(now.getTime() + CRM_LEASE_MS)}
+      WHERE "id" IN (
+        SELECT c."id" FROM "calls" c
+        WHERE ${oldFieldsSql(cutoff)}
+          AND (c."crm_locked_until" IS NULL OR c."crm_locked_until" <= ${now})
+        ORDER BY c."started_at" DESC LIMIT ${limit}
+        FOR UPDATE OF c SKIP LOCKED)
+      RETURNING "id"`;
+    return rows.map((r) => r.id);
   }
 
   // ---- Contacts: Lead Status / Tags ----
@@ -697,12 +737,39 @@ export interface CrmLoopHealth {
   nextRunAt: Date | null;
 }
 
+/** Starts the older-calls fill once (main.ts): calls synced before now get Call_Result / Voice_Recording__s. */
+export async function startFieldsBackfill(db: Db, now = new Date()): Promise<void> {
+  await db.alertState.createMany({ data: [{ key: CRM_FIELDS_BACKFILL_KEY, resolvedAt: now }], skipDuplicates: true });
+}
+
+async function fieldsBackfillCutoff(db: Db): Promise<Date | null> {
+  return (await db.alertState.findUnique({ where: { key: CRM_FIELDS_BACKFILL_KEY } }))?.resolvedAt ?? null;
+}
+
+/** Synced before the cutoff, nothing else pending, and something to fill (an outcome or a recording). */
+function oldFieldsSql(cutoff: Date): Prisma.Sql {
+  return Prisma.sql`
+    c."crm_status" = 'SYNCED' AND c."crm_call_id" IS NOT NULL AND c."crm_synced_at" < ${cutoff}
+    AND c."crm_queued_at" IS NULL
+    AND ((c."file_path" IS NOT NULL AND c."audio_deleted_at" IS NULL)
+      OR EXISTS (SELECT 1 FROM "activities" a WHERE a."call_id" = c."id" AND a."outcome" IS NOT NULL))`;
+}
+
+/** Older calls still waiting for Call_Result / Voice_Recording__s; null when that fill never started. */
+async function oldCallsToFill(db: Db): Promise<number | null> {
+  const cutoff = await fieldsBackfillCutoff(db);
+  if (!cutoff) return null;
+  const [r] = await db.$queryRaw<{ n: bigint }[]>`SELECT COUNT(*) AS n FROM "calls" c WHERE ${oldFieldsSql(cutoff)}`;
+  return Number(r?.n ?? 0);
+}
+
 export async function crmStats(db: Db, enabled: boolean, health?: CrmLoopHealth) {
-  const [groups, queued, lastError] = await Promise.all([
+  const [groups, queued, lastError, oldToFill] = await Promise.all([
     db.call.groupBy({ by: ["crmStatus"], _count: true, where: { crmStatus: { not: null } } }),
     // Rows out of attempts won't run again, so they don't count as queued.
     db.call.count({ where: { crmQueuedAt: { not: null }, crmAttempts: { lt: CRM_MAX_ATTEMPTS } } }),
     db.call.findFirst({ where: { crmStatus: "ERROR" }, orderBy: { updatedAt: "desc" }, select: { crmSyncError: true } }),
+    enabled ? oldCallsToFill(db) : Promise.resolve(null),
   ]);
   const n = (s: CrmStatus) => groups.find((g) => g.crmStatus === s)?._count ?? 0;
   return {
@@ -715,6 +782,8 @@ export async function crmStats(db: Db, enabled: boolean, health?: CrmLoopHealth)
     // Whole sync paused by an auth / outage error (additive).
     failing: !!health?.failingSince,
     globalError: health?.lastError ?? null,
+    // Older calls still getting Call_Result / Voice Recording (null: that fill never started).
+    oldToFill,
   };
 }
 

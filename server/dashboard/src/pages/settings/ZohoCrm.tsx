@@ -100,7 +100,7 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
         />
         <SwitchRow
           label="Fill Call Result and Voice Recording on Zoho calls"
-          hint="Call Result comes from the rep's outcome (Interested, Not interested, No response/Busy, Requested call back); Voice Recording is the UIC link to the recording."
+          hint="Call Result comes from the rep's outcome (Interested, Not interested, No response/Busy, Requested call back); Voice Recording is the UIC link to the recording. Calls already in Zoho are filled too, a few a minute (progress on Health); off pauses that."
           checked={v.fillCallFields}
           onChange={(x) => set("fillCallFields", x)}
         />

@@ -323,6 +323,8 @@ export interface CrmStats {
   /** Whole sync paused by an auth / Zoho outage error (retries with backoff). */
   failing?: boolean;
   globalError?: string | null;
+  /** Older calls still getting Call Result / Voice Recording in Zoho; null when that fill never started. */
+  oldToFill?: number | null;
 }
 export interface AuditEntry {
   id: string;
