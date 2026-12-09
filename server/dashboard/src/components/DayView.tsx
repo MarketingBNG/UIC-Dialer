@@ -1,13 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { CalendarDays, Phone, User } from "lucide-react";
-import { api, type DayItem, type DayPlan } from "../api";
+import { BellOff, CalendarDays, Check, Phone, User } from "lucide-react";
+import { api, type DayItem, type DayPlan, type SalesOsCallbackItem } from "../api";
 import { useDialer } from "../dialer";
 import { formatShortWhen } from "../format";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { CardSkeleton, EmptyState, ErrorBox, Pill } from "../ui";
+import { CardSkeleton, EmptyState, ErrorBox, FormError, Pill } from "../ui";
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const hourFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric" });
@@ -143,6 +143,7 @@ function DayCard({ item, when, late }: { item: DayItem; when: string; late?: boo
         {item.kind === "SALES_OS_CALLBACK" && !item.phoneE164 && <div className="text-sm text-muted-foreground">Not in the dialer yet: call it from Sales OS.</div>}
       </div>
       <div className="flex shrink-0 items-center gap-1">
+        {item.kind === "SALES_OS_CALLBACK" && <CallbackActions item={item} label={label} />}
         {item.contactId && (
           <Button variant="ghost" size="icon" className="size-11 sm:size-9" asChild>
             <Link to={`/contacts/${item.contactId}`} aria-label={`Open ${label}`}>
@@ -157,5 +158,43 @@ function DayCard({ item, when, late }: { item: DayItem; when: string; late?: boo
         )}
       </div>
     </div>
+  );
+}
+
+const SNOOZE_MS = 60 * 60_000;
+
+/** Done / Snooze 1 hour on a Sales OS callback: kept in the dialer only (Sales OS is not changed). */
+function CallbackActions({ item, label }: { item: SalesOsCallbackItem; label: string }) {
+  const qc = useQueryClient();
+  const mark = useMutation({
+    mutationFn: (body: { action: "done" | "snooze"; until?: string }) => api(`/api/my/day/sales-os/${encodeURIComponent(item.leadId)}`, { method: "POST", body }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["followups-today", "day"] }),
+  });
+  return (
+    <>
+      <FormError error={mark.isError ? mark.error : null} />
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-11 sm:size-9"
+        title="Done (hides it here; Sales OS is not changed)"
+        aria-label={`Done: ${label}`}
+        disabled={mark.isPending}
+        onClick={() => mark.mutate({ action: "done" })}
+      >
+        <Check />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
+        className="size-11 sm:size-9"
+        title="Snooze 1 hour"
+        aria-label={`Snooze ${label} 1 hour`}
+        disabled={mark.isPending}
+        onClick={() => mark.mutate({ action: "snooze", until: new Date(Date.now() + SNOOZE_MS).toISOString() })}
+      >
+        <BellOff />
+      </Button>
+    </>
   );
 }

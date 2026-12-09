@@ -1,4 +1,5 @@
-import type { Deps } from "../context.js";
+import { z } from "zod";
+import { HttpError, type Deps } from "../context.js";
 import { istDay, repContactScope } from "./service.js";
 import { followUpsToday, type FollowUpItem } from "./followups.js";
 import { getSalesOsSettings } from "../adminSettings/salesOs.js";
@@ -54,7 +55,7 @@ export async function dayPlan(
   const state: DayPlan["salesOs"]["state"] = !on ? "off" : !callbacks ? "waiting" : now.getTime() - callbacks.at.getTime() > SALES_OS_STALE_MS ? "stale" : "ok";
 
   const extra: SalesOsCallbackItem[] = [];
-  const due = on && callbacks ? callbacks.items.filter((c) => c.callbackAt < end) : [];
+  const due = on && callbacks ? (await applyMarks(deps, userId, callbacks.items)).filter((c) => c.callbackAt < end) : [];
   if (due.length > 0) {
     const source = await deps.db.leadSource.findUnique({ where: { name: SALES_OS_SOURCE }, select: { id: true } });
     const events = source
@@ -97,4 +98,50 @@ export async function dayPlan(
 
   const items: DayItem[] = [...dialer, ...extra].sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime() || a.key.localeCompare(b.key));
   return { date: start, items, salesOs: { state, at: callbacks?.at ?? null } };
+}
+
+/** Snooze no further ahead than this. */
+const SNOOZE_MAX_MS = 7 * 24 * 3600_000;
+
+export const CallbackMarkBody = z.object({
+  action: z.enum(["done", "snooze"]),
+  until: z.iso.datetime({ offset: true }).optional(),
+});
+
+/**
+ * Done / Snooze on the rep's own Sales OS callback, kept in the dialer only (Sales OS is not changed: a call outcome
+ * there would claim a call that never happened). The mark is for Sales OS's current callback time; if Sales OS sets a
+ * new time the callback shows again.
+ */
+export async function markCallback(
+  deps: Deps,
+  userId: string,
+  leadId: string,
+  body: z.infer<typeof CallbackMarkBody>,
+  now = new Date(),
+  callbacks: { items: SalesOsCallback[] } | null = deps.salesOs?.callbacksFor(userId) ?? null,
+): Promise<{ ok: true }> {
+  const cb = callbacks?.items.find((c) => c.leadId === leadId);
+  if (!cb) throw new HttpError(404, "This callback is no longer in Sales OS");
+  let until: Date | null = null;
+  if (body.action === "snooze") {
+    until = body.until ? new Date(body.until) : null;
+    if (!until || until <= now || until.getTime() - now.getTime() > SNOOZE_MAX_MS) throw new HttpError(400, "Snooze needs a time within the next 7 days");
+  }
+  const data = { callbackAt: cb.callbackAt, action: body.action === "done" ? "DONE" : "SNOOZE", until };
+  await deps.db.salesOsCallbackMark.upsert({ where: { userId_leadId: { userId, leadId } }, create: { userId, leadId, ...data }, update: data });
+  return { ok: true };
+}
+
+/** Callbacks with the rep's marks applied: Done ones dropped, snoozed ones moved (only while Sales OS keeps that time). */
+async function applyMarks(deps: Deps, userId: string, items: SalesOsCallback[]): Promise<SalesOsCallback[]> {
+  if (items.length === 0) return items;
+  const marks = await deps.db.salesOsCallbackMark.findMany({ where: { userId, leadId: { in: items.map((c) => c.leadId) } } });
+  const by = new Map(marks.map((m) => [m.leadId, m]));
+  return items.flatMap((c) => {
+    const m = by.get(c.leadId);
+    if (!m || m.callbackAt.getTime() !== c.callbackAt.getTime()) return [c];
+    if (m.action === "DONE") return [];
+    return m.until ? [{ ...c, callbackAt: m.until }] : [c];
+  });
 }

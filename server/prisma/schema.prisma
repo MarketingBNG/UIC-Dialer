@@ -143,6 +143,7 @@ model User {
   listItemsDone    CallListItem[]     @relation("ListItemDoneBy")
   dncCreated       DncNumber[]
   leadsAssigned    LeadEvent[]
+  salesOsCallbackMarks SalesOsCallbackMark[]
 
   @@index([managerId])
   @@map("users")
@@ -454,6 +455,22 @@ model WorkerSeen {
 
 // Zoho Cliq alert dedupe: an active alert repeats at most every 6 h; "resolved" is sent once.
 /// A dialer call sent to the Sales OS dialer webhook (src/salesos/sync.ts). status: SENT | NO_LEAD | ERROR.
+/// Day view: a rep's Done / Snooze on a Sales OS callback (src/activity/day.ts). Dialer only; applies while Sales OS
+/// still has the callback at callbackAt. action: DONE | SNOOZE (until = the snoozed time).
+model SalesOsCallbackMark {
+  userId     String    @map("user_id") @db.Uuid
+  leadId     String    @map("lead_id")
+  callbackAt DateTime  @map("callback_at")
+  action     String
+  until      DateTime?
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, leadId])
+  @@map("sales_os_callback_marks")
+}
+
 model SalesOsCallPush {
   callId        String    @id @map("call_id") @db.Uuid
   status        String

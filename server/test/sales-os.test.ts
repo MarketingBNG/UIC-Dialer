@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SALES_OS_URL, saveSalesOsSettings, defaultsSalesOs, getSalesOsSettings } from "../src/adminSettings/salesOs.js";
 import { SalesOsError, type DialerCallPush, type SalesOsAssignment, type SalesOsClient, type SalesOsLeadDetail, type SalesOsRep } from "../src/salesos/client.js";
 import { SALES_OS_SOURCE, SalesOsLoop, researchNote } from "../src/salesos/sync.js";
-import { dayPlan } from "../src/activity/day.js";
+import { dayPlan, markCallback } from "../src/activity/day.js";
 import { istDay } from "../src/activity/service.js";
 import type { Deps } from "../src/context.js";
 import { setupTestApp, uniqueEmail } from "./helpers.js";
@@ -523,5 +523,48 @@ describe("Day view", () => {
     const res = await t.app.inject({ method: "GET", url: "/api/my/day", headers: await t.sessionFor(email) });
     expect(res.statusCode).toBe(200);
     expect(res.json().items.some((i: { contactId: string }) => i.contactId === cb.id)).toBe(true);
+  });
+
+  it("Done and Snooze on a Sales OS callback stay in the dialer; a new Sales OS time shows it again", async () => {
+    await saveSalesOsSettings(t.db, { ...defaultsSalesOs(), enabled: true, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234" });
+    const email = uniqueEmail("sosmark");
+    const rep = await t.db.user.create({ data: { email } });
+    const now = new Date();
+    const { end } = istDay(now);
+    const at = new Date(end.getTime() - 60_000);
+    const [a, b] = [`zl_${randomUUID().slice(0, 8)}`, `zl_${randomUUID().slice(0, 8)}`];
+    const cbs = (over: Partial<{ a: Date }> = {}) => ({
+      items: [
+        { leadId: a, leadName: "A", company: null, tier: "A", callbackAt: over.a ?? at },
+        { leadId: b, leadName: "B", company: null, tier: "B", callbackAt: at },
+      ],
+      at: now,
+    });
+    const keys = async (c = cbs()) => (await dayPlan(deps(), rep.id, now, c)).items.map((i) => i.key);
+    expect(await keys()).toEqual(expect.arrayContaining([`salesos:${a}`, `salesos:${b}`]));
+
+    await markCallback(deps(), rep.id, a, { action: "done" }, now, cbs());
+    expect(await keys()).not.toContain(`salesos:${a}`);
+    // Sales OS sets a new callback time: it shows again.
+    const later = new Date(at.getTime() - 30_000);
+    expect(await keys(cbs({ a: later }))).toContain(`salesos:${a}`);
+
+    // Snooze within today moves it; past the end of today drops it from today.
+    const soon = new Date(now.getTime() + 60_000);
+    await markCallback(deps(), rep.id, b, { action: "snooze", until: soon.toISOString() }, now, cbs());
+    expect((await dayPlan(deps(), rep.id, now, cbs())).items.find((i) => i.key === `salesos:${b}`)?.dueAt).toEqual(soon);
+    await markCallback(deps(), rep.id, b, { action: "snooze", until: new Date(end.getTime() + 3600_000).toISOString() }, now, cbs());
+    expect(await keys()).not.toContain(`salesos:${b}`);
+
+    // Not this rep's callback, a past time, or too far ahead: refused.
+    await expect(markCallback(deps(), rep.id, "zl_other", { action: "done" }, now, cbs())).rejects.toMatchObject({ statusCode: 404 });
+    await expect(markCallback(deps(), rep.id, b, { action: "snooze", until: new Date(now.getTime() - 1000).toISOString() }, now, cbs())).rejects.toMatchObject({ statusCode: 400 });
+    await expect(markCallback(deps(), rep.id, b, { action: "snooze", until: new Date(now.getTime() + 8 * 86_400_000).toISOString() }, now, cbs())).rejects.toMatchObject({ statusCode: 400 });
+
+    // Over HTTP without a sync yet (no callbacks known): 404, and the phone route needs a device sign-in.
+    const web = await t.app.inject({ method: "POST", url: `/api/my/day/sales-os/${a}`, headers: await t.sessionFor(email), payload: { action: "done" } });
+    expect(web.statusCode).toBe(404);
+    const phone = await t.loginDevice(uniqueEmail("sosmarkph"));
+    expect((await t.app.inject({ method: "GET", url: "/v1/my/day", headers: phone.headers })).statusCode).toBe(200);
   });
 });
