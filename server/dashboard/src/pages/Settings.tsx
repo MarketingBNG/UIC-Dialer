@@ -20,7 +20,7 @@ import { ClientListPanel } from "../components/Privacy";
 import { ErrorBox, FormError, Hint, PageHeader, Spinner } from "../ui";
 import { AiTab } from "./settings/AiHints";
 import { AlertsTab } from "./settings/Alerts";
-import { CallbackTimesSection, ListHoldSection } from "./settings/CallbackTimes";
+import { CallbackTimesSection, LeadPrioritySection, ListHoldSection } from "./settings/CallbackTimes";
 import { DataStorageSections } from "./settings/DataStorage";
 import { DncTab } from "./settings/Dnc";
 import { LeadSourcesTab } from "./settings/LeadSources";
@@ -131,6 +131,9 @@ function CallingTab() {
       </Section>
       <Section id="list-hold">
         <ListHoldSection />
+      </Section>
+      <Section id="lead-priority">
+        <LeadPrioritySection />
       </Section>
     </>
   );

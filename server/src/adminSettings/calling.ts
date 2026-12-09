@@ -29,6 +29,9 @@ export const DEFAULT_RECORDING_RULES: RecordingRules = {
   minCallSec: 30,
 };
 
+/** Stands for "contact has no lead status" in leadStatusPriority. */
+export const NO_LEAD_STATUS = "(no status)";
+
 export const CallingSettings = z.object({
   // Quick picks Tomorrow / Next week / Next month land at this hour (phone's own time zone).
   callbackDefaultHour: hour(),
@@ -42,6 +45,9 @@ export const CallingSettings = z.object({
   recording: RecordingRules,
   // Health page: flag a phone with more than this many recordings waiting to upload.
   flagWaiting: z.number().int().min(1).max(100_000),
+  // Call lists hand out contacts in this Zoho lead status order first ("(no status)" places contacts without one);
+  // statuses not listed come after. Empty = off (list order only).
+  leadStatusPriority: z.array(z.string().trim().min(1).max(60)).max(30).refine((a) => new Set(a).size === a.length, "A status is listed twice"),
 });
 export type CallingSettings = z.infer<typeof CallingSettings>;
 
@@ -59,6 +65,7 @@ export const DEFAULT_CALLING: CallingSettings = {
   headsUpMin: 10,
   recording: DEFAULT_RECORDING_RULES,
   flagWaiting: 200,
+  leadStatusPriority: [],
 };
 
 export const getCallingSettings = (db: Tx, opts?: GetOpts) =>

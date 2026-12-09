@@ -143,6 +143,27 @@ describe("rep session", () => {
     }
   });
 
+  it("hands out contacts in the admin's lead status order (Settings > Calling), unlisted statuses last", async () => {
+    const rep = await teamRep();
+    const [junk] = await contacts(1, null, { leadStatus: "Junk Lead" });
+    const [none] = await contacts(1, null);
+    const [qual] = await contacts(1, null, { leadStatus: "Qualified" });
+    const list = (await createList(mgr, { assigneeIds: [rep.user.id], contactIds: [junk!.id, none!.id, qual!.id] })).json();
+    try {
+      // Other tests' contacts have no status: they all share one rank, so their order is unchanged.
+      await saveCallingSettings(t.db, { ...DEFAULT_CALLING, leadStatusPriority: ["Qualified", "(no status)"] });
+      const order: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        const r = (await next(rep.headers, list.id)).json();
+        order.push(r.item.contact.id);
+        await inject("POST", `/v1/call-lists/items/${r.item.id}/skip`, rep.headers, {});
+      }
+      expect(order).toEqual([qual!.id, none!.id, junk!.id]);
+    } finally {
+      await t.db.setting.updateMany({ data: { calling: Prisma.DbNull } });
+    }
+  });
+
   it("two reps never get the same item", async () => {
     const reps = await Promise.all([teamRep(), teamRep(), teamRep(), teamRep()]);
     const cs = await contacts(6, null);

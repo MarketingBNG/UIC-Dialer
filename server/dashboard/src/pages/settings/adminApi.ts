@@ -71,6 +71,7 @@ export interface CallingGroup {
   headsUpMin: number;
   recording: RecordingRules;
   flagWaiting: number;
+  leadStatusPriority: string[];
 }
 export interface SecurityGroup {
   sessionIdleDays: number;

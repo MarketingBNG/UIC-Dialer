@@ -1,3 +1,6 @@
+import { ChevronDown, ChevronUp, X } from "lucide-react";
+import { useLeadOptions } from "../../components/LeadFields";
+import { Button } from "../../components/ui/button";
 import type { CallingGroup } from "./adminApi";
 import { GroupCard, HourSelect, NumberField, SaveBar, rangeError, useDraft, useSaveGroup } from "./common";
 
@@ -69,6 +72,84 @@ function ListHoldForm({ initial }: { initial: CallingGroup }) {
         onChange={(x) => set("listHoldMin", x)}
       />
       <SaveBar dirty={dirty} pending={save.isPending} error={save.error} invalid={invalid} />
+    </form>
+  );
+}
+
+const NO_STATUS = "(no status)";
+
+/** Calling tab: call lists hand out contacts in this lead status order first. */
+export function LeadPrioritySection() {
+  return (
+    <GroupCard
+      group="calling"
+      title="Calling order by lead status"
+      intro="Call lists give reps contacts with these Zoho lead statuses first, top to bottom. Statuses not listed come after. Leave empty to keep each list's own order."
+    >
+      {(data) => <LeadPriorityForm initial={data} />}
+    </GroupCard>
+  );
+}
+
+function LeadPriorityForm({ initial }: { initial: CallingGroup }) {
+  const { value: v, set, dirty } = useDraft({ leadStatusPriority: initial.leadStatusPriority ?? [] });
+  const save = useSaveGroup("calling");
+  const opts = useLeadOptions();
+  const list = v.leadStatusPriority;
+  const addable = [...(opts.data?.leadStatuses ?? []), NO_STATUS].filter((s) => !list.includes(s));
+  const put = (next: string[]) => set("leadStatusPriority", next);
+  const move = (i: number, d: -1 | 1) => {
+    const next = [...list];
+    const j = i + d;
+    if (j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j]!, next[i]!];
+    put(next);
+  };
+  return (
+    <form
+      className="mt-2 space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (dirty) save.mutate(v);
+      }}
+    >
+      {list.length === 0 ? (
+        <p className="text-sm text-muted-foreground">Off: lists are called in their own order.</p>
+      ) : (
+        <ol className="divide-y rounded-md border">
+          {list.map((s, i) => (
+            <li key={s} className="flex items-center gap-2 px-2 py-1">
+              <span className="w-6 text-sm text-muted-foreground">{i + 1}.</span>
+              <span className="flex-1 text-sm">{s === NO_STATUS ? "No lead status" : s}</span>
+              <Button type="button" variant="ghost" size="icon" aria-label={`Move ${s} up`} disabled={i === 0} onClick={() => move(i, -1)}>
+                <ChevronUp aria-hidden />
+              </Button>
+              <Button type="button" variant="ghost" size="icon" aria-label={`Move ${s} down`} disabled={i === list.length - 1} onClick={() => move(i, 1)}>
+                <ChevronDown aria-hidden />
+              </Button>
+              <Button type="button" variant="ghost" size="icon" aria-label={`Remove ${s}`} onClick={() => put(list.filter((x) => x !== s))}>
+                <X aria-hidden />
+              </Button>
+            </li>
+          ))}
+        </ol>
+      )}
+      {addable.length > 0 && (
+        <select
+          aria-label="Add a lead status"
+          className="h-9 rounded-md border bg-background px-2 text-sm"
+          value=""
+          onChange={(e) => e.target.value && put([...list, e.target.value])}
+        >
+          <option value="">Add a lead status…</option>
+          {addable.map((s) => (
+            <option key={s} value={s}>
+              {s === NO_STATUS ? "No lead status" : s}
+            </option>
+          ))}
+        </select>
+      )}
+      <SaveBar dirty={dirty} pending={save.isPending} error={save.error} invalid={null} />
     </form>
   );
 }
