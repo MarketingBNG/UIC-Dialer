@@ -229,7 +229,7 @@ class UpdateStatusReceiver : BroadcastReceiver() {
             // Refused (e.g. Play Protect, Samsung Auto Blocker, not enough space) or cancelled. Say why on the banner.
             val why = installFailureText(code, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
             UpdateStatus.record(context, "Install refused: $why")
-            UpdateStatus.installError.value = "$why\n$NEXT_TRY_HINT"
+            UpdateStatus.installError.value = if (anotherWayMayHelp(code)) "$why\n$NEXT_TRY_HINT" else why
             // The next tap on Install uses Android's installer screen for this version (see AppUpdater.install).
             UpdateStatus.setSessionFailed(context, intent.getIntExtra(AutoUpdate.EXTRA_VERSION_CODE, 0))
             // Tell the server now, so the Health page shows the refusal without waiting for the next heartbeat.
@@ -282,7 +282,12 @@ internal fun stopsBackgroundInstalls(code: Int, silent: Boolean): Boolean =
 
 /** Shown under every refusal: the next tap takes another way in, and the website always works. */
 internal const val NEXT_TRY_HINT =
-    "Tap Install again to use Android's installer screen. If that fails too, tap Download from website."
+    "Tap Install again to use Android's installer screen. If that fails too: on Samsung turn off Auto Blocker " +
+        "(Settings > Security and privacy) for a moment, or tap Download from website."
+
+/** Refusals that another way in can get past (not full storage or a build that doesn't fit the phone). */
+internal fun anotherWayMayHelp(code: Int): Boolean = code != PackageInstaller.STATUS_FAILURE_STORAGE &&
+    code != PackageInstaller.STATUS_FAILURE_INCOMPATIBLE && code != PackageInstaller.STATUS_FAILURE_CONFLICT
 
 /** Plain words for a PackageInstaller failure status. */
 internal fun installFailureText(code: Int, message: String?): String {

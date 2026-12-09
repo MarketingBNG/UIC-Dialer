@@ -51,6 +51,7 @@ export const FIRST_VISIBLE_UPDATER_CODE = 326;
  */
 export function oldUpdaterName(name: string, phoneCode: number | null, latestCode: number, host: string): string {
   if (phoneCode === null || phoneCode >= FIRST_VISIBLE_UPDATER_CODE || phoneCode >= latestCode) return name;
+  if (latestCode < FIRST_VISIBLE_UPDATER_CODE) return name; // nothing better to send them to yet
   return `${name}. If Update does nothing, open ${host}/download in Chrome and tap Download for Android`;
 }
 
@@ -137,9 +138,16 @@ export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
     const code = z.coerce.number().int().positive().safeParse((req.query as Record<string, unknown>)?.versionCode);
     const { required, requiredAt } = updateState(deviceConfig, latestApp, code.success ? code.data : null);
     const { history: _h, requiredFrom: _r, ...app } = latestApp;
-    const versionName = oldUpdaterName(app.versionName, code.success ? code.data : null, app.versionCode, req.hostname);
+    const phoneCode = code.success ? code.data : null;
+    const versionName = oldUpdaterName(app.versionName, phoneCode, app.versionCode, req.hostname);
+    // Old builds show only "Update required - tap to install" when required, hiding the website hint in the name;
+    // "required" there just repeats the silent install that already fails, so they are told it is optional.
+    const oldUpdater = versionName !== app.versionName;
     // requiredAt: when this optional update becomes required (the phone shows the date).
-    return { available: true, ...app, versionName, downloadPath: "/v1/app/download", required, requiredAt };
+    return {
+      available: true, ...app, versionName, downloadPath: "/v1/app/download",
+      required: oldUpdater ? false : required, requiredAt: oldUpdater ? null : requiredAt,
+    };
   });
 
   // Public link for first installs (people without the app yet). Sign-in still limits who can use it.

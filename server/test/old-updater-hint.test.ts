@@ -1,5 +1,39 @@
-import { describe, expect, it } from "vitest";
+import { randomBytes } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { FIRST_VISIBLE_UPDATER_CODE, oldUpdaterName } from "../src/routes/device.js";
+import { setupTestApp, sha256 } from "./helpers.js";
+
+const TOKEN = "q".repeat(40);
+let t: Awaited<ReturnType<typeof setupTestApp>>;
+beforeAll(async () => {
+  t = await setupTestApp({ APP_PUBLISH_TOKEN: TOKEN });
+  await t.db.$executeRaw`UPDATE settings SET latest_app = NULL`;
+});
+afterAll(async () => {
+  await t.db.$executeRaw`UPDATE settings SET latest_app = NULL`;
+  await t.app.close();
+  await t.db.$disconnect();
+});
+
+describe("GET /v1/app/latest for old builds", () => {
+  it("shows the website hint as optional (old banners hide the name when required), and leaves new phones alone", async () => {
+    const apk = randomBytes(2000);
+    const res = await t.app.inject({
+      method: "POST", url: "/internal/app/publish", payload: apk,
+      headers: {
+        authorization: `Bearer ${TOKEN}`, "content-type": "application/vnd.android.package-archive",
+        "x-version-code": "400", "x-version-name": "1.0.99", "x-content-sha256": sha256(apk), "x-update-required": "true",
+      },
+    });
+    expect(res.statusCode).toBe(201);
+    const old = (await t.app.inject({ url: "/v1/app/latest?versionCode=283" })).json();
+    expect(old.required).toBe(false);
+    expect(old.versionName).toContain("/download");
+    const fresh = (await t.app.inject({ url: "/v1/app/latest?versionCode=360" })).json();
+    expect(fresh.required).toBe(true);
+    expect(fresh.versionName).toBe("1.0.99");
+  });
+});
 
 describe("old phones are told to install from the website", () => {
   const host = "calls.example";
