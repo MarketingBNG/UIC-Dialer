@@ -17,6 +17,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.debounce
@@ -46,6 +47,9 @@ class LiveEvents(
     // Heartbeat every 25 s; 70 s without bytes means the connection is dead.
     private val streamHttp = api.http.newBuilder().readTimeout(70, TimeUnit.SECONDS).build()
     private var job: Job? = null
+    // The open stream: cancelling the job alone doesn't stop a blocking read, so stop() closes this too (each
+    // leave-and-return used to add a connection, and a laptop "dial" then dialled once per connection).
+    @Volatile private var current: Call? = null
     private var started = 0
 
     /** A laptop "dial" request that arrived on this connection (set by AppContainer); see RemoteDialService.handleDial. */
@@ -79,6 +83,8 @@ class LiveEvents(
     internal fun stop() {
         job?.cancel()
         job = null
+        current?.cancel()
+        current = null
     }
 
     private suspend fun run() {
@@ -90,6 +96,7 @@ class LiveEvents(
                 continue
             }
             val call = streamHttp.newCall(Request.Builder().url(api.url("/api/events")).header("Accept", "text/event-stream").build())
+            current = call
             try {
                 stream(call) { event, data ->
                     when (event) {
@@ -124,6 +131,7 @@ class LiveEvents(
                 val data = StringBuilder()
                 while (true) {
                     val line = source.readUtf8Line() ?: break
+                    currentCoroutineContext().ensureActive()
                     when {
                         line.isEmpty() -> {
                             if (data.isNotEmpty() || event != "message") onEvent(event, data.toString())

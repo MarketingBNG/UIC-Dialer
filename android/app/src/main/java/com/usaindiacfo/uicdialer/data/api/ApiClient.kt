@@ -141,7 +141,7 @@ class ApiClient(
             .apply { if (offset != null && totalLength != null) header("Upload-Offset", "$offset").header("Upload-Length", "$totalLength") }
             .put(body)
             .build()
-        return json.decodeFromString(longHttp.newCall(req).awaitBody())
+        return decode(longHttp.newCall(req).awaitBody())
     }
 
     /** How much of this file a previous, interrupted upload delivered. 404 from servers without resume support. */
@@ -249,7 +249,7 @@ class ApiClient(
         post("/v1/followups/missed", MissedCallBatch(items))
 
     suspend fun patchFollowUp(taskId: String, patch: FollowUpPatch): FollowUpItem =
-        json.decodeFromString(send(jsonRequest("/v1/followups/$taskId", "PATCH", json.encodeToString(patch))))
+        decode(send(jsonRequest("/v1/followups/$taskId", "PATCH", json.encodeToString(patch))))
 
     suspend fun contactByPhone(phone: String): ContactByPhone = get("/v1/contacts/by-phone", mapOf("phone" to phone))
 
@@ -268,7 +268,7 @@ class ApiClient(
                 "company" to (company?.trim()?.takeIf { it.isNotEmpty() }?.let { JsonPrimitive(it) } ?: JsonNull),
             ),
         )
-        return json.decodeFromString(send(jsonRequest("/v1/contacts/$id", "PATCH", body.toString())))
+        return decode(send(jsonRequest("/v1/contacts/$id", "PATCH", body.toString())))
     }
 
     /** PATCH /v1/contacts/:id with lead status (null clears) and the whole tag list. */
@@ -279,7 +279,7 @@ class ApiClient(
                 "tags" to kotlinx.serialization.json.JsonArray(tags.map { JsonPrimitive(it) }),
             ),
         )
-        return json.decodeFromString(send(jsonRequest("/v1/contacts/$id", "PATCH", body.toString())))
+        return decode(send(jsonRequest("/v1/contacts/$id", "PATCH", body.toString())))
     }
 
     // ---- Dashboard API ----------------------------------------------------
@@ -320,7 +320,7 @@ class ApiClient(
     suspend fun patchUser(id: String, patch: UserPatch, clearTeam: Boolean = false): AdminUser {
         var obj = json.encodeToJsonElement(patch).jsonObject
         if (clearTeam) obj = JsonObject(obj + ("team" to JsonNull))
-        return json.decodeFromString(send(jsonRequest("/api/users/$id", "PATCH", obj.toString())))
+        return decode(send(jsonRequest("/api/users/$id", "PATCH", obj.toString())))
     }
 
     suspend fun devices(): List<DeviceDto> = get("/api/devices")
@@ -329,7 +329,7 @@ class ApiClient(
 
     suspend fun putDeviceConfig(cfg: DeviceConfig): DeviceConfig {
         val body = JsonObject(json.encodeToJsonElement(cfg).jsonObject - "excludedNumbers")
-        return json.decodeFromString(send(jsonRequest("/api/settings/device-config", "PUT", body.toString())))
+        return decode(send(jsonRequest("/api/settings/device-config", "PUT", body.toString())))
     }
 
     suspend fun stats(): Stats = get("/api/stats")
@@ -337,12 +337,12 @@ class ApiClient(
     suspend fun firefliesUsage(): FirefliesUsage = get("/api/fireflies/usage")
 
     suspend fun putFireflies(patch: FirefliesPatch): FirefliesUsage =
-        json.decodeFromString(send(jsonRequest("/api/settings/fireflies", "PUT", json.encodeToString(patch))))
+        decode(send(jsonRequest("/api/settings/fireflies", "PUT", json.encodeToString(patch))))
 
     suspend fun translationUsage(): TranslationUsage = get("/api/translation/usage")
 
     suspend fun putCostSettings(patch: CostSettingsPatch): TranslationUsage =
-        json.decodeFromString(send(jsonRequest("/api/settings/costs", "PUT", json.encodeToString(patch))))
+        decode(send(jsonRequest("/api/settings/costs", "PUT", json.encodeToString(patch))))
 
     /** Queues an English translation for every transcript that has none yet (admin only). */
     suspend fun translateBackfill(): TranslateBackfill = post("/api/admin/translate-backfill", JsonObject(emptyMap()))
@@ -363,7 +363,7 @@ class ApiClient(
                 "maskPii" to JsonPrimitive(s.maskPii),
             ),
         )
-        return json.decodeFromString(send(jsonRequest("/api/settings/privacy", "PUT", body.toString())))
+        return decode(send(jsonRequest("/api/settings/privacy", "PUT", body.toString())))
     }
 
     suspend fun clientNumbers(): ClientNumberList = get("/api/client-numbers")
