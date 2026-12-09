@@ -50,6 +50,8 @@ export const CRM_FOLLOW_UPS_PER_TICK = 10;
 export const ZOHO_CALLBACKS_EVERY_MS = 3 * MIN;
 const ZOHO_CALLBACK_BACK_MS = 2 * 24 * 60 * MIN;
 const ZOHO_CALLBACK_AHEAD_MS = 2 * 24 * 60 * MIN;
+/** Zoho Outgoing_Call_Status values of a callback still to make. */
+const OPEN_CALL = new Set(["Scheduled", "Overdue"]);
 
 /** A callback a rep scheduled in Zoho ("Call scheduled with X"), for the Today day view. */
 export interface ZohoCallback {
@@ -471,7 +473,7 @@ export class CrmSync {
         ...(callResult ? { Call_Result: callResult } : {}),
         ...(fillFields && hasRecording ? { Voice_Recording__s: link } : {}),
       };
-      if (!missed && call.direction !== "INCOMING") rec["Outbound_Call_Status"] = "Completed";
+      if (!missed && call.direction !== "INCOMING") rec["Outgoing_Call_Status"] = "Completed";
       return rec;
     };
 
@@ -691,7 +693,7 @@ export class CrmSync {
   }
 
   /**
-   * Reads the reps' scheduled Zoho Calls ("Call scheduled with X", no duration yet) from 2 days back to 2 days ahead,
+   * Reads the reps' open scheduled Zoho Calls (status Scheduled or Overdue; Completed / Cancelled ones are left out) from 2 days back to 2 days ahead,
    * with the linked record's phone. Calls the dialer itself scheduled (a contact's crm_follow_up_call_id) are left
    * out: the dialer follow-up already shows.
    */
@@ -700,11 +702,11 @@ export class CrmSync {
     const to = new Date(now.getTime() + ZOHO_CALLBACK_AHEAD_MS);
     const rows = (
       await this.client.searchCalls(
-        `((Call_Start_Time:between:${criteriaTime(from)},${criteriaTime(to)})and(Subject:starts_with:Call scheduled))`,
-        ["Subject", "Call_Start_Time", "Call_Duration", "Owner", "What_Id", "Who_Id"],
+        `(((Outgoing_Call_Status:equals:Scheduled)or(Outgoing_Call_Status:equals:Overdue))and(Call_Start_Time:between:${criteriaTime(from)},${criteriaTime(to)}))`,
+        ["Subject", "Call_Start_Time", "Call_Duration", "Outgoing_Call_Status", "Owner", "What_Id", "Who_Id"],
         200,
       )
-    ).filter((r) => !r["Call_Duration"] && typeof r["Call_Start_Time"] === "string");
+    ).filter((r) => OPEN_CALL.has(String(r["Outgoing_Call_Status"])) && !r["Call_Duration"] && typeof r["Call_Start_Time"] === "string");
     const ours = new Set(
       (await this.db.contact.findMany({ where: { crmFollowUpCallId: { in: rows.map((r) => r.id) } }, select: { crmFollowUpCallId: true } })).map((c) => c.crmFollowUpCallId),
     );
@@ -789,14 +791,14 @@ export class CrmSync {
       if (!next) {
         // Cleared (done, or the outcome needs no follow-up): the Zoho one stops being a pending callback.
         if (c.crmFollowUpCallId) {
-          await this.client.update("Calls", c.crmFollowUpCallId, { Outbound_Call_Status: "Cancelled" }).catch((e: unknown) => {
+          await this.client.update("Calls", c.crmFollowUpCallId, { Outgoing_Call_Status: "Cancelled" }).catch((e: unknown) => {
             if (isGlobalError(e)) throw e; // refused (picklist) or gone: nothing more to do
           });
         }
         await mark({ crmFollowUpCallId: null });
         return;
       }
-      const when = { Call_Start_Time: zohoDateTime(next), Outbound_Call_Status: "Scheduled" };
+      const when = { Call_Start_Time: zohoDateTime(next), Outgoing_Call_Status: "Scheduled" };
       if (c.crmFollowUpCallId) {
         try {
           await this.client.update("Calls", c.crmFollowUpCallId, when);

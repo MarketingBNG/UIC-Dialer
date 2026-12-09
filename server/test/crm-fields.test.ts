@@ -301,7 +301,7 @@ describe("Zoho Call fields, Contact accounts and Sales OS leads", () => {
     const created = f.calls.find((x) => x.method === "POST" && x.body?.data?.[0]?.Subject === "Call scheduled with Meera Shah")!;
     expect(created.body.data[0]).toMatchObject({
       Call_Type: "Outbound",
-      Outbound_Call_Status: "Scheduled",
+      Outgoing_Call_Status: "Scheduled",
       Call_Start_Time: zohoDateTime(at),
       Owner: { id: "zu-rep" },
       What_Id: { id: "L-fu" },
@@ -317,12 +317,12 @@ describe("Zoho Call fields, Contact accounts and Sales OS leads", () => {
     const later = new Date(at.getTime() + 3600_000);
     await t.db.contact.update({ where: { id: c.id }, data: { nextFollowUpAt: later } });
     await sync().followUpTick(500);
-    expect(f.writes(`/Calls/${id}`)[0]!.body.data[0]).toMatchObject({ Call_Start_Time: zohoDateTime(later), Outbound_Call_Status: "Scheduled" });
+    expect(f.writes(`/Calls/${id}`)[0]!.body.data[0]).toMatchObject({ Call_Start_Time: zohoDateTime(later), Outgoing_Call_Status: "Scheduled" });
 
     // Cleared: the Zoho call is cancelled and forgotten.
     await t.db.contact.update({ where: { id: c.id }, data: { nextFollowUpAt: null } });
     await sync().followUpTick(500);
-    expect(f.writes(`/Calls/${id}`).at(-1)!.body.data[0]).toEqual({ Outbound_Call_Status: "Cancelled" });
+    expect(f.writes(`/Calls/${id}`).at(-1)!.body.data[0]).toEqual({ Outgoing_Call_Status: "Cancelled" });
     expect(await t.db.contact.findUniqueOrThrow({ where: { id: c.id } })).toMatchObject({ crmFollowUpCallId: null, crmFollowUpAt: null });
 
     // Switched off in Settings: nothing.
@@ -338,15 +338,19 @@ describe("Zoho Call fields, Contact accounts and Sales OS leads", () => {
     const due = new Date(Math.max(start.getTime() + 60_000, Math.min(now.getTime() + 60_000, end.getTime() - 60_000)));
     const [p1, p2] = [randomPhone(), randomPhone()];
     f.appCalls = [
-      { id: "zs1", Subject: "Call scheduled with Kiran", Call_Start_Time: due.toISOString(), Call_Duration: null, Owner: { email: email.toUpperCase() }, What_Id: { id: "L-k", name: "Kiran" }, $se_module: "Leads" },
-      { id: "zs2", Subject: "Call scheduled with Done", Call_Start_Time: due.toISOString(), Call_Duration: "01:10", Owner: { email }, What_Id: { id: "L-d" }, $se_module: "Leads" },
-      { id: "zs3", Subject: "Call scheduled with Dup", Call_Start_Time: due.toISOString(), Call_Duration: null, Owner: { email }, Who_Id: { id: "C-dup", name: "Dup" } },
+      { id: "zs1", Subject: "Call scheduled with Kiran", Call_Start_Time: due.toISOString(), Call_Duration: null, Outgoing_Call_Status: "Scheduled", Owner: { email: email.toUpperCase() }, What_Id: { id: "L-k", name: "Kiran" }, $se_module: "Leads" },
+      { id: "zs2", Subject: "Call scheduled with Done", Call_Start_Time: due.toISOString(), Call_Duration: "01:10", Outgoing_Call_Status: "Completed", Owner: { email }, What_Id: { id: "L-d" }, $se_module: "Leads" },
+      { id: "zs3", Subject: "Call scheduled with Dup", Call_Start_Time: due.toISOString(), Call_Duration: null, Outgoing_Call_Status: "Overdue", Owner: { email }, Who_Id: { id: "C-dup", name: "Dup" } },
+      // Cancelled or completed in Zoho with no duration: no longer a callback.
+      { id: "zs4", Subject: "Call scheduled with Gone", Call_Start_Time: due.toISOString(), Call_Duration: null, Outgoing_Call_Status: "Cancelled", Owner: { email }, What_Id: { id: "L-k" }, $se_module: "Leads" },
+      { id: "zs5", Subject: "Call scheduled with Made", Call_Start_Time: due.toISOString(), Call_Duration: null, Outgoing_Call_Status: "Completed", Owner: { email }, What_Id: { id: "L-k" }, $se_module: "Leads" },
     ];
     f.records = [{ id: "L-k", Mobile: p1 }, { id: "C-dup", Phone: p2 }];
     // The dialer already has a follow-up today for the second number: it wins.
     await t.db.contact.create({ data: { phoneE164: p2, ownerId: userId, nextFollowUpAt: due } });
     const s = sync();
     await s.refreshZohoCallbacks(now);
+    expect(decodeURIComponent(f.calls.find((c) => c.url.includes("/Calls/search"))!.url)).toContain("(Outgoing_Call_Status:equals:Scheduled)or(Outgoing_Call_Status:equals:Overdue)");
     expect(s.zohoCallbacksFor(email)?.map((z) => z.id).sort()).toEqual(["zs1", "zs3"]);
     const plan = await dayPlan({ db: t.db, config: t.config } as unknown as Deps, userId, now, null, (e) => s.zohoCallbacksFor(e));
     const zoho = plan.items.filter((i) => i.kind === "ZOHO_CALLBACK");
