@@ -224,6 +224,12 @@ private fun DoneCard(state: ListSessionState) {
     }
 }
 
+/** True during a call (any app); false without READ_PHONE_STATE, as before this check existed. */
+private fun isInCall(context: android.content.Context): Boolean = runCatching {
+    context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+        context.getSystemService(android.telecom.TelecomManager::class.java).isInCall
+}.getOrDefault(false)
+
 @Composable
 private fun NextUpCard(
     item: ListItemDto, waiting: Boolean, offline: Boolean, autoDial: Boolean,
@@ -236,11 +242,15 @@ private fun NextUpCard(
     // next contact while the rep was still writing the follow-up message, or after they had left the app.
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val sheetOpen by com.usaindiacfo.uicdialer.ui.dialer.OutcomeUi.open.collectAsStateWithLifecycle()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(item.id, autoDial, waiting, sheetOpen) {
         if (!autoDial || waiting || sheetOpen) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // Never dial over a live call (the rep took an incoming call and came back to the list mid-call).
+            while (isInCall(ctx)) delay(1000)
             secondsLeft = AUTO_DIAL_SECONDS // leaving and coming back starts the count again
             while (secondsLeft > 0) { delay(1000); secondsLeft-- }
+            if (isInCall(ctx)) return@repeatOnLifecycle
             // Clear the flag first so a blocked dial (DNC prompt, no permission) doesn't leave "in 0s" on screen.
             onCancelAutoDial()
             onCall()

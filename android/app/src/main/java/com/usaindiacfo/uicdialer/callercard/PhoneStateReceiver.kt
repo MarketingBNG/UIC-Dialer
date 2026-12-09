@@ -67,7 +67,9 @@ class PhoneStateReceiver : BroadcastReceiver() {
         val c = context.container
         if (c.tokenStore.user.value == null) return null
         val cfg = c.deviceConfigRepository.current()
-        val decision = PrivacyFilter.decide(number, cfg, AndroidContactCheck(context, c.db.clientHashes()))
+        // Before this rep's settings arrive the excluded list is empty: hold (card from the phone only, nothing sent).
+        val known = runCatching { c.deviceConfigRepository.settingsKnown() }.getOrDefault(false)
+        val decision = PrivacyFilter.decide(number, cfg, AndroidContactCheck(context, c.db.clientHashes()), known)
         if (decision is PrivacyDecision.Skip) return null
         val local = CallerLookup.local(number, c.contactCache.recent + c.contactCache.followUps, c.contactCache.today?.let { it.items + it.upcoming }.orEmpty())
         // Undecided numbers (business-only, no Contacts permission) are not sent to the server.

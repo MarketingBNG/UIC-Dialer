@@ -83,7 +83,7 @@ class CallLogSync(private val context: Context, private val c: AppContainer) {
         val appDials = DialPrefs(context).recentAppDials
         val sims = SimInfo.active(context)
         val accounts = SimInfo.accountToSub(context)
-        val settingsKnown = runCatching { c.deviceConfigRepository.settingsKnown() }.getOrDefault(true)
+        val settingsKnown = runCatching { c.deviceConfigRepository.settingsKnown() }.getOrDefault(false)
         while (!isStopped()) {
             val cursor = prefs.callLogCursor
             val since = if (cursor < 0) CallLogPlan.firstRunSince(System.currentTimeMillis(), cfg.backlogCutoffDays) else null

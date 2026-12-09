@@ -214,7 +214,7 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
             prefs.failedRetriedForVersion = com.usaindiacfo.uicdialer.BuildConfig.VERSION_CODE
         }
         sweepUploadCache()
-        val settingsKnown = runCatching { c.deviceConfigRepository.settingsKnown() }.getOrDefault(true)
+        val settingsKnown = runCatching { c.deviceConfigRepository.settingsKnown() }.getOrDefault(false)
         val parallel = if (c.isLowRamDevice) 1 else cfg.maxParallelUploads.coerceIn(1, 4)
         val tried = HashSet<Long>()
         var outcome = UploadOutcome.DONE

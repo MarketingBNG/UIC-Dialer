@@ -4,6 +4,10 @@ import android.content.Context
 import android.provider.CallLog
 import androidx.core.app.NotificationCompat
 import com.usaindiacfo.uicdialer.R
+import com.usaindiacfo.uicdialer.container
+import com.usaindiacfo.uicdialer.sync.AndroidContactCheck
+import com.usaindiacfo.uicdialer.sync.PrivacyDecision
+import com.usaindiacfo.uicdialer.sync.PrivacyFilter
 import com.usaindiacfo.uicdialer.detect.CallLogEntry
 import com.usaindiacfo.uicdialer.detect.CallLogMatcher
 import com.usaindiacfo.uicdialer.reminders.Notifications
@@ -27,7 +31,7 @@ object ExternalCallPrompt {
             .filter { !(it.type == CallLog.Calls.OUTGOING_TYPE && DialLogic.isAppDial(appDials, it.number, it.dateMs)) }
             .maxByOrNull { it.dateMs }
 
-    fun run(context: Context) {
+    suspend fun run(context: Context) {
         if (!CallLogMatcher.hasPermission(context)) return
         val prefs = DialPrefs(context)
         val sp = context.getSharedPreferences("external_prompt", Context.MODE_PRIVATE)
@@ -39,6 +43,12 @@ object ExternalCallPrompt {
         val call = pick(entries, prefs.recentAppDials, sp.getLong("last", 0), now) ?: return
         sp.edit().putLong("last", call.dateMs).apply()
         val number = call.number!!
+        // Same rule as uploads: a personal, excluded or not-yet-known number is never asked about (the sheet
+        // would look it up on the server and could log it there).
+        val c = context.container
+        val known = runCatching { c.deviceConfigRepository.settingsKnown() }.getOrDefault(false)
+        val decision = PrivacyFilter.decide(number, c.deviceConfigRepository.current(), AndroidContactCheck(context, c.db.clientHashes()), known)
+        if (decision !is PrivacyDecision.Upload) return
         prefs.pending = PendingDial(DialLogic.cleanNumber(number), call.dateMs, UUID.randomUUID().toString())
         val who = call.cachedName?.takeIf { it.isNotBlank() } ?: number
         val n = NotificationCompat.Builder(context, Notifications.CH_FOLLOWUPS)
