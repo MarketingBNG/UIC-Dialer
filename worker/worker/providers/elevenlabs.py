@@ -104,6 +104,11 @@ def words_to_segments(words: list[dict], to_original=lambda t: t) -> list[dict]:
     return out
 
 
+def _fallback_takes(fallback, job: dict) -> bool:
+    supported = getattr(fallback, "SUPPORTED_MIME", None)
+    return supported is None or (job.get("mimeType") or "").lower() in supported
+
+
 class ElevenLabsProvider:
     name = "elevenlabs"
     remote = True  # handles the whole job itself (download, check, fallback); see main.process_job
@@ -162,7 +167,9 @@ class ElevenLabsProvider:
                           tag=tag)
 
     def _fall_back(self, api, job: dict, language: str | None, why: str) -> Transcript:
-        if self.fallback:
+        # Fireflies refuses some phone formats (amr, 3gp, opus) as a permanent error: such a call waits for
+        # ElevenLabs to come back instead of failing for good.
+        if self.fallback and _fallback_takes(self.fallback, job):
             return self.fallback.transcribe_job(api, job, language)
         raise RuntimeError(f"ELEVENLABS: {why}")  # the API retries the job later
 

@@ -153,3 +153,15 @@ def test_unreadable_audio_is_permanent(monkeypatch):
 
 def test_speech_parts_on_silence():
     assert vad.speech_parts(np.zeros(SR * 3, dtype=np.float32)) == []
+
+
+@respx.mock
+def test_quota_with_format_fireflies_refuses_waits_instead_of_failing(monkeypatch):
+    respx.post(API).mock(return_value=Response(401, json={"detail": {"status": "quota_exceeded"}}))
+    fb = FakeFallback()
+    fb.SUPPORTED_MIME = {"audio/mp4"}
+    p = provider(monkeypatch, [(0.0, 30.0)], fallback=fb)
+    with pytest.raises(RuntimeError):
+        p.transcribe_job(FakeApi(), {**JOB, "mimeType": "audio/amr"}, None)
+    assert fb.jobs == []
+    assert p.transcribe_job(FakeApi(), {**JOB, "jobId": "j2", "mimeType": "audio/mp4"}, None).text == "from fireflies"

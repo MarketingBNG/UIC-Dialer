@@ -91,6 +91,7 @@ class FirefliesError(Exception):
 
 class FirefliesProvider:
     name = "fireflies"
+    SUPPORTED_MIME = SUPPORTED_MIME
     remote = True  # needs no local audio file; works through the API (see main.process_job)
 
     def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None, sleep=time.sleep) -> None:
