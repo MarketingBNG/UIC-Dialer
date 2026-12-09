@@ -142,6 +142,16 @@ export function listScope(user: User): Prisma.CallListWhereInput {
   return { OR: mine };
 }
 
+/**
+ * Lists a manager may change (rename, reassign, add or remove contacts): made by them or someone they manage.
+ * Narrower than listScope: being an assignee, or having a team member on an admin's list, only lets them watch it.
+ */
+export function listEditScope(user: User): Prisma.CallListWhereInput {
+  if (user.role === "ADMIN") return {};
+  if (user.role === "MANAGER") return { OR: [{ createdById: user.id }, { createdBy: managedUsers(user) }] };
+  return { createdById: user.id };
+}
+
 /** The list for a rep session: 404 unknown, 403 NOT_ASSIGNED. */
 export async function assignedList(db: Deps["db"], userId: string, listId: string) {
   const list = await db.callList.findUnique({

@@ -10,6 +10,7 @@ import {
   itemDtos,
   itemInclude,
   listInclude,
+  listEditScope,
   listScope,
   listSummaries,
   nextItem,
@@ -86,7 +87,7 @@ export async function listRoutes(app: FastifyInstance, deps: Deps) {
   const isManager = (u: User) => u.role === "ADMIN" || u.role === "MANAGER";
 
   const managedList = async (user: User, id: string) => {
-    const list = await deps.db.callList.findFirst({ where: { AND: [{ id }, listScope(user)] }, include: listInclude });
+    const list = await deps.db.callList.findFirst({ where: { AND: [{ id }, listEditScope(user)] }, include: listInclude });
     if (!list) throw new HttpError(404, "Call list not found");
     return list;
   };

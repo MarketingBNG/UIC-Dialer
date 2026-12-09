@@ -134,7 +134,8 @@ async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssig
     if (p && p.status !== "INVALID") {
       // Sales OS gave the (still uncalled) lead to another rep: follow it, unless the number belongs to someone else.
       const to = repUser.get(a.rep!)!;
-      if (p.assignedToId !== to && p.contactId && (await moveLead(deps, p.id, p.contactId, p.assignedToId, to))) out.moved++;
+      // Only a lead we actually gave to a rep follows: an EXISTING_OWNER lead stays with that owner, a DNC one with nobody.
+      if (p.status === "ASSIGNED" && p.assignedToId !== to && p.contactId && (await moveLead(deps, p.id, p.contactId, p.assignedToId, to))) out.moved++;
       else out.skipped++;
       continue;
     }

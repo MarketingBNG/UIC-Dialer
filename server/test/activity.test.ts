@@ -172,6 +172,12 @@ describe("device contact endpoints", () => {
     expect(other).toMatchObject({ contact: null, activities: [], lastSummary: null, brief: null, lastCoaching: null, salesOs: null });
     expect(other.other).toMatchObject({ name: "Zed Unique", dnc: false, lastCalledBy: null });
     expect(JSON.stringify(other.other)).not.toContain(contact.id);
+    // Logging a call on it does not make it B's: B still gets only the basics, and cannot edit it.
+    expect((await post(b.headers, { phone, outcome: "NO_ANSWER" })).statusCode).toBeLessThan(300);
+    const after = (await t.app.inject({ url: `/v1/contacts/by-phone?phone=${phone}`, headers: b.headers })).json();
+    expect(after.contact).toBeNull();
+    expect(after.other).toMatchObject({ name: "Zed Unique" });
+    expect((await t.app.inject({ method: "PATCH", url: `/v1/contacts/${contact.id}`, headers: b.headers, payload: { name: "Hijack" } })).statusCode).toBe(404);
     // A number nobody at UIC knows: nothing.
     expect((await t.app.inject({ url: `/v1/contacts/by-phone?phone=${randomMobile()}`, headers: b.headers })).json().other).toBeNull();
 

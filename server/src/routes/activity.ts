@@ -26,7 +26,7 @@ import {
 import { CONTACT_FILTERS, ContactFilter, STATUSES, dashContactWhere, filterWhere, listOrder, searchWhere } from "../activity/contacts.js";
 import { Mapping, autoMapping, mapRows, parseCsv, previewImport, runImport } from "../activity/csv.js";
 import { assignLead } from "../leads/assign.js";
-import { addItems, listScope } from "../lists/service.js";
+import { addItems, listEditScope } from "../lists/service.js";
 import { audit } from "../audit.js";
 import { LeadFields, getLeadSettings, leadUpdate } from "../leads/tags.js";
 import { getAiSettings } from "../ai/settings.js";
@@ -461,7 +461,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     const user = currentUser(req);
     const body = ImportBody.parse(req.body);
     if (body.ownerId) await checkAssignable(deps, user, body.ownerId);
-    if (body.listId && !(await deps.db.callList.findFirst({ where: { AND: [{ id: body.listId }, listScope(user)] }, select: { id: true } }))) {
+    if (body.listId && !(await deps.db.callList.findFirst({ where: { AND: [{ id: body.listId }, listEditScope(user)] }, select: { id: true } }))) {
       throw new HttpError(404, "Call list not found");
     }
     const rows = parseCsv(body.csv);

@@ -293,6 +293,34 @@ describe("Sales OS sync", () => {
     expect(await t.db.followUpTask.count({ where: { contactId: contact.id, userId: a.id } })).toBe(0);
   });
 
+  it("never moves a number another rep already owned (EXISTING_OWNER) when Sales OS reassigns the lead", async () => {
+    await saveSalesOsSettings(t.db, { ...defaultsSalesOs(), enabled: true, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234" });
+    const [owner, a, b] = await Promise.all([
+      t.db.user.create({ data: { email: uniqueEmail("sosx") } }),
+      t.db.user.create({ data: { email: uniqueEmail("sosa") } }),
+      t.db.user.create({ data: { email: uniqueEmail("sosb") } }),
+    ]);
+    const mobile = randomMobile();
+    const contact = await t.db.contact.create({ data: { phoneE164: `+91${mobile}`, ownerId: owner.id, name: "Owned" } });
+    const fake = new FakeSalesOs();
+    fake.reps = [
+      { key: "ra", name: "A", email: a.email },
+      { key: "rb", name: "B", email: b.email },
+    ];
+    const leadId = `zl_${randomUUID().slice(0, 8)}`;
+    fake.leads.set(leadId, { lead: { id: leadId, lastName: "Owned", phone: `+91${mobile}` }, research: null });
+    fake.open = [{ leadId, tier: "A", rep: "ra", assignedAt: new Date().toISOString() }];
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    await loop.runOnce();
+    const ev = await t.db.leadEvent.findFirstOrThrow({ where: { externalId: leadId } });
+    expect(ev.status).toBe("EXISTING_OWNER");
+    fake.open = [{ leadId, tier: "A", rep: "rb", assignedAt: new Date().toISOString() }];
+    const s = await loop.runOnce();
+    expect(s.lastRun?.moved).toBe(0);
+    expect((await t.db.contact.findUniqueOrThrow({ where: { id: contact.id } })).ownerId).toBe(owner.id);
+    expect((await t.db.leadEvent.findUniqueOrThrow({ where: { id: ev.id } })).status).toBe("EXISTING_OWNER");
+  });
+
   it("does nothing while switched off", async () => {
     await saveSalesOsSettings(t.db, { ...defaultsSalesOs(), enabled: false, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234" });
     const fake = new FakeSalesOs();

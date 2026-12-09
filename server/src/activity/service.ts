@@ -116,13 +116,14 @@ export function activityDto(a: ActivityRow) {
 }
 
 /**
- * Contacts a rep works with: owned, with any activity of theirs, or on a (non-archived) call list assigned to them.
+ * Contacts a rep works with: owned, unowned with an activity of theirs, or on a (non-archived) call list assigned to
+ * them. Another rep's customer never joins by logging a call on it: that would open its notes, plan and edits.
  */
 export function repContactScope(userId: string): Prisma.ContactWhereInput {
   return {
     OR: [
       { ownerId: userId },
-      { activities: { some: { userId } } },
+      { ownerId: null, activities: { some: { userId } } },
       {
         listItems: {
           some: { state: { not: "REMOVED" }, list: { state: { not: "ARCHIVED" }, assignees: { some: { userId } } } },
