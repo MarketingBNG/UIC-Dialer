@@ -67,34 +67,44 @@ export function researchNote(a: Pick<SalesOsAssignment, "tier" | "tierReason">, 
   return lines.join("\n").slice(0, 2000);
 }
 
-/** 429s in a row (no successful call between) that mean the key's own ceiling, not one person's limit: stop the pass. */
+/** Older Sales OS (429 without a limit field): this many in a row (no success between) are taken as the key's ceiling. */
 const LIMITED_IN_A_ROW = 3;
 /** Wait after a 429 that has no Retry-After. */
 const DEFAULT_RETRY_AFTER_S = 60;
 
 /**
- * Sales OS limits each person (x-act-as) on its own, and the whole key with a higher ceiling. A 429 for one person
- * skips that person until Retry-After; several 429s in a row mean the ceiling, and the pass stops. Kept between passes.
+ * Sales OS limits each person (x-act-as) on its own, and the whole key with a higher ceiling; the 429 says which
+ * (limit "person" / "key"). A person's 429 skips that person until Retry-After. The key's 429 stops the pass and pauses
+ * every Sales OS call until Retry-After. Kept between passes.
  */
 export class PersonLimits {
   private readonly until = new Map<string, number>();
+  private keyUntil = 0;
   private streak = 0;
 
+  /** This person can't be asked now (their own limit, or the whole key's). */
   blocked(email: string, now: Date) {
-    return (this.until.get(email.toLowerCase()) ?? 0) > now.getTime();
+    return this.keyBlocked(now) || (this.until.get(email.toLowerCase()) ?? 0) > now.getTime();
+  }
+
+  keyBlocked(now: Date) {
+    return this.keyUntil > now.getTime();
   }
 
   ok() {
     this.streak = 0;
   }
 
-  /** Records this person's 429; rethrows it when too many came in a row. */
+  /** Records a 429 for this person; rethrows it when it is the whole key's limit. */
   limited(email: string, e: SalesOsError, now: Date) {
-    this.until.set(email.toLowerCase(), now.getTime() + (e.retryAfterSec ?? DEFAULT_RETRY_AFTER_S) * 1000);
-    if (++this.streak >= LIMITED_IN_A_ROW) {
+    const until = now.getTime() + (e.retryAfterSec ?? DEFAULT_RETRY_AFTER_S) * 1000;
+    const key = e.limit === "key" || (e.limit === null && ++this.streak >= LIMITED_IN_A_ROW);
+    if (key) {
       this.streak = 0;
+      this.keyUntil = until;
       throw e;
     }
+    this.until.set(email.toLowerCase(), until);
   }
 }
 
@@ -343,7 +353,8 @@ async function pushOutcomes(deps: Deps, client: SalesOsClient, now: Date, limits
     if (sent >= PUSHES_PER_PASS) break;
     sent++;
     try {
-      await client.setOutcome(r.salesOsLeadId!, want.outcome, actAs, want.callbackAt);
+      // callId: the id our call log sent, so the outcome lands on this call (409 unknown_call: retried later).
+      await client.setOutcome(r.salesOsLeadId!, want.outcome, actAs, want.callbackAt, r.callId);
       limits.ok();
       await deps.db.salesOsCallPush.update({ where: { callId: r.callId }, data: { outcome: want.outcome, outcomeActivityId: act.id, outcomeError: null } });
       out.outcomes++;
@@ -480,6 +491,33 @@ export class SalesOsLoop {
     return { items: this.callbacks.byUser.get(userId) ?? [], at: this.callbacks.at };
   }
 
+  /**
+   * Day view Done / Snooze: clears (null) or moves the rep's callback in Sales OS too (no call is logged there).
+   * Best effort: false when Sales OS or sending is off, the rep is over their limit, or Sales OS refused (the lead was
+   * closed or moved, or is no longer a callback); the dialer's own mark stands either way.
+   */
+  async setCallback(actAs: string, leadId: string, at: Date | null, now = new Date()): Promise<boolean> {
+    const s = await this.settings();
+    if (!s?.pushCalls || this.limits.blocked(actAs, now)) return false;
+    try {
+      await this.client(s).setCallback(leadId, at ? at.toISOString() : null, actAs);
+      this.limits.ok();
+      return true;
+    } catch (e) {
+      if (e instanceof SalesOsError && e.status === 429) {
+        try {
+          this.limits.limited(actAs, e, now);
+        } catch {
+          // The key's limit: now paused for everyone; nothing more to do here.
+        }
+        return false;
+      }
+      // 400 / 403 / 404 / 409 are expected answers; anything else (key refused, Sales OS down) is worth a log line.
+      if (!(e instanceof SalesOsError) || e.status === 401 || e.status === 0 || e.status >= 500) this.opts.onError?.(e);
+      return false;
+    }
+  }
+
   /** Calls and outcomes out only (the quick tick). */
   async sendOnce(now = new Date()): Promise<SalesOsStatus> {
     await this.exclusive(() => this.sendPass(now));
@@ -501,7 +539,8 @@ export class SalesOsLoop {
 
   private async leadsPass(now: Date) {
     const s = await this.settings();
-    if (!s) return;
+    // The whole key is over its Sales OS limit: nothing is asked until Retry-After (lastError still says why).
+    if (!s || this.limits.keyBlocked(now)) return;
     this.status.running = true;
     this.status.lastRunAt = now;
     try {
@@ -532,6 +571,7 @@ export class SalesOsLoop {
   /** Needs the rep list from a leads pass (rep keys for calls); until one has run it does nothing. */
   private async sendPass(now: Date) {
     const s = await this.settings();
+    // Calls still go out while the key is over its limit (the call log is never limited); outcomes wait (blocked()).
     if (!s?.pushCalls || this.status.reps.length === 0) return;
     try {
       const client = this.client(s);

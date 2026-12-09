@@ -163,7 +163,7 @@ function DayCard({ item, when, late }: { item: DayItem; when: string; late?: boo
 
 const SNOOZE_MS = 60 * 60_000;
 
-/** Done / Snooze 1 hour on a Sales OS callback: kept in the dialer only (Sales OS is not changed). */
+/** Done / Snooze 1 hour on a Sales OS callback: kept in the dialer, and Sales OS clears / moves its callback too. */
 function CallbackActions({ item, label }: { item: SalesOsCallbackItem; label: string }) {
   const qc = useQueryClient();
   const mark = useMutation({
@@ -177,7 +177,7 @@ function CallbackActions({ item, label }: { item: SalesOsCallbackItem; label: st
         variant="ghost"
         size="icon"
         className="size-11 sm:size-9"
-        title="Done (hides it here; Sales OS is not changed)"
+        title="Done (clears the callback here and in Sales OS)"
         aria-label={`Done: ${label}`}
         disabled={mark.isPending}
         onClick={() => mark.mutate({ action: "done" })}

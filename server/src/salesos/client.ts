@@ -13,6 +13,8 @@ export class SalesOsError extends Error {
     readonly code: string | null = null,
     /** 429: the Retry-After header, in seconds (null when missing). */
     readonly retryAfterSec: number | null = null,
+    /** 429: which limit refused it. person = only that x-act-as person; key = the whole key (null: older Sales OS). */
+    readonly limit: "person" | "key" | null = null,
   ) {
     super(message);
   }
@@ -111,7 +113,7 @@ export class SalesOsClient {
       json = null;
     }
     if (!res.ok) {
-      const j = (json ?? {}) as { error?: unknown; code?: unknown; message?: unknown };
+      const j = (json ?? {}) as { error?: unknown; code?: unknown; message?: unknown; limit?: unknown };
       const code = typeof j.error === "string" ? j.error : typeof j.code === "string" ? j.code : null;
       const plain =
         res.status === 401 ? "Sales OS refused the API key (wrong, revoked or expired)" :
@@ -119,7 +121,8 @@ export class SalesOsClient {
         typeof j.message === "string" ? j.message :
         res.status === 403 ? "Sales OS refused this (forbidden)" : `Sales OS answered ${res.status}`;
       const ra = Number(res.headers.get("retry-after"));
-      throw new SalesOsError(plain, res.status, code, Number.isFinite(ra) && ra > 0 ? ra : null);
+      const limit = j.limit === "person" || j.limit === "key" ? j.limit : null;
+      throw new SalesOsError(plain, res.status, code, Number.isFinite(ra) && ra > 0 ? ra : null, limit);
     }
     return json as T;
   }
@@ -147,9 +150,24 @@ export class SalesOsClient {
     return this.call<SalesOsLeadDetail>("GET", `/api/leads/${encodeURIComponent(id)}`, this.as(actAs));
   }
 
-  /** The outcome of the lead's last call, as the rep the lead is allocated to. callback needs callbackAt. */
-  async setOutcome(leadId: string, outcome: SalesOsOutcome, actAs: string, callbackAt?: string): Promise<void> {
-    await this.call("POST", `/api/allocation/lead/${encodeURIComponent(leadId)}/outcome`, this.as(actAs), { outcome, ...(callbackAt ? { callbackAt } : {}) });
+  /**
+   * The outcome of one call (callId: the id the dialer sent in its call log), as the rep the lead is allocated to.
+   * callback needs callbackAt with a zone (ISO with Z). 409 unknown_call: Sales OS has no such call on the lead yet.
+   */
+  async setOutcome(leadId: string, outcome: SalesOsOutcome, actAs: string, callbackAt?: string, callId?: string): Promise<void> {
+    await this.call("POST", `/api/allocation/lead/${encodeURIComponent(leadId)}/outcome`, this.as(actAs), {
+      outcome,
+      ...(callbackAt ? { callbackAt } : {}),
+      ...(callId ? { callId } : {}),
+    });
+  }
+
+  /**
+   * Moves (a time with a zone) or clears (null) an open lead's callback; no call is logged. 404 not_assigned,
+   * 409 lead_closed / not_a_callback, 403 another rep's lead.
+   */
+  async setCallback(leadId: string, callbackAt: string | null, actAs: string): Promise<void> {
+    await this.call("POST", `/api/allocation/lead/${encodeURIComponent(leadId)}/callback`, this.as(actAs), { callbackAt });
   }
 
   /**

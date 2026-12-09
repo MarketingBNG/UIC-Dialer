@@ -109,9 +109,9 @@ export const CallbackMarkBody = z.object({
 });
 
 /**
- * Done / Snooze on the rep's own Sales OS callback, kept in the dialer only (Sales OS is not changed: a call outcome
- * there would claim a call that never happened). The mark is for Sales OS's current callback time; if Sales OS sets a
- * new time the callback shows again.
+ * Done / Snooze on the rep's own Sales OS callback. The dialer keeps its own mark (for Sales OS's current callback
+ * time; a new Sales OS time shows the callback again), and Sales OS is told too through its callback endpoint (Done
+ * clears it, Snooze moves it; no call is logged there). salesOs: whether Sales OS took the change (best effort).
  */
 export async function markCallback(
   deps: Deps,
@@ -120,7 +120,7 @@ export async function markCallback(
   body: z.infer<typeof CallbackMarkBody>,
   now = new Date(),
   callbacks: { items: SalesOsCallback[] } | null = deps.salesOs?.callbacksFor(userId) ?? null,
-): Promise<{ ok: true }> {
+): Promise<{ ok: true; salesOs: boolean }> {
   const cb = callbacks?.items.find((c) => c.leadId === leadId);
   if (!cb) throw new HttpError(404, "This callback is no longer in Sales OS");
   let until: Date | null = null;
@@ -130,7 +130,11 @@ export async function markCallback(
   }
   const data = { callbackAt: cb.callbackAt, action: body.action === "done" ? "DONE" : "SNOOZE", until };
   await deps.db.salesOsCallbackMark.upsert({ where: { userId_leadId: { userId, leadId } }, create: { userId, leadId, ...data }, update: data });
-  return { ok: true };
+  // As the rep (the callback is on their own Sales OS list). Sales OS then pushes a "callback" event and the next read
+  // shows its new time (a snooze) or drops it (done); until then the dialer's mark covers it.
+  const user = deps.salesOs ? await deps.db.user.findUnique({ where: { id: userId }, select: { email: true } }) : null;
+  const salesOs = user ? await deps.salesOs!.setCallback(user.email, leadId, until, now).catch(() => false) : false;
+  return { ok: true, salesOs };
 }
 
 /** Callbacks with the rep's marks applied: Done ones dropped, snoozed ones moved (only while Sales OS keeps that time). */

@@ -202,7 +202,7 @@ function Form({ view }: { view: SalesOsView }) {
         />
         <SwitchRow
           label="Send calls and outcomes to Sales OS"
-          hint="Sent the moment a call or outcome is saved: time, length, rep and outcome (no recording)."
+          hint="Sent the moment a call or outcome is saved: time, length, rep and outcome (no recording). Done / Snooze on a Sales OS callback in Today also clears / moves it in Sales OS."
           disabled={save.isPending}
           checked={s.pushCalls}
           onChange={(v) => save.mutate({ pushCalls: v })}

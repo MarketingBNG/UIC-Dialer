@@ -35,16 +35,21 @@ class FakeSalesOs {
   leadCalls = 0;
   broken = new Set<string>();
   pushed: DialerCallPush[] = [];
-  outcomes: { leadId: string; outcome: string; callbackAt?: string }[] = [];
+  outcomes: { leadId: string; outcome: string; callbackAt?: string; callId?: string }[] = [];
   /** People (emails, lower case) over their own Sales OS limit: every call acting for them gets 429. */
   limited = new Set<string>();
+  /** The 429's limit field ("person" / "key"; null = an older Sales OS that doesn't say). */
+  limitKind: "person" | "key" | null = null;
+  /** /callback writes, and the status they answer with (null = accepted). */
+  callbackWrites: { leadId: string; callbackAt: string | null; actAs: string }[] = [];
+  callbackStatus: number | null = null;
   /** /allocation/mine calls per person (lower case). */
   mineCalls = new Map<string, number>();
   /** Status /outcome answers with (e.g. 403: the lead is another rep's now); null = accepted. */
   outcomeStatus: number | null = null;
   outcomeTries = 0;
   private limit(email: string) {
-    if (this.limited.has(email.toLowerCase())) throw new SalesOsError("Sales OS rate limit reached; trying again later", 429, "rate_limited", 30);
+    if (this.limited.has(email.toLowerCase())) throw new SalesOsError("Sales OS rate limit reached; trying again later", 429, "rate_limited", 30, this.limitKind);
   }
   asClient(): SalesOsClient {
     return {
@@ -67,12 +72,17 @@ class FakeSalesOs {
         this.pushed.push(c);
         return c.leadId ?? null;
       },
-      setOutcome: async (leadId: string, outcome: string, actAs: string, callbackAt?: string) => {
+      setOutcome: async (leadId: string, outcome: string, actAs: string, callbackAt?: string, callId?: string) => {
         this.actAs.push(actAs);
         this.outcomeTries++;
         this.limit(actAs);
         if (this.outcomeStatus) throw new SalesOsError("Sales OS refused this (forbidden)", this.outcomeStatus, "forbidden");
-        this.outcomes.push({ leadId, outcome, ...(callbackAt ? { callbackAt } : {}) });
+        this.outcomes.push({ leadId, outcome, ...(callbackAt ? { callbackAt } : {}), ...(callId ? { callId } : {}) });
+      },
+      setCallback: async (leadId: string, callbackAt: string | null, actAs: string) => {
+        this.limit(actAs);
+        if (this.callbackStatus) throw new SalesOsError("Sales OS answered 409", this.callbackStatus, "not_a_callback");
+        this.callbackWrites.push({ leadId, callbackAt, actAs });
       },
     } as unknown as SalesOsClient;
   }
@@ -277,12 +287,12 @@ describe("Sales OS sync", () => {
       data: { clientId: randomUUID(), contactId: contact.id, userId: rep.id, type: "CALL", outcome: "CALL_BACK", followUpAt, callId: call.id, occurredAt: new Date() },
     });
     await loop.sendOnce();
-    expect(fake.outcomes).toEqual([{ leadId, outcome: "callback", callbackAt: followUpAt.toISOString() }]);
+    expect(fake.outcomes).toEqual([{ leadId, outcome: "callback", callbackAt: followUpAt.toISOString(), callId: call.id }]);
     await loop.sendOnce();
     expect(fake.outcomes).toHaveLength(1);
     await t.db.activity.update({ where: { id: act.id }, data: { outcome: "NOT_INTERESTED" } });
     await loop.sendOnce();
-    expect(fake.outcomes.at(-1)).toEqual({ leadId, outcome: "not_fit" });
+    expect(fake.outcomes.at(-1)).toEqual({ leadId, outcome: "not_fit", callId: call.id });
   });
 
   it("follows Sales OS when it gives an uncalled lead to another rep", async () => {
@@ -423,6 +433,75 @@ describe("Sales OS rate limits and refusals", () => {
     await loop.sendOnce();
     expect(fake.outcomeTries).toBe(before + 1);
     expect(await t.db.salesOsCallPush.findUnique({ where: { callId: call.id } })).toMatchObject({ outcome: "no_answer", outcomeError: null });
+
+    // Accepted outcomes name the call (the id our call log sent).
+    fake.outcomeStatus = null;
+    const call2 = await t.db.call.create({
+      data: { userId: rep.id, phoneE164: contact.phoneE164, direction: "OUTGOING", startedAt: new Date(), durationS: 40, originalSha256: randomUUID() },
+    });
+    await loop.sendOnce();
+    await t.db.activity.create({
+      data: { clientId: randomUUID(), contactId: contact.id, userId: rep.id, type: "CALL", outcome: "INTERESTED", callId: call2.id, occurredAt: new Date() },
+    });
+    await loop.sendOnce();
+    expect(fake.outcomes.at(-1)).toMatchObject({ leadId, outcome: "connected", callId: call2.id });
+  });
+
+  it("limit \"person\" skips only that rep, even several in a row", async () => {
+    await on();
+    const users = await Promise.all([1, 2, 3].map(() => t.db.user.create({ data: { email: uniqueEmail("sosper") } })));
+    const fake = new FakeSalesOs();
+    fake.limitKind = "person";
+    fake.reps = users.map((u, i) => ({ key: `per${i}`, name: `P${i}`, email: u.email }));
+    for (const u of users) fake.limited.add(u.email.toLowerCase());
+    const s = await new SalesOsLoop(deps(), { clientFor: () => fake.asClient() }).runOnce();
+    expect(s.lastError).toBeNull();
+    expect(s.lastRun?.held).toBeGreaterThanOrEqual(3);
+  });
+
+  it("limit \"key\" stops the pass and pauses every Sales OS read until Retry-After", async () => {
+    await on();
+    const user = await t.db.user.create({ data: { email: uniqueEmail("soskey") } });
+    const fake = new FakeSalesOs();
+    fake.limitKind = "key";
+    fake.reps = [{ key: "k1", name: "K", email: user.email }];
+    fake.limited.add(user.email.toLowerCase());
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    const s = await loop.runOnce();
+    expect(s.lastError).toMatch(/rate limit/);
+    const asked = [...fake.mineCalls.values()].reduce((a, b) => a + b, 0);
+    fake.limited.clear();
+    await loop.runOnce();
+    expect([...fake.mineCalls.values()].reduce((a, b) => a + b, 0)).toBe(asked);
+    expect(loop.status.lastError).toMatch(/rate limit/);
+  });
+
+  it("Day view Done / Snooze also clear / move the callback in Sales OS (as the rep); a refusal keeps the dialer's mark", async () => {
+    await on();
+    const email = uniqueEmail("soscbw");
+    const rep = await t.db.user.create({ data: { email } });
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "cbw", name: "W", email }];
+    const at = new Date(Date.now() + 2 * 3600_000);
+    const [a, b] = [`zl_${randomUUID().slice(0, 8)}`, `zl_${randomUUID().slice(0, 8)}`];
+    fake.callbacks = [a, b].map((leadId) => ({ leadId, tier: "A", rep: "cbw", assignedAt: new Date().toISOString(), callbackAt: at.toISOString() }));
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    await loop.runOnce();
+    const d = { ...deps(), salesOs: loop } as unknown as Deps;
+    const now = new Date();
+
+    const soon = new Date(now.getTime() + 3600_000);
+    expect(await markCallback(d, rep.id, a, { action: "snooze", until: soon.toISOString() }, now)).toEqual({ ok: true, salesOs: true });
+    expect(await markCallback(d, rep.id, b, { action: "done" }, now)).toEqual({ ok: true, salesOs: true });
+    expect(fake.callbackWrites).toEqual([
+      { leadId: a, callbackAt: soon.toISOString(), actAs: email },
+      { leadId: b, callbackAt: null, actAs: email },
+    ]);
+
+    // Sales OS refuses (e.g. no longer a callback): the dialer's own mark still applies.
+    fake.callbackStatus = 409;
+    expect(await markCallback(d, rep.id, a, { action: "done" }, now)).toEqual({ ok: true, salesOs: false });
+    expect((await dayPlan(d, rep.id, now, loop.callbacksFor(rep.id))).items.some((i) => i.key === `salesos:${a}`)).toBe(false);
   });
 });
 

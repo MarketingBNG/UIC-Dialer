@@ -455,7 +455,7 @@ model WorkerSeen {
 
 // Zoho Cliq alert dedupe: an active alert repeats at most every 6 h; "resolved" is sent once.
 /// A dialer call sent to the Sales OS dialer webhook (src/salesos/sync.ts). status: SENT | NO_LEAD | ERROR.
-/// Day view: a rep's Done / Snooze on a Sales OS callback (src/activity/day.ts). Dialer only; applies while Sales OS
+/// Day view: a rep's Done / Snooze on a Sales OS callback (src/activity/day.ts). Sales OS is told too (best effort); this applies while Sales OS
 /// still has the callback at callbackAt. action: DONE | SNOOZE (until = the snoozed time).
 model SalesOsCallbackMark {
   userId     String    @map("user_id") @db.Uuid
