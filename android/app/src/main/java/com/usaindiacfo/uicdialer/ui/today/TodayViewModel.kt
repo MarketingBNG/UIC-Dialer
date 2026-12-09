@@ -136,12 +136,12 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
     }
 
     /** The day the [TodayState.called] set belongs to. */
-    private var calledDay = java.time.LocalDate.now()
+    private var calledDay = java.time.LocalDate.now(com.usaindiacfo.uicdialer.dialer.DialLogic.IST)
 
     private suspend fun load() = coroutineScope {
         // The app can stay open for days. Contacts called on an earlier day used to stay at the end of the queue
         // for good, and were left out of the "to call" count, even when their follow-up came due again.
-        val day = java.time.LocalDate.now()
+        val day = java.time.LocalDate.now(com.usaindiacfo.uicdialer.dialer.DialLogic.IST)
         if (day != calledDay) { calledDay = day; _state.update { it.copy(called = emptySet()) } }
         _state.update { it.copy(loading = true) }
         // The three requests run at the same time.

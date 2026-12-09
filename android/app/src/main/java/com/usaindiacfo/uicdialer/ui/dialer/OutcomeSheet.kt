@@ -54,6 +54,7 @@ import com.usaindiacfo.uicdialer.dialer.Dialer
 import com.usaindiacfo.uicdialer.dialer.PendingDial
 import com.usaindiacfo.uicdialer.ui.theme.UicColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -197,7 +198,9 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
         suggested = tpl?.id
         if (!messageTouched && tpl != null) messageAfter = !SuggestedToday.sent(context, a.dial.number)
         scope.launch {
-            repo.log(
+            // NonCancellable: closing the sheet mid-save must not leave the dial pending (asked again, and the
+            // second answer dropped as a duplicate). A failed write shows an error instead of freezing the sheet.
+            val ok = try { withContext(NonCancellable) { repo.log(
                 phone = a.dial.number,
                 type = ActivityType.CALL,
                 occurredAtMs = a.startedAtMs ?: a.dial.dialedAtMs,
@@ -214,7 +217,17 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
                 leadStatusSet = leadStatus != a.contact?.leadStatus,
                 tags = tags.takeIf { !LeadFields.sameTags(it, a.contact?.tags.orEmpty()) },
             )
-            DialPrefs(context).pending = null
+                DialPrefs(context).pending = null
+                true
+            } } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                false
+            }
+            if (!ok) {
+                saving = false
+                error = "Couldn't save. Try again."
+                return@launch
+            }
             saved = true
             if (!messageAfter) onDone()
         }
