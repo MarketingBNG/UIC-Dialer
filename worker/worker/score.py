@@ -61,6 +61,9 @@ SCHEMA = {
 
 
 class ScoreError(Exception):
+    # Set when retrying cannot help (reply cut at max_tokens, empty transcript): no more paid attempts, and the
+    # server is told not to re-queue the job.
+    permanent: bool = False
     """`usage` (when set) is what Claude charged for the failed attempts, reported so the monthly cap counts it."""
     usage: dict | None = None
 
@@ -103,7 +106,9 @@ def _clean_list(v, limit: int, width: int) -> list[str]:
 
 def parse_reply(msg, has_script: bool) -> dict:
     if msg.stop_reason in ("refusal", "max_tokens"):
-        raise ScoreError(f"stop_reason={msg.stop_reason}")
+        e = ScoreError(f"stop_reason={msg.stop_reason}")
+        e.permanent = msg.stop_reason == "max_tokens"
+        raise e
     try:
         text = next(b.text for b in msg.content if b.type == "text")
         d = json.loads(text)
@@ -148,7 +153,9 @@ def score_call(client, transcript: dict, agent: str | None = None, script: dict 
     """Live calls: one request now (one retry on a bad reply). Returns (score dict, usage)."""
     lines, _ = transcript_lines(transcript)
     if not lines:
-        raise ScoreError("empty transcript")
+        e = ScoreError("empty transcript")
+        e.permanent = True
+        raise e
     tried, err = [], None
     for _ in range(2):
         msg = client.messages.create(**request_params(model, lines, agent, script))
@@ -157,6 +164,8 @@ def score_call(client, transcript: dict, agent: str | None = None, script: dict 
             out = parse_reply(msg, bool(script))
         except ScoreError as e:
             err = e
+            if e.permanent:
+                break  # the same request would be cut off again, and paid again
             continue
         return out, {"model": model, "input_tokens": sum(u["input_tokens"] for u in tried),
                      "output_tokens": sum(u["output_tokens"] for u in tried)}
@@ -176,6 +185,7 @@ def score_batch(client, calls: dict[str, tuple[dict, str | None, dict | None]], 
             todo[cid] = (lines, agent, script)
         else:
             results[cid] = ScoreError("empty transcript")
+            results[cid].permanent = True
     if not todo:
         return results
     bid = open_batch(client, lambda: [
@@ -193,7 +203,11 @@ def score_batch(client, calls: dict[str, tuple[dict, str | None, dict | None]], 
         msg = r.result.message
         try:
             results[r.custom_id] = (parse_reply(msg, bool(script)), _usage(msg, model))
-        except ScoreError:
+        except ScoreError as cut:
+            if cut.permanent:  # too long for one reply: a live redo would hit the same limit
+                cut.usage = _usage(msg, model)
+                results[r.custom_id] = cut
+                continue
             # Rare: redo this one call live. The failed batch reply was billed too, so its tokens are added to
             # whatever the live retry reports (success or failure) and the monthly cap counts them.
             failed = _usage(msg, model)

@@ -192,3 +192,10 @@ def test_score_batch_live_fallback_counts_the_failed_batch_reply():
                       poll_s=0)
     assert isinstance(res["j1"], ScoreError)
     assert res["j1"].usage["input_tokens"] == 300 and res["j1"].usage["output_tokens"] == 60
+
+
+def test_cut_off_score_is_tried_once_and_permanent():
+    c = client(reply(GOOD, stop="max_tokens"), reply(GOOD))
+    with pytest.raises(ScoreError) as e:
+        score_call(c, TRANSCRIPT)
+    assert len(c.messages.calls) == 1 and e.value.permanent

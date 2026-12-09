@@ -210,3 +210,13 @@ def test_missing_job_model_falls_back_to_env():
     s = Summarizer(api, client(reply(GOOD)), settings)
     s.tick()
     assert s.client.messages.calls[0]["model"] == "claude-opus-5-5"
+
+
+def test_cut_off_summary_is_tried_once_and_permanent():
+    c = client(reply(GOOD, stop="max_tokens"), reply(GOOD))
+    with pytest.raises(SummaryError) as e:
+        summarize_call(c, TRANSCRIPT)
+    assert len(c.messages.calls) == 1 and e.value.permanent
+    with pytest.raises(SummaryError) as e:
+        summarize_call(client(), {"text": ""})
+    assert e.value.permanent
