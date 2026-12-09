@@ -504,8 +504,13 @@ export class CrmSync {
     };
     let crmCallId: string;
     try {
-      crmCallId = await this.writeCall(call.crmCallId ?? app?.id ?? null, firstRecord(linked.module, linked.id, linked.account));
+      // The older-calls fill only adds fields: a Call someone deleted in Zoho stays deleted.
+      crmCallId = await this.writeCall(call.crmCallId ?? app?.id ?? null, firstRecord(linked.module, linked.id, linked.account), !fieldsOnly);
     } catch (err) {
+      if (err instanceof GoneInZoho) {
+        await this.db.call.update({ where: { id: call.id }, data: { ...done, crmStatus: "SYNCED" } });
+        return "SKIPPED";
+      }
       if (!(err instanceof ZohoError && err.code === "INVALID_DATA" && ["Who_Id", "What_Id"].includes(String(err.details?.["api_name"])))) throw err;
       // The linked Contact / Lead was deleted or converted in Zoho: forget it so the retry matches again
       // instead of failing on the dead id until the call runs out of attempts.
@@ -534,15 +539,15 @@ export class CrmSync {
   }
 
   /** Creates or updates the Call; if Zoho refuses Call_Result or Voice_Recording__s, sends it again without them. */
-  private async writeCall(id: string | null, rec: Record<string, unknown>): Promise<string> {
+  private async writeCall(id: string | null, rec: Record<string, unknown>, recreate = true): Promise<string> {
     try {
-      return await this.upsert("Calls", id, rec);
+      return await this.upsert("Calls", id, rec, recreate);
     } catch (err) {
       const field = err instanceof ZohoError && err.code === "INVALID_DATA" ? String(err.details?.["api_name"] ?? "") : "";
       if (!(OPTIONAL_CALL_FIELDS as readonly string[]).includes(field) || !OPTIONAL_CALL_FIELDS.some((k) => k in rec)) throw err;
       const rest = { ...rec };
       for (const k of OPTIONAL_CALL_FIELDS) delete rest[k];
-      return this.upsert("Calls", id, rest);
+      return this.upsert("Calls", id, rest, recreate);
     }
   }
 
@@ -602,8 +607,11 @@ export class CrmSync {
     return null;
   }
 
-  /** Updates an existing record; creates a new one only when Zoho says the old one no longer exists. */
-  private async upsert(module: string, id: string | null, data: Record<string, unknown>): Promise<string> {
+  /**
+   * Updates an existing record; creates a new one only when Zoho says the old one no longer exists (unless recreate is
+   * false: then GoneInZoho is thrown).
+   */
+  private async upsert(module: string, id: string | null, data: Record<string, unknown>, recreate = true): Promise<string> {
     if (id) {
       try {
         // Only Note_Title / Note_Content can change on a note.
@@ -611,6 +619,7 @@ export class CrmSync {
         return await this.client.update(module, id, rest);
       } catch (err) {
         if (!isNotFound(err)) throw err;
+        if (!recreate) throw new GoneInZoho();
       }
     }
     return this.client.create(module, data);
@@ -994,6 +1003,13 @@ export class CrmSync {
 }
 
 /** Zoho's "this record id doesn't exist" answers: HTTP 404, or INVALID_DATA on the id field. */
+/** The record was deleted in Zoho and the caller asked not to create it again. */
+class GoneInZoho extends Error {
+  constructor() {
+    super("deleted in Zoho");
+  }
+}
+
 export function isNotFound(err: unknown): boolean {
   return err instanceof ZohoError && (err.status === 404 || (err.code === "INVALID_DATA" && err.details?.["api_name"] === "id"));
 }

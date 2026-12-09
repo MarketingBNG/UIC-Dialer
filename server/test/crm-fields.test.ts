@@ -233,6 +233,33 @@ describe("Zoho Call fields, Contact accounts and Sales OS leads", () => {
     }
   });
 
+  it("the older-calls fill leaves a Call deleted in Zoho deleted (no new Call)", async () => {
+    const call = await newCall({ outcome: "INTERESTED" });
+    await t.db.call.update({
+      where: { id: call.id },
+      data: {
+        startedAt: new Date(Date.now() + 366 * 86400_000),
+        crmStatus: "SYNCED", crmCallId: "zc-gone", crmRecordModule: "Leads", crmRecordId: "L-gone",
+        crmSyncedAt: new Date(Date.now() - 86400_000),
+      },
+    });
+    await t.db.alertState.upsert({ where: { key: CRM_FIELDS_BACKFILL_KEY }, create: { key: CRM_FIELDS_BACKFILL_KEY, resolvedAt: new Date() }, update: { resolvedAt: new Date() } });
+    try {
+      f.recordError = { path: "/Calls/zc-gone", code: "INVALID_DATA", apiName: "id" }; // Zoho: no such record
+      expect(await sync().fillOldCalls(1)).toBe(1);
+      expect(f.calls.filter((c) => c.method === "POST" && c.url.includes("/Calls"))).toHaveLength(0);
+      const after = await t.db.call.findUniqueOrThrow({ where: { id: call.id } });
+      expect(after).toMatchObject({ crmStatus: "SYNCED", crmCallId: "zc-gone", crmSyncError: null });
+      // Done: not picked again.
+      f.calls.length = 0;
+      await sync().fillOldCalls(5);
+      expect(f.writes("/Calls/zc-gone")).toHaveLength(0);
+    } finally {
+      await t.db.alertState.delete({ where: { key: CRM_FIELDS_BACKFILL_KEY } });
+      await t.db.call.update({ where: { id: call.id }, data: { startedAt: new Date() } });
+    }
+  });
+
   it("a call the Zoho CRM phone app already logged is filled in, not added a second time", async () => {
     const email = (await t.db.user.findUniqueOrThrow({ where: { id: userId } })).email;
     f.users = [{ id: "zu-rep", email }];
