@@ -5,6 +5,7 @@ import com.usaindiacfo.uicdialer.data.api.ContactByPhone
 import com.usaindiacfo.uicdialer.data.api.ContactDto
 import com.usaindiacfo.uicdialer.data.api.ContactStatus
 import com.usaindiacfo.uicdialer.data.api.FollowUpItem
+import com.usaindiacfo.uicdialer.data.api.OtherCaller
 import com.usaindiacfo.uicdialer.dialer.DialLogic
 
 /** What the caller card shows. [known] false = a number we have no contact for. */
@@ -19,9 +20,11 @@ data class CallerInfo(
     val plan: String? = null,
     /** Short Sales OS research (tier, contact, why, opener); null when the number is not a Sales OS lead. */
     val research: String? = null,
+    /** Set for another rep's customer: replaces the subtitle (company · owner · lead status). */
+    val otherSubtitle: String? = null,
 ) {
     val title get() = if (known) name?.takeIf { it.isNotBlank() } ?: number else number
-    val subtitle get() = if (known) listOfNotNull(company?.takeIf { it.isNotBlank() }, status?.let(::statusText)).joinToString(" · ").ifEmpty { null }
+    val subtitle get() = if (otherSubtitle != null) otherSubtitle else if (known) listOfNotNull(company?.takeIf { it.isNotBlank() }, status?.let(::statusText)).joinToString(" · ").ifEmpty { null }
     else "New number — save after the call"
 }
 
@@ -42,7 +45,7 @@ object CallerLookup {
 
     /** Server answer merged over the local one: AI summary of the last call, else the newest note. */
     fun merge(number: String, server: ContactByPhone?, local: CallerInfo?): CallerInfo {
-        val c = server?.contact ?: return local ?: CallerInfo(number, known = false)
+        val c = server?.contact ?: return local ?: server?.other?.let { other(number, it) } ?: CallerInfo(number, known = false)
         val note = server.lastSummary?.takeIf { it.isNotBlank() }
             ?: server.activities.sortedByDescending { it.occurredAt }.firstNotNullOfOrNull { it.note?.takeIf(String::isNotBlank) }
             ?: local?.note
@@ -51,6 +54,21 @@ object CallerLookup {
         val shownNote = note?.takeIf { research == null || it.trim() != research.trim() }
         return CallerInfo(number, known = true, name = c.name, company = c.company, status = c.status, note = shownNote,
             plan = planText(server.brief), research = research?.let(::researchText))
+    }
+
+    /** Someone else's customer (or a number UIC called before): who, whose, where it stands. */
+    fun other(number: String, o: OtherCaller): CallerInfo {
+        val sub = listOfNotNull(
+            o.company?.takeIf { it.isNotBlank() },
+            o.ownerName?.takeIf { it.isNotBlank() }?.let { "Owner: $it" },
+            o.leadStatus?.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        val note = listOfNotNull(
+            if (o.dnc) "Do not call" else null,
+            o.lastOutcome?.takeIf { it.isNotBlank() }?.let { "Last: $it" },
+            o.lastCalledBy?.takeIf { it.isNotBlank() }?.let { "Called before by $it" },
+        ).joinToString("\n").ifEmpty { null }
+        return CallerInfo(number, known = true, name = o.name, note = note, otherSubtitle = sub.ifEmpty { null })
     }
 
     /**

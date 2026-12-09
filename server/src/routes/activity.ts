@@ -5,6 +5,7 @@ import { callScope, requireDevice, requireSession } from "../auth/guards.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import type { Prisma, User } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
+import { isDnc } from "../activity/dnc.js";
 import {
   ActivityBody,
   activityDto,
@@ -110,6 +111,42 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     const c = await deps.db.contact.findFirst({ where, include: contactInclude });
     if (!c) throw new HttpError(404, "Contact not found");
     return c;
+  };
+
+  /**
+   * Caller card basics for a number outside this rep's customers: another rep's contact (name, company, owner,
+   * lead status, last outcome), else the last UIC call on it (who called, when). Plus do-not-call. Null = unknown.
+   */
+  const otherCaller = async (phoneE164: string) => {
+    const [c, dnc] = await Promise.all([
+      deps.db.contact.findFirst({
+        where: { phoneE164 },
+        orderBy: { updatedAt: "desc" },
+        select: {
+          name: true, company: true, leadStatus: true, owner: { select: { name: true } },
+          activities: { where: { outcomeId: { not: null } }, orderBy: { occurredAt: "desc" }, take: 1, select: { occurredAt: true, ...outcomeDefSelect } },
+        },
+      }),
+      isDnc(deps.db, phoneE164),
+    ]);
+    const last = c ? null : await deps.db.call.findFirst({
+      where: { phoneE164 },
+      orderBy: { startedAt: "desc" },
+      select: { startedAt: true, user: { select: { name: true } } },
+    });
+    if (!c && !last && !dnc) return null;
+    const a = c?.activities[0];
+    return {
+      name: c?.name ?? null,
+      company: c?.company ?? null,
+      ownerName: c?.owner?.name ?? null,
+      leadStatus: c?.leadStatus ?? null,
+      lastOutcome: a?.outcomeDef?.label ?? null,
+      lastOutcomeAt: a?.occurredAt.toISOString() ?? null,
+      lastCalledBy: last?.user.name ?? null,
+      lastCalledAt: last?.startedAt.toISOString() ?? null,
+      dnc: !!dnc,
+    };
   };
 
   // ---- Next call plan (AI hints) ----
@@ -291,7 +328,11 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       where: { AND: [{ phoneE164 }, repContactScope(currentUser(req).id)] },
       include: contactInclude,
     });
-    if (!contact) return { contact: null, activities: [], lastSummary: null, brief: null, lastCoaching: null, salesOs: null };
+    if (!contact) {
+      // Not this rep's customer: the basics anyone at UIC may see (who it is, whose it is, where it stands),
+      // never notes, recordings or AI. `other` is new; older apps ignore it and show "New number" as before.
+      return { contact: null, activities: [], lastSummary: null, brief: null, lastCoaching: null, salesOs: null, other: await otherCaller(phoneE164) };
+    }
     const activities = await deps.db.activity.findMany({
       where: { contactId: contact.id },
       orderBy: [{ occurredAt: "desc" }, { id: "desc" }],

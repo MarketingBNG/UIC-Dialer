@@ -7,6 +7,7 @@ import com.usaindiacfo.uicdialer.data.api.ContactDto
 import com.usaindiacfo.uicdialer.data.api.ContactStatus
 import com.usaindiacfo.uicdialer.data.api.FollowUpItem
 import com.usaindiacfo.uicdialer.data.api.FollowUpKind
+import com.usaindiacfo.uicdialer.data.api.OtherCaller
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -30,6 +31,20 @@ class CallerInfoTest {
         )
         assertEquals("Send quote", CallerLookup.local("9876543210", emptyList(), today)!!.note)
         assertNull(CallerLookup.local("9876543299", emptyList(), today))
+    }
+
+    @Test fun otherRepsCustomerShowsBasics() {
+        val o = OtherCaller(name = "Priya", company = "Beta", ownerName = "Asha", leadStatus = "Contacted", lastOutcome = "No answer", dnc = true)
+        val info = CallerLookup.merge("9876543210", ContactByPhone(other = o), null)
+        assertEquals("Priya", info.title)
+        assertEquals("Beta · Owner: Asha · Contacted", info.subtitle)
+        assertEquals("Do not call\nLast: No answer", info.note)
+        // A number only called before: number as title, who called it.
+        val call = CallerLookup.merge("9876543210", ContactByPhone(other = OtherCaller(lastCalledBy = "Ravi")), null)
+        assertEquals("9876543210", call.title)
+        assertEquals("Called before by Ravi", call.note)
+        // The rep's own cached contact still wins.
+        assertEquals("Rahul", CallerLookup.merge("9876543210", ContactByPhone(other = o), CallerLookup.local("9876543210", listOf(contact), emptyList())).title)
     }
 
     @Test fun mergePrefersSummaryThenNewestNote() {

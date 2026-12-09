@@ -645,6 +645,19 @@ data class CreateActivityRequest(
     val lastCoaching: LastCoaching? = null,
     /** Sales OS research filed with this number's lead (null: not a Sales OS lead, or an older server). */
     val salesOs: SalesOsResearch? = null,
+    /** Basics for a number that is not this rep's customer (another rep's contact, or an earlier UIC call); null: unknown. */
+    val other: OtherCaller? = null,
+)
+
+/** What any rep may see about someone else's number: no notes, recordings or AI. */
+@Serializable data class OtherCaller(
+    val name: String? = null,
+    val company: String? = null,
+    val ownerName: String? = null,
+    val leadStatus: String? = null,
+    val lastOutcome: String? = null,
+    val lastCalledBy: String? = null,
+    val dnc: Boolean = false,
 )
 
 /** Research Sales OS sent with a lead: tier and the plain-text brief (company, contact, why, opener, points). */

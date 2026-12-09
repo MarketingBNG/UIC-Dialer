@@ -167,7 +167,13 @@ describe("device contact endpoints", () => {
     const byPhone = (await t.app.inject({ url: `/v1/contacts/by-phone?phone=0${phone}`, headers: a.headers })).json();
     expect(byPhone.contact.id).toBe(contact.id);
     expect(byPhone.activities).toHaveLength(1);
-    expect((await t.app.inject({ url: `/v1/contacts/by-phone?phone=${phone}`, headers: b.headers })).json()).toEqual({ contact: null, activities: [], lastSummary: null, brief: null, lastCoaching: null, salesOs: null });
+    // Another rep's customer: only the basics, never notes or activities.
+    const other = (await t.app.inject({ url: `/v1/contacts/by-phone?phone=${phone}`, headers: b.headers })).json();
+    expect(other).toMatchObject({ contact: null, activities: [], lastSummary: null, brief: null, lastCoaching: null, salesOs: null });
+    expect(other.other).toMatchObject({ name: "Zed Unique", dnc: false, lastCalledBy: null });
+    expect(JSON.stringify(other.other)).not.toContain(contact.id);
+    // A number nobody at UIC knows: nothing.
+    expect((await t.app.inject({ url: `/v1/contacts/by-phone?phone=${randomMobile()}`, headers: b.headers })).json().other).toBeNull();
 
     const patch = await t.app.inject({ method: "PATCH", url: `/v1/contacts/${contact.id}`, headers: a.headers, payload: { company: "NewCo", name: null } });
     expect(patch.json()).toMatchObject({ company: "NewCo", name: null });
