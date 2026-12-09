@@ -92,6 +92,14 @@ def test_failed_attempts_carry_the_usage_already_paid_for():
     assert e.value.usage == {"model": OPUS, "input_tokens": 30, "output_tokens": 15}
 
 
+def test_too_long_reply_is_tried_once_and_not_retried():
+    c = FakeClient(["cut"], stop="max_tokens")
+    with pytest.raises(TranslationError) as e:
+        translate_segments(c, [{"text": "नमस्ते"}])
+    assert len(c.calls) == 1  # was 3 (Sonnet twice, then Opus), each billed the full output limit
+    assert e.value.permanent and e.value.usage["output_tokens"] == 5
+
+
 class _Batches:
     def __init__(self, msg):
         self.msg = msg

@@ -64,6 +64,8 @@ def pick_model(texts: list[str]) -> str:
 class TranslationError(Exception):
     """`usage` (when set) is what Claude charged for the failed attempts, reported so the monthly cap counts it."""
     usage: dict | None = None
+    # True when another attempt cannot help (the reply hit max_tokens: the transcript is too long for one request).
+    permanent: bool = False
 
 
 def plan(segments: list[dict], model: str | None = None) -> tuple[list[int], list[str], str]:
@@ -89,7 +91,9 @@ def request_params(model: str, texts: list[str]) -> dict:
 
 def parse_reply(msg, expected: int) -> list[str]:
     if msg.stop_reason in ("refusal", "max_tokens"):
-        raise TranslationError(f"stop_reason={msg.stop_reason}")
+        e = TranslationError(f"stop_reason={msg.stop_reason}")
+        e.permanent = msg.stop_reason == "max_tokens"
+        raise e
     try:
         text = next(b.text for b in msg.content if b.type == "text")
         en = json.loads(text)["en"]
@@ -138,10 +142,14 @@ def translate_segments(client, segments: list[dict], model: str | None = None) -
                 en = parse_reply(msg, len(send))
             except TranslationError as e:
                 err = e
+                if e.permanent:
+                    break  # every model has the same output limit: more attempts are paid and fail the same way
                 continue
             total = {"model": m, "input_tokens": sum(u["input_tokens"] for u in tried),
                      "output_tokens": sum(u["output_tokens"] for u in tried), "attempts": len(tried)}
             return merge(segments, idx, en), total
+        if err is not None and err.permanent:
+            break
     err.usage = {"model": tried[-1]["model"], "input_tokens": sum(u["input_tokens"] for u in tried),
                  "output_tokens": sum(u["output_tokens"] for u in tried)}
     raise err
@@ -171,10 +179,14 @@ def translate_batch(client, calls: dict[str, list[dict]], model: str | None = No
         try:
             msg = r.result.message
             results[r.custom_id] = (merge(calls[r.custom_id], idx, parse_reply(msg, len(send))), _usage(msg, m))
-        except TranslationError:
+        except TranslationError as cut:
+            failed = _usage(msg, m)
+            if cut.permanent:  # too long for one reply: a live redo would hit the same limit, and be paid again
+                cut.usage = failed
+                results[r.custom_id] = cut
+                continue
             # Rare (a dropped line): redo this one call live, with retry and Opus fallback. The failed batch
             # reply was billed too, so its tokens are added to whatever the live retry reports.
-            failed = _usage(msg, m)
             try:
                 segs, usage = translate_segments(client, calls[r.custom_id], model)
                 results[r.custom_id] = (segs, _add_usage(failed, usage))

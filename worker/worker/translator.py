@@ -208,7 +208,8 @@ class Translator:
     # ---- work ----
 
     def _fail(self, job_id: str, e: BaseException) -> None:
-        payload: dict = {"ok": False, "error": f"{type(e).__name__}: {e}"[:2000], "retryable": True}
+        # A transcript too long for one reply fails the same way on every retry (each one paid): don't retry it.
+        payload: dict = {"ok": False, "error": f"{type(e).__name__}: {e}"[:2000], "retryable": not getattr(e, "permanent", False)}
         if usage := getattr(e, "usage", None):
             # Claude already charged for these tokens; the API adds them to the monthly spend.
             payload["model"] = usage.get("model") or self.model
