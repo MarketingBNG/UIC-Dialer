@@ -71,6 +71,7 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
     dialerSettleMin: initial.dialerSettleMin,
     summaryWaitMin: initial.summaryWaitMin,
     fillNamesFromZoho: initial.fillNamesFromZoho,
+    fillCallFields: initial.fillCallFields,
   });
   const save = useSaveGroup("crm");
   const invalid = rangeError([
@@ -96,6 +97,12 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
           hint="Contacts with no name take the name of the Zoho Contact or Lead with the same number."
           checked={v.fillNamesFromZoho}
           onChange={(x) => set("fillNamesFromZoho", x)}
+        />
+        <SwitchRow
+          label="Fill Call Result and Voice Recording on Zoho calls"
+          hint="Call Result comes from the rep's outcome (Interested, Not interested, No response/Busy, Requested call back); Voice Recording is the UIC link to the recording."
+          checked={v.fillCallFields}
+          onChange={(x) => set("fillCallFields", x)}
         />
         <NumberField
           label="Wait before sending dialer calls to Zoho"

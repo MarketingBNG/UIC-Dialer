@@ -226,7 +226,7 @@ describe("CrmSync", () => {
     const rec = put.body.data[0];
     expect(rec.Subject).toBe("Outbound call by Rep One – Demo booked");
     expect(rec.Description.startsWith("Outcome: Demo booked\nNote: Thursday 3 pm\n\nAsked for a demo")).toBe(true);
-    expect(rec.Call_Result).toBeUndefined();
+    expect(rec.Call_Result).toBe("Interested"); // custom outcome mapped by its base outcome
   });
 
   it("an outcome logged while the first sync is running re-queues the call", async () => {

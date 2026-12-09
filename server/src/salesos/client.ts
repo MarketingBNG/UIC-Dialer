@@ -11,6 +11,8 @@ export class SalesOsError extends Error {
     message: string,
     readonly status: number,
     readonly code: string | null = null,
+    /** 429: the Retry-After header, in seconds (null when missing). */
+    readonly retryAfterSec: number | null = null,
   ) {
     super(message);
   }
@@ -116,7 +118,8 @@ export class SalesOsClient {
         res.status === 429 ? "Sales OS rate limit reached; trying again later" :
         typeof j.message === "string" ? j.message :
         res.status === 403 ? "Sales OS refused this (forbidden)" : `Sales OS answered ${res.status}`;
-      throw new SalesOsError(plain, res.status, code);
+      const ra = Number(res.headers.get("retry-after"));
+      throw new SalesOsError(plain, res.status, code, Number.isFinite(ra) && ra > 0 ? ra : null);
     }
     return json as T;
   }

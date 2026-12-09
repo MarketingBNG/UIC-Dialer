@@ -51,6 +51,7 @@ export interface CrmGroup {
   dialerSettleMin: number;
   summaryWaitMin: number;
   fillNamesFromZoho: boolean;
+  fillCallFields: boolean;
 }
 export interface RecordingRules {
   flagNoRecCalls: number;

@@ -36,10 +36,22 @@ class FakeSalesOs {
   broken = new Set<string>();
   pushed: DialerCallPush[] = [];
   outcomes: { leadId: string; outcome: string; callbackAt?: string }[] = [];
+  /** People (emails, lower case) over their own Sales OS limit: every call acting for them gets 429. */
+  limited = new Set<string>();
+  /** /allocation/mine calls per person (lower case). */
+  mineCalls = new Map<string, number>();
+  /** Status /outcome answers with (e.g. 403: the lead is another rep's now); null = accepted. */
+  outcomeStatus: number | null = null;
+  outcomeTries = 0;
+  private limit(email: string) {
+    if (this.limited.has(email.toLowerCase())) throw new SalesOsError("Sales OS rate limit reached; trying again later", 429, "rate_limited", 30);
+  }
   asClient(): SalesOsClient {
     return {
       me: async () => ({ id: "api:k", role: "salesperson" }),
       mine: async (email: string) => {
+        this.mineCalls.set(email.toLowerCase(), (this.mineCalls.get(email.toLowerCase()) ?? 0) + 1);
+        this.limit(email);
         const r = this.reps.find((x) => x.email?.toLowerCase() === email.toLowerCase());
         if (!r) throw new SalesOsError("Not a Sales OS user", 403, "forbidden");
         return { rep: r.key, open: this.open.filter((a) => a.rep === r.key), callbacks: this.callbacks.filter((a) => a.rep === r.key) };
@@ -47,6 +59,7 @@ class FakeSalesOs {
       lead: async (id: string, actAs: string) => {
         this.leadCalls++;
         this.actAs.push(actAs);
+        this.limit(actAs);
         if (this.broken.has(id)) throw new SalesOsError("Sales OS answered 404", 404, "not_found");
         return this.leads.get(id)!;
       },
@@ -56,6 +69,9 @@ class FakeSalesOs {
       },
       setOutcome: async (leadId: string, outcome: string, actAs: string, callbackAt?: string) => {
         this.actAs.push(actAs);
+        this.outcomeTries++;
+        this.limit(actAs);
+        if (this.outcomeStatus) throw new SalesOsError("Sales OS refused this (forbidden)", this.outcomeStatus, "forbidden");
         this.outcomes.push({ leadId, outcome, ...(callbackAt ? { callbackAt } : {}) });
       },
     } as unknown as SalesOsClient;
@@ -330,6 +346,83 @@ describe("Sales OS sync", () => {
     const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
     const s = await loop.runOnce();
     expect(s.lastRunAt).toBeNull();
+  });
+});
+
+describe("Sales OS rate limits and refusals", () => {
+  const on = () => saveSalesOsSettings(t.db, { ...defaultsSalesOs(), enabled: true, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234" });
+
+  it("a rep over their own limit is skipped until Retry-After and keeps their list; the other reps go on", async () => {
+    await on();
+    const [a, b] = await Promise.all([
+      t.db.user.create({ data: { email: uniqueEmail("sosla") } }),
+      t.db.user.create({ data: { email: uniqueEmail("soslb") } }),
+    ]);
+    const fake = new FakeSalesOs();
+    fake.reps = [
+      { key: "la", name: "A", email: a.email },
+      { key: "lb", name: "B", email: b.email },
+    ];
+    const at = new Date(Date.now() + 3 * 3600_000).toISOString();
+    fake.callbacks = [{ leadId: "cb-a", tier: "A", rep: "la", assignedAt: new Date().toISOString(), callbackAt: at }];
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    await loop.runOnce();
+    expect(loop.callbacksFor(a.id)?.items.map((c) => c.leadId)).toEqual(["cb-a"]);
+
+    // A is now over their own limit; B gets a new lead.
+    fake.limited.add(a.email.toLowerCase());
+    const mobile = randomMobile();
+    const leadId = `zl_${randomUUID().slice(0, 8)}`;
+    fake.leads.set(leadId, { lead: { id: leadId, lastName: "B lead", phone: `+91${mobile}` }, research: null });
+    fake.open = [{ leadId, tier: "A", rep: "lb", assignedAt: new Date().toISOString() }];
+    const s = await loop.runOnce();
+    expect(s.lastError).toBeNull();
+    expect(s.lastRun?.held).toBe(1);
+    expect(s.reps.map((r) => r.key).sort()).toEqual(["la", "lb"]);
+    expect(loop.callbacksFor(a.id)?.items.map((c) => c.leadId)).toEqual(["cb-a"]);
+    expect((await t.db.contact.findUniqueOrThrow({ where: { phoneE164: `+91${mobile}` } })).ownerId).toBe(b.id);
+
+    // Within Retry-After A isn't asked again.
+    const asked = fake.mineCalls.get(a.email.toLowerCase());
+    await loop.runOnce();
+    expect(fake.mineCalls.get(a.email.toLowerCase())).toBe(asked);
+  });
+
+  it("several reps limited in a row means the key's own ceiling: the pass stops", async () => {
+    await on();
+    const users = await Promise.all([1, 2, 3].map(() => t.db.user.create({ data: { email: uniqueEmail("soscap") } })));
+    const fake = new FakeSalesOs();
+    fake.reps = users.map((u, i) => ({ key: `cap${i}`, name: `C${i}`, email: u.email }));
+    for (const u of users) fake.limited.add(u.email.toLowerCase());
+    const s = await new SalesOsLoop(deps(), { clientFor: () => fake.asClient() }).runOnce();
+    expect(s.lastError).toMatch(/rate limit/);
+  });
+
+  it("an outcome Sales OS refuses because the lead is another rep's now (403) is not sent again", async () => {
+    await on();
+    const rep = await t.db.user.create({ data: { email: uniqueEmail("sos403") } });
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "r403", name: "R", email: rep.email }];
+    const mobile = randomMobile();
+    const leadId = `zl_${randomUUID().slice(0, 8)}`;
+    fake.leads.set(leadId, { lead: { id: leadId, lastName: "Taken", phone: `+91${mobile}` }, research: null });
+    fake.open = [{ leadId, tier: "A", rep: "r403", assignedAt: new Date().toISOString() }];
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    await loop.runOnce();
+    const contact = await t.db.contact.findUniqueOrThrow({ where: { phoneE164: `+91${mobile}` } });
+    const call = await t.db.call.create({
+      data: { userId: rep.id, phoneE164: contact.phoneE164, direction: "OUTGOING", startedAt: new Date(), durationS: 30, originalSha256: randomUUID() },
+    });
+    await loop.runOnce();
+    await t.db.activity.create({
+      data: { clientId: randomUUID(), contactId: contact.id, userId: rep.id, type: "CALL", outcome: "NO_ANSWER", callId: call.id, occurredAt: new Date() },
+    });
+    fake.outcomeStatus = 403;
+    const before = fake.outcomeTries;
+    await loop.sendOnce();
+    await loop.sendOnce();
+    expect(fake.outcomeTries).toBe(before + 1);
+    expect(await t.db.salesOsCallPush.findUnique({ where: { callId: call.id } })).toMatchObject({ outcome: "no_answer", outcomeError: null });
   });
 });
 

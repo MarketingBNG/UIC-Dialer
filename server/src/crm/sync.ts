@@ -12,6 +12,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import { getLeadSettings } from "../leads/tags.js";
 import { getAiSettings } from "../adminSettings/ai.js";
 import { getCrmSettings } from "../adminSettings/crm.js";
+import { SALES_OS_SOURCE } from "../salesos/sync.js";
 import { type FillNamesResult, fillNames, isRealName, nameOf, zohoNameIndex } from "./names.js";
 import { type ZohoClient, ZohoError, type ZohoModule, type ZohoRecord, isGlobalError } from "./zoho.js";
 
@@ -46,6 +47,8 @@ export interface CrmLiveOptions {
   dialerSettleMin?: number;
   /** Minutes a transcribed call waits for its summary (default CRM_SUMMARY_WAIT_MS). */
   summaryWaitMin?: number;
+  /** Call_Result + Voice_Recording__s on each Zoho Call (default on; Settings > Zoho CRM). */
+  fillCallFields?: boolean;
 }
 
 export interface CrmSyncOptions extends CrmLiveOptions {
@@ -134,6 +137,26 @@ export function outcomeText(
   const label = a.outcomeDef?.label ?? BASE_LABEL[a.outcome];
   return { label, text: `Outcome: ${label}${a.note ? `\nNote: ${a.note}` : ""}` };
 }
+
+/** Zoho Calls "Call_Result" picklist value for each dialer base outcome (exactly as in Zoho; custom outcomes use their base). */
+export const CALL_RESULT = {
+  INTERESTED: "Interested",
+  NOT_INTERESTED: "Not interested",
+  NO_ANSWER: "No response/Busy",
+  CALL_BACK: "Requested call back",
+} as const;
+
+/** Call fields Zoho may refuse (picklist or field changed in Zoho): the Call is then sent again without them. */
+export const OPTIONAL_CALL_FIELDS = ["Call_Result", "Voice_Recording__s"] as const;
+
+/** The Account a matched Zoho Contact belongs to (search results carry Account_Name as { id, name }). */
+function accountOf(r: ZohoRecord): string | null {
+  const a = r["Account_Name"] as { id?: unknown } | null | undefined;
+  return a && typeof a.id === "string" && a.id ? a.id : null;
+}
+
+/** Zoho record ids are long numbers; anything else from Sales OS is not used as one. */
+const ZOHO_ID = /^\d{6,25}$/;
 
 /** Thrown out of a tick when Zoho is unusable for every call (auth, scopes, outage). */
 export class CrmGlobalError extends Error {}
@@ -343,29 +366,36 @@ export class CrmSync {
       this.db.call.updateMany({ where: { id: call.id, crmQueuedAt: queuedAt }, data: { crmQueuedAt: null } });
 
     // Linked record: keep the one we already used, so re-syncs update the same Call / Note.
-    let module = call.crmRecordModule as ZohoModule | null;
-    let record: { id: string; name: string } | null = module && call.crmRecordId ? { id: call.crmRecordId, name: "" } : null;
-    if (!record) {
-      const phone = call.phoneE164 ?? call.phoneRaw;
+    /** account: the matched Contact's Account (What_Id next to the Contact in Who_Id). */
+    type Linked = { module: ZohoModule; id: string; account: string | null };
+    const stored = call.crmRecordModule && call.crmRecordId ? { module: call.crmRecordModule as ZohoModule, id: call.crmRecordId, account: null } : null;
+    // A call to a Sales OS lead goes straight onto that Zoho Lead (Sales OS lead ids are Zoho Lead ids): no phone
+    // search that could pick another record.
+    const salesOsLead = stored ? null : await this.salesOsLeadId(call);
+    const phone = call.phoneE164 ?? call.phoneRaw;
+    /** Finds the Contact / Lead by phone (or creates a Lead when allowed); null = the number is not in Zoho. */
+    const matchByPhone = async (): Promise<Linked | null> => {
       const m = phone ? await matchRecord(this.client, phone) : null;
       if (m) {
-        module = m.module;
-        record = { id: m.record.id, name: recordName(m.record) };
         await this.nameContact(call.phoneE164, m.module, m.record).catch(() => {});
-      } else if (phone && this.cur.createUnknownLeads) { // Settings > Zoho CRM; off: unknown numbers are "not in Zoho"
-        module = "Leads";
+        return { module: m.module, id: m.record.id, account: m.module === "Contacts" ? accountOf(m.record) : null };
+      }
+      if (phone && this.cur.createUnknownLeads) { // Settings > Zoho CRM; off: unknown numbers are "not in Zoho"
         const name = call.contactName?.trim() || phone;
         const id = await this.client.create("Leads", { Last_Name: name, Phone: call.phoneE164 ?? phone, Lead_Source: LEAD_SOURCE });
-        record = { id, name };
         // Saved before anything else can fail, so a retry reuses this Lead instead of creating another.
-        await this.db.call.update({ where: { id: call.id }, data: { crmRecordModule: module, crmRecordId: id } });
-      } else {
-        await this.db.call.update({ where: { id: call.id }, data: { ...done, crmStatus: "NO_MATCH" } });
-        await clearQueued();
-        return "NO_MATCH";
+        await this.db.call.update({ where: { id: call.id }, data: { crmRecordModule: "Leads", crmRecordId: id } });
+        return { module: "Leads", id, account: null };
       }
-    }
-    if (!module || !record) return "SKIPPED";
+      return null;
+    };
+    const noMatch = async () => {
+      await this.db.call.update({ where: { id: call.id }, data: { ...done, crmStatus: "NO_MATCH" } });
+      await clearQueued();
+      return "NO_MATCH" as const;
+    };
+    let linked: Linked | null = stored ?? (salesOsLead ? { module: "Leads", id: salesOsLead, account: null } : await matchByPhone());
+    if (!linked) return noMatch();
 
     const link = `${this.o.publicUrl.replace(/\/$/, "")}/calls/${call.id}`;
     const owner = await this.ownerId(call.user.email);
@@ -374,32 +404,49 @@ export class CrmSync {
     const unanswered = !missed && call.direction !== "INCOMING" && !call.durationS;
     const t = call.transcript;
     const outcome = outcomeText(call.activities[0]);
-    const callRecord: Record<string, unknown> = {
-      Subject: `${CALL_TYPE[call.direction]} call by ${rep}${unanswered ? " (not answered)" : ""}${outcome ? ` – ${outcome.label}` : ""}`.slice(0, 255),
-      Call_Type: CALL_TYPE[call.direction],
-      Call_Start_Time: zohoDateTime(call.startedAt),
-      Call_Duration: zohoDuration(call.durationS, missed),
-      // The UIC call link also identifies the Call by hand (see the crash-window note below).
-      Description: [outcome?.text, t?.summary, `Recording and transcript: ${link}`].filter(Boolean).join("\n\n"),
-      ...(owner ? { Owner: { id: owner } } : {}),
-      ...(module === "Contacts" ? { Who_Id: { id: record.id } } : { What_Id: { id: record.id }, $se_module: module }),
+    const fillFields = this.cur.fillCallFields !== false;
+    const base = call.activities[0]?.outcome;
+    const callResult = fillFields && base ? (CALL_RESULT[base as keyof typeof CALL_RESULT] ?? null) : null;
+    const hasRecording = !!call.filePath && !call.audioDeletedAt;
+    const callRecord = (mod: ZohoModule, id: string, acct: string | null): Record<string, unknown> => {
+      const rec: Record<string, unknown> = {
+        Subject: `${CALL_TYPE[call.direction]} call by ${rep}${unanswered ? " (not answered)" : ""}${outcome ? ` – ${outcome.label}` : ""}`.slice(0, 255),
+        Call_Type: CALL_TYPE[call.direction],
+        Call_Start_Time: zohoDateTime(call.startedAt),
+        Call_Duration: zohoDuration(call.durationS, missed),
+        // The UIC call link also identifies the Call by hand (see the crash-window note below).
+        Description: [outcome?.text, t?.summary, `Recording and transcript: ${link}`].filter(Boolean).join("\n\n"),
+        ...(owner ? { Owner: { id: owner } } : {}),
+        // A Contact goes in Who_Id, with its Account (when known) in What_Id; a Lead goes in What_Id.
+        ...(mod === "Contacts"
+          ? { Who_Id: { id }, ...(acct ? { What_Id: { id: acct }, $se_module: "Accounts" } : {}) }
+          : { What_Id: { id }, $se_module: mod }),
+        ...(callResult ? { Call_Result: callResult } : {}),
+        ...(fillFields && hasRecording ? { Voice_Recording__s: link } : {}),
+      };
+      if (!missed && call.direction !== "INCOMING") rec["Outbound_Call_Status"] = "Completed";
+      return rec;
     };
-    if (!missed && call.direction !== "INCOMING") callRecord["Outbound_Call_Status"] = "Completed";
 
     // Crash window: if the server dies after Zoho creates the Call but before crm_call_id is saved below, the
     // retry creates a second Call. Accepted (rare; both carry the same UIC link in Description) rather than
     // searching Zoho before every create.
     let crmCallId: string;
     try {
-      crmCallId = await this.upsert("Calls", call.crmCallId, callRecord);
+      crmCallId = await this.writeCall(call.crmCallId, callRecord(linked.module, linked.id, linked.account));
     } catch (err) {
+      if (!(err instanceof ZohoError && err.code === "INVALID_DATA" && ["Who_Id", "What_Id"].includes(String(err.details?.["api_name"])))) throw err;
       // The linked Contact / Lead was deleted or converted in Zoho: forget it so the retry matches again
       // instead of failing on the dead id until the call runs out of attempts.
-      if (err instanceof ZohoError && err.code === "INVALID_DATA" && ["Who_Id", "What_Id"].includes(String(err.details?.["api_name"]))) {
-        await this.db.call.update({ where: { id: call.id }, data: { crmRecordModule: null, crmRecordId: null } });
-      }
-      throw err;
+      await this.db.call.update({ where: { id: call.id }, data: { crmRecordModule: null, crmRecordId: null } });
+      // A Sales OS lead Zoho no longer has (converted or deleted): find the record by phone right away instead.
+      if (!salesOsLead || stored) throw err;
+      linked = await matchByPhone();
+      if (!linked) return noMatch();
+      crmCallId = await this.writeCall(call.crmCallId, callRecord(linked.module, linked.id, linked.account));
     }
+    const module = linked.module;
+    const record = linked;
     // Saved straight away so a failing note never causes a second Call record.
     await this.db.call.update({ where: { id: call.id }, data: { crmCallId, crmRecordModule: module, crmRecordId: record.id } });
 
@@ -413,6 +460,35 @@ export class CrmSync {
     await this.db.call.update({ where: { id: call.id }, data: { ...done, crmStatus: "SYNCED", crmNoteId } });
     await clearQueued();
     return "SYNCED";
+  }
+
+  /** Creates or updates the Call; if Zoho refuses Call_Result or Voice_Recording__s, sends it again without them. */
+  private async writeCall(id: string | null, rec: Record<string, unknown>): Promise<string> {
+    try {
+      return await this.upsert("Calls", id, rec);
+    } catch (err) {
+      const field = err instanceof ZohoError && err.code === "INVALID_DATA" ? String(err.details?.["api_name"] ?? "") : "";
+      if (!(OPTIONAL_CALL_FIELDS as readonly string[]).includes(field) || !OPTIONAL_CALL_FIELDS.some((k) => k in rec)) throw err;
+      const rest = { ...rec };
+      for (const k of OPTIONAL_CALL_FIELDS) delete rest[k];
+      return this.upsert("Calls", id, rest);
+    }
+  }
+
+  /**
+   * The Zoho Lead id of the Sales OS lead this call was to (Sales OS leads are Zoho Leads with the same id): the lead
+   * Sales OS matched the call to, else the newest Sales OS lead filed for this number by the time of the call.
+   */
+  private async salesOsLeadId(call: { id: string; phoneE164: string | null; startedAt: Date }): Promise<string | null> {
+    const push = await this.db.salesOsCallPush.findUnique({ where: { callId: call.id }, select: { salesOsLeadId: true } });
+    if (push?.salesOsLeadId && ZOHO_ID.test(push.salesOsLeadId)) return push.salesOsLeadId;
+    if (!call.phoneE164) return null;
+    const ev = await this.db.leadEvent.findFirst({
+      where: { source: { name: SALES_OS_SOURCE }, status: { not: "INVALID" }, contact: { phoneE164: call.phoneE164 }, createdAt: { lte: call.startedAt } },
+      orderBy: { createdAt: "desc" },
+      select: { externalId: true },
+    });
+    return ev?.externalId && ZOHO_ID.test(ev.externalId) ? ev.externalId : null;
   }
 
   /** Updates an existing record; creates a new one only when Zoho says the old one no longer exists. */
@@ -741,5 +817,6 @@ export async function crmLiveFromSettings(db: Db, config: Config): Promise<CrmLi
     createUnknownLeads: crm.createUnknownLeads,
     dialerSettleMin: crm.dialerSettleMin,
     summaryWaitMin: crm.summaryWaitMin,
+    fillCallFields: crm.fillCallFields,
   };
 }

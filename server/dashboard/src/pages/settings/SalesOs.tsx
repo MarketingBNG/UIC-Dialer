@@ -37,7 +37,7 @@ interface SalesOsView {
     lastOkAt: string | null;
     lastError: string | null;
     reps: RepMatch[];
-    lastRun: { openLeads: number; notInSalesOs: number; imported: number; noPhone: number; moved: number } | null;
+    lastRun: { openLeads: number; notInSalesOs: number; held?: number; imported: number; noPhone: number; moved: number } | null;
     lastSend: { at: string; pushed: number; outcomes: number; pushErrors: number; outcomeErrors: number } | null;
     lastSendError: string | null;
   };
@@ -265,6 +265,7 @@ function StatusCard({ view }: { view: SalesOsView }) {
               {st.lastRun.openLeads} open in Sales OS · {st.lastRun.imported} added
               {st.lastRun.moved > 0 && ` · ${st.lastRun.moved} moved to another rep`}
               {st.lastRun.noPhone > 0 && ` · ${st.lastRun.noPhone} without a phone`}
+              {(st.lastRun.held ?? 0) > 0 && ` · ${st.lastRun.held} reps not read (Sales OS rate limit or busy; their last list is kept)`}
             </dd>
           </>
         )}

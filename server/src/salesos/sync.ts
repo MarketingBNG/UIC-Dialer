@@ -4,7 +4,7 @@ import { Prisma, type LeadSource } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
 import { assignLead, leadTokenHash } from "../leads/assign.js";
 import { getSalesOsSettings, type SalesOsSettings } from "../adminSettings/salesOs.js";
-import { SalesOsClient, SalesOsError, type SalesOsAssignment, type SalesOsLeadDetail, type SalesOsOutcome } from "./client.js";
+import { SalesOsClient, SalesOsError, type SalesOsAssignment, type SalesOsLeadDetail, type SalesOsMine, type SalesOsOutcome } from "./client.js";
 
 /** The dialer lead source that Sales OS leads are filed under (Settings > Lead sources lists it). */
 export const SALES_OS_SOURCE = "Sales OS";
@@ -36,7 +36,8 @@ export interface SalesOsStatus {
   lastError: string | null;
   reps: RepMatch[];
   /** notInSalesOs: active dialer users Sales OS doesn't know as reps (skipped). */
-  lastRun: { openLeads: number; notInSalesOs: number; imported: number; skipped: number; noPhone: number; failed: number; moved: number } | null;
+  /** held: reps not read this pass (their own Sales OS rate limit, or Sales OS busy); their last queue is kept. */
+  lastRun: { openLeads: number; notInSalesOs: number; held?: number; imported: number; skipped: number; noPhone: number; failed: number; moved: number } | null;
   /** Calls and outcomes sent back (every 20 s). */
   lastSend: { at: Date; pushed: number; notMatched: number; pushErrors: number; outcomes: number; outcomeErrors: number } | null;
   lastSendError: string | null;
@@ -66,38 +67,93 @@ export function researchNote(a: Pick<SalesOsAssignment, "tier" | "tierReason">, 
   return lines.join("\n").slice(0, 2000);
 }
 
+/** 429s in a row (no successful call between) that mean the key's own ceiling, not one person's limit: stop the pass. */
+const LIMITED_IN_A_ROW = 3;
+/** Wait after a 429 that has no Retry-After. */
+const DEFAULT_RETRY_AFTER_S = 60;
+
 /**
- * Each active dialer user's own Sales OS queue (x-act-as = their email). Users Sales OS doesn't know (403) or who are
- * not reps (rep null) are skipped; a wrong key (401) or the rate limit (429) stops the pass.
+ * Sales OS limits each person (x-act-as) on its own, and the whole key with a higher ceiling. A 429 for one person
+ * skips that person until Retry-After; several 429s in a row mean the ceiling, and the pass stops. Kept between passes.
  */
-export async function readQueues(deps: Deps, client: SalesOsClient) {
+export class PersonLimits {
+  private readonly until = new Map<string, number>();
+  private streak = 0;
+
+  blocked(email: string, now: Date) {
+    return (this.until.get(email.toLowerCase()) ?? 0) > now.getTime();
+  }
+
+  ok() {
+    this.streak = 0;
+  }
+
+  /** Records this person's 429; rethrows it when too many came in a row. */
+  limited(email: string, e: SalesOsError, now: Date) {
+    this.until.set(email.toLowerCase(), now.getTime() + (e.retryAfterSec ?? DEFAULT_RETRY_AFTER_S) * 1000);
+    if (++this.streak >= LIMITED_IN_A_ROW) {
+      this.streak = 0;
+      throw e;
+    }
+  }
+}
+
+/**
+ * Each active dialer user's own Sales OS queue (x-act-as = their email). Users Sales OS doesn't know (400, 403) or who
+ * are not reps (rep null) are skipped. A rep Sales OS couldn't answer for right now (their own 429, or 503) is "held":
+ * the caller keeps what it last had for them. A wrong key (401) or the key's ceiling (several 429s) stops the pass.
+ */
+export async function readQueues(deps: Deps, client: SalesOsClient, limits = new PersonLimits(), now = new Date()) {
   const users = await deps.db.user.findMany({ where: { active: true }, select: { id: true, email: true, name: true }, orderBy: { email: "asc" } });
   const reps: RepMatch[] = [];
   const open: SalesOsAssignment[] = [];
   /** Each dialer user's Sales OS callbacks (day view); users Sales OS doesn't know have none. */
   const callbacks = new Map<string, SalesOsCallback[]>();
+  /** Dialer user ids not read this pass (rate limited or Sales OS busy): keep their last reps / callbacks. */
+  const held: string[] = [];
   let notInSalesOs = 0;
+  const HELD = Symbol("held");
   for (let i = 0; i < users.length; i += QUEUE_CONCURRENCY) {
     const batch = users.slice(i, i + QUEUE_CONCURRENCY);
     const answers = await Promise.all(
       batch.map((u) =>
-        client.mine(u.email).catch((e: unknown) => {
-          if (e instanceof SalesOsError && (e.status === 403 || e.status === 404 || e.status === 400)) return null;
-          throw e;
-        }),
+        limits.blocked(u.email, now)
+          ? Promise.resolve(HELD)
+          : client.mine(u.email).catch((e: unknown) => e),
       ),
     );
     answers.forEach((m, j) => {
       const u = batch[j]!;
-      if (!m?.rep) {
+      if (m === HELD) {
+        held.push(u.id);
+        return;
+      }
+      if (m instanceof SalesOsError && m.status === 429) {
+        limits.limited(u.email, m, now);
+        held.push(u.id);
+        return;
+      }
+      if (m instanceof SalesOsError && m.status === 503) {
+        held.push(u.id);
+        return;
+      }
+      if (m instanceof SalesOsError && (m.status === 403 || m.status === 404 || m.status === 400)) {
         notInSalesOs++;
         return;
       }
-      reps.push({ key: m.rep, name: u.name ?? u.email, email: u.email, userId: u.id, userName: u.name });
-      for (const a of m.open) open.push({ ...a, rep: a.rep ?? m.rep });
+      if (m instanceof Error || m === null || typeof m !== "object") throw m;
+      const r = m as SalesOsMine;
+      limits.ok();
+      if (!r.rep) {
+        notInSalesOs++;
+        return;
+      }
+      const rep = r.rep;
+      reps.push({ key: rep, name: u.name ?? u.email, email: u.email, userId: u.id, userName: u.name });
+      for (const a of r.open) open.push({ ...a, rep: a.rep ?? rep });
       callbacks.set(
         u.id,
-        m.callbacks.flatMap((c) => {
+        r.callbacks.flatMap((c) => {
           const at = c.callbackAt ? new Date(c.callbackAt) : null;
           if (!at || Number.isNaN(at.getTime())) return [];
           return [{ leadId: c.leadId, leadName: c.leadName ?? null, company: c.company ?? null, tier: c.tier ?? null, callbackAt: at }];
@@ -105,7 +161,7 @@ export async function readQueues(deps: Deps, client: SalesOsClient) {
       );
     });
   }
-  return { reps, open, notInSalesOs, callbacks };
+  return { reps, open, notInSalesOs, callbacks, held };
 }
 
 /** The "Sales OS" lead source, created (inactive: it never takes webhook posts) on first use. */
@@ -126,7 +182,7 @@ export async function salesOsSource(deps: Deps): Promise<LeadSource> {
 }
 
 /** Open Sales OS leads of matched reps become dialer contacts + a "New lead" task + the research note. */
-async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssignment[], reps: RepMatch[], now: Date) {
+async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssignment[], reps: RepMatch[], now: Date, limits = new PersonLimits()) {
   const out = { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
   const repUser = new Map(reps.map((r) => [r.key, r.userId]));
   const repEmail = new Map(reps.map((r) => [r.key, r.email]));
@@ -153,14 +209,27 @@ async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssig
       out.skipped++;
       continue;
     }
+    const actAs = repEmail.get(a.rep!)!;
+    // This rep is over their own Sales OS limit: their leads wait for a later pass.
+    if (limits.blocked(actAs, now)) {
+      out.skipped++;
+      continue;
+    }
     if (fetched >= LEADS_PER_PASS) break;
     fetched++;
     let d: SalesOsLeadDetail;
     try {
-      d = await client.lead(a.leadId, repEmail.get(a.rep!)!);
+      d = await client.lead(a.leadId, actAs);
+      limits.ok();
     } catch (e) {
-      // Key or rate-limit trouble stops the pass; one bad lead (403, 404, 5xx) is skipped and tried again next pass.
-      if (!(e instanceof SalesOsError) || e.status === 401 || e.status === 429) throw e;
+      // This rep's own limit: skip their leads until Retry-After (several in a row = the key's ceiling: stop).
+      if (e instanceof SalesOsError && e.status === 429) {
+        limits.limited(actAs, e, now);
+        out.skipped++;
+        continue;
+      }
+      // A bad key stops the pass; one bad lead (403, 404, 5xx) is skipped and tried again next pass.
+      if (!(e instanceof SalesOsError) || e.status === 401) throw e;
       out.failed++;
       continue;
     }
@@ -227,7 +296,7 @@ export function salesOsOutcome(o: string, followUpAt: Date | null): { outcome: S
 }
 
 /** The outcome a rep picked for a call already sent to Sales OS (sent again when the rep changes it). */
-async function pushOutcomes(deps: Deps, client: SalesOsClient, now: Date) {
+async function pushOutcomes(deps: Deps, client: SalesOsClient, now: Date, limits = new PersonLimits()) {
   const out = { outcomes: 0, outcomeErrors: 0 };
   const rows = await deps.db.salesOsCallPush.findMany({
     where: {
@@ -268,18 +337,26 @@ async function pushOutcomes(deps: Deps, client: SalesOsClient, now: Date) {
     const want = salesOsOutcome(act.outcome, act.followUpAt);
     if (r.outcomeActivityId === act.id && r.outcome === want.outcome && !r.outcomeError) continue;
     if (r.outcomeError && r.outcomeActivityId === act.id && now.getTime() - r.updatedAt.getTime() < OUTCOME_RETRY_MS) continue;
+    const actAs = ownerEmail.get(r.salesOsLeadId!) ?? r.call.user.email;
+    // This person is over their own Sales OS limit: their outcomes wait (nothing is marked).
+    if (limits.blocked(actAs, now)) continue;
     if (sent >= PUSHES_PER_PASS) break;
     sent++;
     try {
-      const actAs = ownerEmail.get(r.salesOsLeadId!) ?? r.call.user.email;
       await client.setOutcome(r.salesOsLeadId!, want.outcome, actAs, want.callbackAt);
+      limits.ok();
       await deps.db.salesOsCallPush.update({ where: { callId: r.callId }, data: { outcome: want.outcome, outcomeActivityId: act.id, outcomeError: null } });
       out.outcomes++;
     } catch (e) {
-      if (!(e instanceof SalesOsError) || e.status === 401 || e.status === 429) throw e;
+      if (e instanceof SalesOsError && e.status === 429) {
+        limits.limited(actAs, e, now);
+        continue;
+      }
+      if (!(e instanceof SalesOsError) || e.status === 401) throw e;
       out.outcomeErrors++;
-      // 404: Sales OS no longer has the lead allocated; kept with the error and not sent again for this outcome.
-      const gone = e.status === 404;
+      // 404: Sales OS no longer has the lead allocated; 403: the lead is another rep's now. Either way it is not sent
+      // again for this outcome.
+      const gone = e.status === 404 || e.status === 403;
       await deps.db.salesOsCallPush.update({
         where: { callId: r.callId },
         data: { outcomeActivityId: act.id, outcome: gone ? want.outcome : r.outcome, outcomeError: gone ? null : e.message.slice(0, 500) },
@@ -374,6 +451,8 @@ export class SalesOsLoop {
   private current: Promise<void> | null = null;
   /** Callbacks per dialer user from the last leads pass, and when that pass read them. */
   private callbacks: { byUser: Map<string, SalesOsCallback[]>; at: Date } | null = null;
+  /** Each person's Sales OS rate limit (who to skip until when), kept between passes. */
+  private readonly limits = new PersonLimits();
 
   constructor(
     private readonly deps: Deps,
@@ -427,11 +506,19 @@ export class SalesOsLoop {
     this.status.lastRunAt = now;
     try {
       const client = this.client(s);
-      const q = await readQueues(this.deps, client);
+      const q = await readQueues(this.deps, client, this.limits, now);
+      // Reps not read this pass (their own rate limit, or Sales OS busy) keep what the last pass had for them.
+      const held = new Set(q.held);
+      const prevCallbacks = this.callbacks?.byUser;
+      for (const r of this.status.reps) if (held.has(r.userId)) q.reps.push(r);
+      for (const id of held) {
+        const cbs = prevCallbacks?.get(id);
+        if (cbs) q.callbacks.set(id, cbs);
+      }
       this.status.reps = q.reps;
       this.callbacks = { byUser: q.callbacks, at: now };
-      const imp = s.importLeads ? await importLeads(this.deps, client, q.open, q.reps, now) : { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
-      this.status.lastRun = { openLeads: q.open.length, notInSalesOs: q.notInSalesOs, ...imp };
+      const imp = s.importLeads ? await importLeads(this.deps, client, q.open, q.reps, now, this.limits) : { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
+      this.status.lastRun = { openLeads: q.open.length, notInSalesOs: q.notInSalesOs, held: held.size, ...imp };
       this.status.lastError = null;
       this.status.lastOkAt = now;
     } catch (e) {
@@ -449,7 +536,7 @@ export class SalesOsLoop {
     try {
       const client = this.client(s);
       const push = await pushCalls(this.deps, client, this.status.reps, now);
-      const outs = await pushOutcomes(this.deps, client, now);
+      const outs = await pushOutcomes(this.deps, client, now, this.limits);
       this.status.lastSend = { at: now, ...push, ...outs };
       this.status.lastSendError = null;
     } catch (e) {

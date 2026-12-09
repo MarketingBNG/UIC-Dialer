@@ -394,7 +394,7 @@ export function CallDetailPage() {
                   </>
                 )}
               </dl>
-              {c.crm?.enabled && <CrmStatus callId={c.id} crm={c.crm} isAdmin={me.role === "ADMIN"} transcribed={c.status === "TRANSCRIBED"} />}
+              {c.crm?.enabled && <CrmStatus callId={c.id} crm={c.crm} isAdmin={me.role === "ADMIN"} syncable={c.status === "TRANSCRIBED" || c.via === "LAPTOP" || c.via === "APP"} />}
             </div>
           </CollapsibleContent>
 </Collapsible>
@@ -759,8 +759,8 @@ function BackLink() {
 
 const CRM_LABEL = { SYNCED: "Synced", NO_MATCH: "No matching lead or contact", ERROR: "Sync failed" } as const;
 
-/** Zoho CRM link state; admins can resync. */
-function CrmStatus({ callId, crm, isAdmin, transcribed }: { callId: string; crm: CallCrm; isAdmin: boolean; transcribed: boolean }) {
+/** Zoho CRM link state; admins can resync. syncable: transcribed, or placed from UIC (synced even without a recording). */
+function CrmStatus({ callId, crm, isAdmin, syncable }: { callId: string; crm: CallCrm; isAdmin: boolean; syncable: boolean }) {
   const qc = useQueryClient();
   const run = useMutation({
     mutationFn: () => api<{ status: string; error: string | null }>(`/api/admin/crm/resync/${callId}`, { method: "POST", body: {} }),
@@ -771,7 +771,7 @@ function CrmStatus({ callId, crm, isAdmin, transcribed }: { callId: string; crm:
       <Separator className="mb-3" />
       <p className="font-medium">Zoho CRM</p>
       <p className="text-muted-foreground">
-        {crm.status ? CRM_LABEL[crm.status] : transcribed ? "Waiting to sync" : "Syncs after transcription"}
+        {crm.status ? CRM_LABEL[crm.status] : syncable ? "Waiting to sync" : "Syncs after transcription"}
         {crm.syncedAt && crm.status !== "ERROR" && ` · ${formatWhen(crm.syncedAt)}`}
       </p>
       {crm.module && crm.recordId && (
@@ -787,7 +787,7 @@ function CrmStatus({ callId, crm, isAdmin, transcribed }: { callId: string; crm:
         </p>
       )}
       {crm.status === "ERROR" && crm.error && <p className="break-words text-destructive">{crm.error}</p>}
-      {isAdmin && transcribed && (
+      {isAdmin && syncable && (
         <Button variant="outline" className="mt-2 min-h-11 w-full" disabled={run.isPending} onClick={() => run.mutate()}>
           <RefreshCw /> {run.isPending ? "Syncing…" : "Resync to CRM"}
         </Button>

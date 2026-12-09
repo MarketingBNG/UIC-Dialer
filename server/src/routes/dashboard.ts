@@ -719,9 +719,12 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
   app.post("/api/admin/crm/resync/:id", admins, async (req) => {
     if (!deps.crm) throw new HttpError(409, "Zoho CRM sync is off: ZOHO_REFRESH_TOKEN is not set on the server");
     const id = idParam(req);
-    const call = await deps.db.call.findUnique({ where: { id }, select: { status: true } });
+    const call = await deps.db.call.findUnique({ where: { id }, select: { status: true, via: true } });
     if (!call) throw new HttpError(404, "Not found");
-    if (call.status !== "TRANSCRIBED") throw new HttpError(409, "Only transcribed calls sync to Zoho CRM");
+    // Same calls the sync loop sends: transcribed ones, and calls placed from UIC (laptop / app) even without a recording.
+    if (call.status !== "TRANSCRIBED" && call.via !== "LAPTOP" && call.via !== "APP") {
+      throw new HttpError(409, "Only transcribed calls, or calls placed from UIC, sync to Zoho CRM");
+    }
     const r = await deps.crm.resync(id);
     await audit(req, "CRM_SYNC", id, { resync: r.status });
     if (r.status === "BUSY") throw new HttpError(409, "This call is being synced right now; try again in a minute");

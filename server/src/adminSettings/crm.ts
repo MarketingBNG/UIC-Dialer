@@ -11,6 +11,8 @@ export const CrmSettings = z.object({
   summaryWaitMin: z.number().int().min(0).max(240),
   // Once a day, dialer contacts without a name take the name of the Zoho Contact / Lead with the same number.
   fillNamesFromZoho: z.boolean(),
+  // Each Zoho Call also gets Call_Result (from the rep's outcome) and Voice_Recording__s (the UIC recording link).
+  fillCallFields: z.boolean(),
 });
 export type CrmSettings = z.infer<typeof CrmSettings>;
 
@@ -19,6 +21,7 @@ export const defaultsCrm = (env: Pick<Config, "ZOHO_CREATE_UNKNOWN_LEADS">): Crm
   dialerSettleMin: 120,
   summaryWaitMin: 30,
   fillNamesFromZoho: true,
+  fillCallFields: true,
 });
 
 export const getCrmSettings = (db: Tx, env: Pick<Config, "ZOHO_CREATE_UNKNOWN_LEADS">, opts?: GetOpts) =>
