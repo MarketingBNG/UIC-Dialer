@@ -514,6 +514,12 @@ describe("Day view", () => {
     expect(waiting.items.some((i) => i.contactId === cb.id)).toBe(true);
     expect((await dayPlan(deps(), rep.id, new Date(now.getTime() + 11 * 60_000), loop.callbacksFor(rep.id))).salesOs.state).toBe("stale");
 
+    // "Add Sales OS leads to Today" off: no Sales OS callbacks either.
+    await saveSalesOsSettings(t.db, { ...(await getSalesOsSettings(t.db, { fresh: true })), importLeads: false });
+    const hidden = await dayPlan(deps(), rep.id, now, loop.callbacksFor(rep.id));
+    expect(hidden.salesOs.state).toBe("off");
+    expect(hidden.items.some((i) => i.kind === "SALES_OS_CALLBACK")).toBe(false);
+
     const res = await t.app.inject({ method: "GET", url: "/api/my/day", headers: await t.sessionFor(email) });
     expect(res.statusCode).toBe(200);
     expect(res.json().items.some((i: { contactId: string }) => i.contactId === cb.id)).toBe(true);

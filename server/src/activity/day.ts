@@ -29,7 +29,7 @@ export interface DayPlan {
   date: Date;
   /** Everything due today or overdue, oldest first. */
   items: DayItem[];
-  /** off: Sales OS not set up; waiting: no sync yet; ok / stale: callbacks as of `at`. */
+  /** off: Sales OS not set up (or its leads switched off for Today); waiting: no sync yet; ok / stale: callbacks as of `at`. */
   salesOs: { state: "off" | "waiting" | "ok" | "stale"; at: Date | null };
 }
 
@@ -49,7 +49,8 @@ export async function dayPlan(
   let dialer: FollowUpItem[] = [...fu.items, ...fu.upcoming.filter((i) => i.dueAt < end)];
 
   const sos = await getSalesOsSettings(deps.db);
-  const on = !!(sos.enabled && sos.baseUrl && sos.apiKey);
+  // Same switch as Today: "Add reps' open Sales OS leads to their Today list" off hides Sales OS items here too.
+  const on = !!(sos.enabled && sos.importLeads && sos.baseUrl && sos.apiKey);
   const state: DayPlan["salesOs"]["state"] = !on ? "off" : !callbacks ? "waiting" : now.getTime() - callbacks.at.getTime() > SALES_OS_STALE_MS ? "stale" : "ok";
 
   const extra: SalesOsCallbackItem[] = [];
