@@ -61,7 +61,7 @@ export const callAnswered = (c: {
  * Messages are WHATSAPP activities.
  */
 /** IST calendar day "YYYY-MM-DD" for a moment. */
-const istKey = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
+export const istKey = (d: Date) => new Date(d.getTime() + 330 * 60_000).toISOString().slice(0, 10);
 export type DayPoint = { day: string; calls: number; connected: number };
 
 /** When `daily` is given, it is filled with per-IST-day call counts (same definitions as the totals). */

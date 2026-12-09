@@ -116,6 +116,8 @@ const UserPatch = z.object({
 const idParam = (req: FastifyRequest) => z.uuid().parse((req.params as { id: string }).id);
 
 const SEARCH_LIMIT = 1000;
+/** The export asks for up to its row cap; it used to get only the newest 1,000 matches of a search, silently. */
+const searchLimit = (limit: number) => Math.max(SEARCH_LIMIT, limit);
 
 /** Words of a search as a prefix tsquery ("gst inv" -> "gst:* & inv:*"), or null if nothing searchable. */
 function prefixQuery(q: string): string | null {
@@ -167,7 +169,7 @@ function searchCallIds(db: Deps["db"], user: User, q: z.infer<typeof ListQuery> 
     LEFT JOIN "transcripts" t ON t."call_id" = c."id"
     WHERE ${Prisma.join(where, " AND ")}
     ORDER BY c."started_at" DESC
-    LIMIT ${SEARCH_LIMIT}`;
+    LIMIT ${searchLimit(q.limit)}`;
 }
 
 /** JSON for the web dashboard (session cookie). */
@@ -215,7 +217,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     if (q.q) {
       const hits = await searchCallIds(deps.db, currentUser(req), { ...q, q: q.q });
       and.push({ id: { in: hits.map((h) => h.id) } });
-      capped = hits.length >= SEARCH_LIMIT;
+      capped = hits.length >= searchLimit(q.limit);
       audit(req, "SEARCH", undefined, { q: q.q });
     }
     return { where, capped };

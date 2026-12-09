@@ -3,6 +3,7 @@
  * matching Contact or Lead. Idempotent: crm_call_id / crm_note_id are updated, never duplicated.
  * See docs/zoho-crm-setup.md.
  */
+import { istKey } from "../activity/stats.js";
 import type { Config } from "../config.js";
 import type { Db } from "../db.js";
 import { numberKey } from "../privacy/clientNumbers.js";
@@ -405,7 +406,7 @@ export class CrmSync {
     let crmNoteId = call.crmNoteId;
     // Voicemail / no talk / operator message: the Call is logged, but there is nothing worth a Note.
     if (t && !t.tag) {
-      const date = call.startedAt.toISOString().slice(0, 10);
+      const date = istKey(call.startedAt); // India day: a 2 am call is not "yesterday"
       const note = { Note_Title: `Call transcript – ${date}`, Note_Content: noteContent(t, link) };
       crmNoteId = await this.upsert("Notes", crmNoteId, { ...note, Parent_Id: { module: { api_name: module }, id: record.id } });
     }

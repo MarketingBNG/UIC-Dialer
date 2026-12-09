@@ -1,3 +1,4 @@
+import { istKey } from "../activity/stats.js";
 import type { Db } from "../db.js";
 import { getSettings } from "../settings.js";
 import type { AlertSender } from "./cliq.js";
@@ -28,8 +29,8 @@ export function phoneProblems(p: PhoneRow, latest: string | null, now: Date): st
   if (!p.permissionsOk) out.push("permissions missing");
   if (p.calls7d != null && p.calls7d >= 5 && (p.recordings7d ?? 0) < p.calls7d * 0.5) out.push(`recording off? ${p.recordings7d ?? 0} recordings / ${p.calls7d} calls (7 days)`);
   if (p.pendingCount >= 50) out.push(`${p.pendingCount} waiting to upload`);
-  if (p.pendingCount > 0 && (!p.lastSyncAt || now.getTime() - p.lastSyncAt.getTime() > DAY)) out.push(`no upload since ${p.lastSyncAt ? p.lastSyncAt.toISOString().slice(0, 10) : "ever"}`);
-  if (p.lastSeenAt && now.getTime() - p.lastSeenAt.getTime() > 2 * DAY) out.push(`offline since ${p.lastSeenAt.toISOString().slice(0, 10)}`);
+  if (p.pendingCount > 0 && (!p.lastSyncAt || now.getTime() - p.lastSyncAt.getTime() > DAY)) out.push(`no upload since ${p.lastSyncAt ? istKey(p.lastSyncAt) : "ever"}`);
+  if (p.lastSeenAt && now.getTime() - p.lastSeenAt.getTime() > 2 * DAY) out.push(`offline since ${istKey(p.lastSeenAt)}`);
   if ((p.dupes7d ?? 0) >= 2) out.push(`${p.dupes7d} duplicate recordings this week (update the app)`);
   if (latest && p.appVersion && p.appVersion !== latest) out.push(`old app ${p.appVersion} (latest ${latest})`);
   return out;
