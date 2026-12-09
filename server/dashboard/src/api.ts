@@ -611,6 +611,8 @@ export interface TemplateDto {
   sms: boolean;
   active: boolean;
   sortOrder: number;
+  /** Suggested after this outcome is saved; null = never. */
+  outcomeId: string | null;
 }
 
 export type CallListState = "ACTIVE" | "PAUSED" | "ARCHIVED";

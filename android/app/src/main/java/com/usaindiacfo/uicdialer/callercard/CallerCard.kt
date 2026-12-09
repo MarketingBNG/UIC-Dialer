@@ -80,7 +80,8 @@ object CallerCard {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP
-            y = dp(context, 64)
+            // Below Android's incoming-call pop-up (about 170dp tall), which covered the card at 64dp.
+            y = maxOf(dp(context, 200), context.resources.displayMetrics.heightPixels / 4)
         }
         wm.addView(v, lp)
         view = v

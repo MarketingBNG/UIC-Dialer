@@ -57,6 +57,23 @@ describe("message templates", () => {
   });
 });
 
+describe("template suggested after an outcome", () => {
+  const NO_ANSWER = "00000000-0000-7000-8000-000000000004";
+  it("the migration seeds 'Tried to reach you' linked to No answer", async () => {
+    const items = (await inject("GET", "/api/templates?all=1", admin)).json().items as { name: string; outcomeId: string | null; whatsapp: boolean }[];
+    const t = items.find((x) => x.name === "Tried to reach you");
+    expect(t?.outcomeId).toBe(NO_ANSWER);
+    expect(t?.whatsapp).toBe(true);
+  });
+  it("links, unlinks and refuses an unknown outcome", async () => {
+    const t = (await inject("POST", "/api/templates", admin, { name: `S ${randomUUID()}`, body: "Hi {name}", whatsapp: true, sms: false, outcomeId: NO_ANSWER })).json();
+    expect(t.outcomeId).toBe(NO_ANSWER);
+    expect((await inject("PATCH", `/api/templates/${t.id}`, admin, { outcomeId: null })).json().outcomeId).toBeNull();
+    expect((await inject("PATCH", `/api/templates/${t.id}`, admin, { outcomeId: randomUUID() })).statusCode).toBe(400);
+    await inject("DELETE", `/api/templates/${t.id}`, admin);
+  });
+});
+
 describe("call scripts", () => {
   it("CRUD with sections; managers can list with listCount", async () => {
     const res = await inject("POST", "/api/scripts", admin, {

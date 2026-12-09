@@ -50,9 +50,24 @@ import kotlinx.coroutines.launch
  * Send opens WhatsApp (wa.me) or the SMS app with the text filled in (never sent silently), then queues a
  * WHATSAPP activity with the channel, template and text.
  */
+/** Numbers sent a WhatsApp today from this phone, so a suggested template isn't pushed twice in a day. */
+object SuggestedToday {
+    private fun prefs(c: android.content.Context) = c.getSharedPreferences("wa_today", android.content.Context.MODE_PRIVATE)
+    private fun key(phone: String) = phone.filter { it.isDigit() }.takeLast(10)
+    private fun today() = java.time.LocalDate.now().toString()
+    fun sent(c: android.content.Context, phone: String) = prefs(c).getString(key(phone), null) == today()
+    fun mark(c: android.content.Context, phone: String) {
+        val p = prefs(c)
+        // Keep only today's numbers.
+        val e = p.edit()
+        p.all.forEach { (k, v) -> if (v != today()) e.remove(k) }
+        e.putString(key(phone), today()).apply()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TemplatePickerSheet(phone: String, contactName: String?, onDismiss: () -> Unit) {
+fun TemplatePickerSheet(phone: String, contactName: String?, preselectId: String? = null, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val c = appContainer()
     val scope = rememberCoroutineScope()
@@ -72,6 +87,10 @@ fun TemplatePickerSheet(phone: String, contactName: String?, onDismiss: () -> Un
     fun choose(t: TemplateDto?) {
         chosen = t
         text = t?.let { TemplateRender.render(it.body, contactName, repName) }.orEmpty()
+    }
+    // Opened after an outcome with a linked template: WhatsApp and that template already picked.
+    LaunchedEffect(templates, repName) {
+        if (preselectId != null && chosen == null && text.isEmpty()) templates.firstOrNull { it.id == preselectId }?.let { choose(it) }
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet) {
@@ -113,6 +132,7 @@ fun TemplatePickerSheet(phone: String, contactName: String?, onDismiss: () -> Un
                     onClick = {
                         val opened = if (sms) Dialer.sms(context, phone, text) else Dialer.whatsApp(context, phone, text)
                         if (!opened) return@Button
+                        if (!sms) SuggestedToday.mark(context, phone)
                         val sent = text
                         val templateId = chosen?.id
                         scope.launch {

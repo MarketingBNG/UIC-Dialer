@@ -22,9 +22,10 @@ const TemplateBody = z.object({
   whatsapp: z.boolean(),
   sms: z.boolean(),
   active: z.boolean().optional(),
+  outcomeId: z.string().uuid().nullable().optional(),
 });
 
-const templateDto = (t: { id: string; name: string; body: string; whatsapp: boolean; sms: boolean; active: boolean; sortOrder: number }) => ({
+const templateDto = (t: { id: string; name: string; body: string; whatsapp: boolean; sms: boolean; active: boolean; sortOrder: number; outcomeId: string | null }) => ({
   id: t.id,
   name: t.name,
   body: t.body,
@@ -32,6 +33,7 @@ const templateDto = (t: { id: string; name: string; body: string; whatsapp: bool
   sms: t.sms,
   active: t.active,
   sortOrder: t.sortOrder,
+  outcomeId: t.outcomeId,
 });
 
 /** Stage 2 admin catalogs: custom call outcomes, call scripts, WhatsApp/SMS message templates. */
@@ -142,6 +144,10 @@ export async function outcomeRoutes(app: FastifyInstance, deps: Deps) {
 
   // ---- Message templates ----
 
+  async function checkOutcome(id: string | null | undefined) {
+    if (id && !(await deps.db.outcomeDef.findUnique({ where: { id }, select: { id: true } }))) throw new HttpError(400, "Outcome not found");
+  }
+
   const templateOrder = [{ sortOrder: "asc" as const }, { name: "asc" as const }];
 
   app.get("/v1/templates", device, async () => ({
@@ -156,6 +162,7 @@ export async function outcomeRoutes(app: FastifyInstance, deps: Deps) {
   app.post("/api/templates", admins, async (req, reply) => {
     const body = TemplateBody.parse(req.body);
     if (!body.whatsapp && !body.sms) throw new HttpError(400, "Pick WhatsApp, SMS or both");
+    await checkOutcome(body.outcomeId);
     const last = await deps.db.messageTemplate.aggregate({ _max: { sortOrder: true } });
     const t = await deps.db.messageTemplate.create({ data: { ...body, active: body.active ?? true, sortOrder: (last._max.sortOrder ?? 0) + 10 } });
     await audit(deps, req, "TEMPLATE_CHANGE", { created: t.id, name: t.name });
@@ -168,6 +175,7 @@ export async function outcomeRoutes(app: FastifyInstance, deps: Deps) {
     const cur = await deps.db.messageTemplate.findUnique({ where: { id } });
     if (!cur) throw new HttpError(404, "Template not found");
     if (!(patch.whatsapp ?? cur.whatsapp) && !(patch.sms ?? cur.sms)) throw new HttpError(400, "Pick WhatsApp, SMS or both");
+    await checkOutcome(patch.outcomeId);
     const t = await deps.db.messageTemplate.update({ where: { id }, data: patch });
     await audit(deps, req, "TEMPLATE_CHANGE", { templateId: id, fields: Object.keys(patch) });
     return templateDto(t);

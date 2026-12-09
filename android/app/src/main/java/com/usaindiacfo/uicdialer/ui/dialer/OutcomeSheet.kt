@@ -147,6 +147,10 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
     var confirmRemove by remember { mutableStateOf(false) }
     /** "Message after saving" toggle: when on, the template picker opens once the outcome is queued. */
     var messageAfter by remember { mutableStateOf(false) }
+    /** The rep tapped the switch themselves: never turn it on or off for them after that. */
+    var messageTouched by remember { mutableStateOf(false) }
+    /** The template the admin linked to the saved outcome, opened ready in the picker. */
+    var suggested by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     /** The tapped outcome that still needs a time (quick picks are showing). */
@@ -187,6 +191,11 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
             return
         }
         saving = true
+        // An outcome with a linked WhatsApp template turns "Message after saving" on, once a day per number
+        // (a pool retry or a second No answer the same day doesn't send it again).
+        val tpl = c.outcomeCatalog.templates.firstOrNull { it.outcomeId == def.id && it.whatsapp && it.active }
+        suggested = tpl?.id
+        if (!messageTouched && tpl != null) messageAfter = !SuggestedToday.sent(context, a.dial.number)
         scope.launch {
             repo.log(
                 phone = a.dial.number,
@@ -231,7 +240,7 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
 
     // After saving with "Message after saving": the outcome is queued; offer the template picker for this number.
     if (saved && messageAfter) {
-        TemplatePickerSheet(phone = a.dial.number, contactName = a.contact?.name ?: name.takeIf { it.isNotBlank() }, onDismiss = onDone)
+        TemplatePickerSheet(phone = a.dial.number, contactName = a.contact?.name ?: name.takeIf { it.isNotBlank() }, preselectId = suggested, onDismiss = onDone)
         return
     }
 
@@ -395,7 +404,7 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
                     Text(if (askName || askCompany) "Add note / name" else "Add note")
                 }
                 FilterChip(
-                    selected = messageAfter, onClick = { messageAfter = !messageAfter },
+                    selected = messageAfter, onClick = { messageAfter = !messageAfter; messageTouched = true },
                     label = { Text("Message after saving") }, modifier = Modifier.heightIn(min = 48.dp),
                 )
                 TextButton(onClick = ::skip, modifier = Modifier.heightIn(min = 48.dp)) { Text("Don't log") }

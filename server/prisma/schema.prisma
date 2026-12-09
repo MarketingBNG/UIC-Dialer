@@ -700,6 +700,7 @@ model OutcomeDef {
 
   activities Activity[]
   listItems  CallListItem[]
+  templates  MessageTemplate[]
 
   @@map("outcome_defs")
 }
@@ -725,6 +726,9 @@ model MessageTemplate {
   sms       Boolean  @default(true)
   active    Boolean  @default(true)
   sortOrder Int      @default(0) @map("sort_order")
+  // Suggested after this outcome is saved (phone turns "Message after saving" on, dashboard shows a Send button). Null = never.
+  outcomeId String?     @map("outcome_id") @db.Uuid
+  outcome   OutcomeDef? @relation(fields: [outcomeId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 

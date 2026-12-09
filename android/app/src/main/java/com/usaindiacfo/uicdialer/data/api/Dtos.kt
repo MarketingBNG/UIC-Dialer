@@ -792,6 +792,8 @@ data class TemplateDto(
     val sms: Boolean = true,
     val active: Boolean = true,
     val sortOrder: Int = 0,
+    /** Suggested after this outcome is saved ("Tried to reach you" after No answer). */
+    val outcomeId: String? = null,
 )
 
 @Serializable data class TemplateList(val items: List<TemplateDto> = emptyList())

@@ -1,7 +1,9 @@
 import { toast } from "sonner";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { ApiError, api, type ContactPage, type OutcomeDto } from "./api";
+import { ApiError, api, renderTemplate, repName, type ContactPage, type OutcomeDto, type TemplateDto } from "./api";
+import { useMe } from "./App";
+import { whatsAppUrl } from "./format";
 import { LeadFields, sameTags } from "./components/LeadFields";
 import { dialOnPhone } from "./remoteDial";
 import { RING_EVENT } from "./components/IncomingCall";
@@ -368,6 +370,29 @@ function CallBarBrief({ phone }: { phone: string }) {
   );
 }
 
+/** Numbers sent a WhatsApp from this browser today, so a suggested template isn't pushed twice a day. */
+const WA_KEY = "uic.waSentToday";
+const todayKey = () => new Date().toLocaleDateString("en-CA");
+const last10 = (p: string) => p.replace(/\D/g, "").slice(-10);
+function waSentToday(phone: string): boolean {
+  try {
+    const m = JSON.parse(localStorage.getItem(WA_KEY) ?? "{}") as Record<string, string>;
+    return m[last10(phone)] === todayKey();
+  } catch {
+    return false;
+  }
+}
+function markWaSent(phone: string) {
+  try {
+    const m = JSON.parse(localStorage.getItem(WA_KEY) ?? "{}") as Record<string, string>;
+    const keep = Object.fromEntries(Object.entries(m).filter(([, d]) => d === todayKey()));
+    keep[last10(phone)] = todayKey();
+    localStorage.setItem(WA_KEY, JSON.stringify(keep));
+  } catch {
+    /* private mode: suggest again next time */
+  }
+}
+
 function OutcomeDialog({
   open,
   call,
@@ -394,6 +419,10 @@ function OutcomeDialog({
     onNote(v);
   };
   const prompt = picked ? datePrompt(picked) : null;
+  const me = useMe();
+  const templates = useQuery({ queryKey: ["templates"], queryFn: () => api<{ items: TemplateDto[] }>("/api/templates"), staleTime: 5 * 60_000, enabled: open });
+  /** After saving an outcome with a linked WhatsApp template: the message, ready to open (once a day per number). */
+  const [suggest, setSuggest] = useState<{ t: TemplateDto; text: string } | null>(null);
   // The contact's current lead status and tags (if it exists), so the pickers start from them.
   const digits = call.phone.replace(/\D/g, "").slice(-10);
   const existing = useQuery({
@@ -432,7 +461,7 @@ function OutcomeDialog({
           ...leadChanges(),
         },
       }),
-    onSuccess: () => {
+    onSuccess: (_r, vars) => {
       void qc.invalidateQueries({ queryKey: ["contacts"] });
       void qc.invalidateQueries({ queryKey: ["contact"] });
       void qc.invalidateQueries({ queryKey: ["followups-today"] });
@@ -445,9 +474,58 @@ function OutcomeDialog({
         void qc.invalidateQueries({ queryKey: ["call-list", call.listId] });
         void qc.invalidateQueries({ queryKey: ["call-lists"] });
       }
+      const t = (templates.data?.items ?? []).find((x) => x.outcomeId === vars.o.id && x.active && x.whatsapp);
+      if (t && whatsAppUrl(call.phone) && !waSentToday(call.phone)) {
+        setSuggest({ t, text: renderTemplate(t.body, existing.data?.name ?? null, repName(me)) });
+        return;
+      }
       onDone();
     },
   });
+  const logWa = useMutation({
+    mutationFn: (s: { t: TemplateDto; text: string }) =>
+      api("/api/activities", {
+        method: "POST",
+        body: { clientId: crypto.randomUUID(), phone: call.phone, type: "WHATSAPP", channel: "WHATSAPP", templateId: s.t.id, note: s.text.slice(0, 2000), occurredAt: new Date().toISOString() },
+      }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ["contact"] });
+      onDone();
+    },
+  });
+  const sendWa = () => {
+    const wa = whatsAppUrl(call.phone);
+    if (!suggest || !suggest.text.trim() || !wa) return;
+    // Open inside the click (pop-up rules), then log.
+    window.open(`${wa}?text=${encodeURIComponent(suggest.text.trim())}`, "_blank", "noopener");
+    markWaSent(call.phone);
+    logWa.mutate({ ...suggest, text: suggest.text.trim() });
+  };
+
+  if (suggest) {
+    return (
+      <Dialog open={open} onOpenChange={(o) => !o && !logWa.isPending && onDone()}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Send WhatsApp: {suggest.t.name}</DialogTitle>
+            <DialogDescription>Saved. Let {call.label} know you tried. WhatsApp opens with this text; press Send there.</DialogDescription>
+          </DialogHeader>
+          <div>
+            <Label htmlFor="oc-wa">Message</Label>
+            <Textarea id="oc-wa" rows={4} maxLength={2000} value={suggest.text} onChange={(e) => setSuggest({ ...suggest, text: e.target.value })} />
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" disabled={logWa.isPending} onClick={onDone}>
+              Skip
+            </Button>
+            <Button variant="call" disabled={!suggest.text.trim() || logWa.isPending} onClick={sendWa}>
+              Open in WhatsApp
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
+  }
 
   /** One tap: outcomes that need nothing more save right away; dated ones show quick picks; remove asks first. */
   function choose(o: OutcomeDto) {
