@@ -224,7 +224,7 @@ describe("CSV export", () => {
     ]);
     const lines = csv.slice(1).split("\r\n");
     expect(csv.startsWith("﻿call_id,")).toBe(true);
-    expect(lines[1]).toBe('c1,2026-01-02T03:04:05.000Z,INCOMING,98765,,a@b.c,61,TRANSCRIBED,hi,neutral,t,s,x; y,,"line1\nline2"');
+    expect(lines[1]).toBe('c1,2026-01-02T08:34:05+05:30,INCOMING,98765,,a@b.c,61,TRANSCRIBED,hi,neutral,t,s,x; y,,"line1\nline2"');
   });
 
   it("managers export the filtered list (audited); agents cannot", async () => {

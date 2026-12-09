@@ -211,6 +211,13 @@ describe("Zoho sync of lead status and tags", () => {
     ]);
   });
 
+  it("Lead with no status in UIC: tags only, Zoho's status is left alone", async () => {
+    f.leads = [{ id: "L7", Modified_Time: "2026-11-01T00:00:00+05:30" }];
+    const c = await contact({ leadStatus: null, tags: ["CNR"] });
+    expect((await sync.syncContact(c.id)).status).toBe("SYNCED");
+    expect(f.writes()).toEqual([{ method: "POST", url: "Leads/L7/actions/add_tags", body: { tags: [{ name: "CNR" }] } }]);
+  });
+
   it("Contact module: tags only, no Lead_Status", async () => {
     f.contacts = [{ id: "C9" }];
     const c = await contact({ leadStatus: "Qualified", tags: ["Whatsapp"] });

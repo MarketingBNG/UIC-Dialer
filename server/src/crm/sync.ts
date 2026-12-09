@@ -565,7 +565,8 @@ export class CrmSync {
     if (!module || !id) return "SKIPPED";
 
     try {
-      if (module === "Leads" && !created) await this.client.update("Leads", id, { Lead_Status: c.leadStatus });
+      // Only a status UIC knows: null means "not set here", and sending it would wipe the status Zoho has.
+      if (module === "Leads" && !created && c.leadStatus) await this.client.update("Leads", id, { Lead_Status: c.leadStatus });
       const synced = new Set(created ? [] : c.crmSyncedTags);
       const add = c.tags.filter((t) => !synced.has(t));
       const allowed = new Set((await getLeadSettings(this.db)).allowedTags);

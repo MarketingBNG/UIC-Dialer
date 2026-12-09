@@ -69,7 +69,8 @@ export function csvLines(rows: ExportRow[]): string[] {
     const t = r.transcript;
     const cells = [
       r.id,
-      r.startedAt.toISOString(),
+      // India time with its offset ("2026-12-09T10:00:00+05:30"): UTC showed 04:30 for a 10 am call.
+      new Date(r.startedAt.getTime() + 330 * 60_000).toISOString().slice(0, 19) + "+05:30",
       r.direction,
       r.phoneE164 ?? r.phoneRaw,
       r.contactName,
