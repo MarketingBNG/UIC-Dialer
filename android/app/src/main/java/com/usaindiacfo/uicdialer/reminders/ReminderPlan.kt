@@ -23,6 +23,8 @@ data class ReminderSpec(
     /** True for the alert [ReminderPlan.headsUpKey] some minutes before the follow-up; [dueMs] is the call time. */
     val headsUp: Boolean = false,
     val dueMs: Long = 0,
+    /** True for the second alert of a new Sales OS lead still not called at its call-by time ([ReminderPlan.leadDueKey]). */
+    val leadDue: Boolean = false,
 )
 
 /** Pure reminder rules, unit-tested in ReminderPlanTest. */
@@ -55,7 +57,7 @@ object ReminderPlan {
         headsUpMin: Int = 0,
         armed: Set<String> = emptySet(),
     ): List<ReminderSpec> =
-        items.asSequence()
+        (items.asSequence()
             .filter { it.kind == FollowUpKind.FOLLOW_UP }
             .distinctBy { it.key }
             .flatMap { item ->
@@ -64,9 +66,30 @@ object ReminderPlan {
                 val at = snoozed ?: due.takeIf { pending(item.key, it, fired, nowMs) }
                 val main = at?.let { ReminderSpec(item.key, it, item.phoneE164, item.name, item.company, item.lastNote, item.brief, dueMs = due) }
                 sequenceOf(main, headsUp(item, due, snoozed != null, nowMs, fired, headsUpMin, armed)).filterNotNull()
-            }
+            } + leadDue(items, nowMs, fired))
             .sortedBy { it.atMs }
             .toList()
+
+    private const val LEAD_DUE_PREFIX = "leaddue:"
+
+    /** Alarm key of the second alert for the new lead [key]. */
+    fun leadDueKey(key: String) = "$LEAD_DUE_PREFIX$key"
+
+    /**
+     * New Sales OS leads with a remind time (the server sends one only while the lead is open and the admin has the
+     * reminder on): one alarm each at that time. The server stops returning the lead once it is called, so the next
+     * reschedule cancels the alarm.
+     */
+    private fun leadDue(items: List<FollowUpItem>, nowMs: Long, fired: Map<String, Long>): Sequence<ReminderSpec> =
+        items.asSequence()
+            .filter { it.kind == FollowUpKind.NEW_LEAD && it.remindAt != null }
+            .distinctBy { it.key }
+            .mapNotNull { item ->
+                val at = DialLogic.parseInstant(item.remindAt!!)?.toEpochMilli() ?: return@mapNotNull null
+                val key = leadDueKey(item.key)
+                if (!pending(key, at, fired, nowMs)) return@mapNotNull null
+                ReminderSpec(key, at, item.phoneE164, item.name, item.company, item.lastNote, item.brief, dueMs = at, leadDue = true)
+            }
 
     /**
      * Shown notices that no longer fit the server's list, keys of [fired] (their notification ids are
@@ -76,8 +99,12 @@ object ReminderPlan {
      */
     fun staleNotices(fired: Map<String, Long>, items: List<FollowUpItem>, headsUpMin: Int): Set<String> {
         val byKey = items.filter { it.kind == FollowUpKind.FOLLOW_UP }.associateBy { it.key }
+        val leads = items.filter { it.kind == FollowUpKind.NEW_LEAD }.map { it.key }.toSet()
         return fired.mapNotNull { (key, at) ->
-            if (key.startsWith(HEADS_UP_PREFIX)) {
+            if (key.startsWith(LEAD_DUE_PREFIX)) {
+                // The lead was called (or moved): its "still not called" alert comes down.
+                key.takeIf { it.removePrefix(LEAD_DUE_PREFIX) !in leads }
+            } else if (key.startsWith(HEADS_UP_PREFIX)) {
                 val item = byKey[key.removePrefix(HEADS_UP_PREFIX)] ?: return@mapNotNull key
                 val due = DialLogic.parseInstant(item.dueAt)?.toEpochMilli() ?: return@mapNotNull key
                 key.takeIf { kotlin.math.abs(due - (at + headsUpMin * 60_000L)) > 60_000L }
@@ -144,6 +171,7 @@ object ReminderPlan {
 
     fun title(spec: ReminderSpec, nowMs: Long = System.currentTimeMillis()): String {
         val who = spec.name?.takeIf { it.isNotBlank() } ?: spec.phone
+        if (spec.leadDue) return "New lead still not called: call $who now"
         if (!spec.headsUp) return "Call $who at ${timeText(spec.atMs)}"
         val min = ((spec.dueMs - nowMs + 59_999) / 60_000).coerceAtLeast(0)
         return if (min <= 0) "Call $who now (${timeText(spec.dueMs)})" else "In $min min: call $who (${timeText(spec.dueMs)})"

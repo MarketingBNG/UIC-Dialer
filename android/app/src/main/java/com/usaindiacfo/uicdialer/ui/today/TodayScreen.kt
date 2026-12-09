@@ -299,6 +299,10 @@ private fun QueueLabel(row: TodayRow) {
         row.kind == TodayKind.NEW_LEAD -> Pill(text, PillTone.SUCCESS)
         else -> Pill(text, PillTone.INFO)
     }
+    // New Sales OS lead: how long until Sales OS's call-by time (red once it has passed).
+    if (row.kind == TodayKind.NEW_LEAD) LeadClock.text(row.slaDueAt, row.reassignAt, System.currentTimeMillis())?.let { (clock, late) ->
+        Text(clock, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = if (late) UicColors.overdue else MaterialTheme.colorScheme.tertiary)
+    }
 }
 
 @Composable

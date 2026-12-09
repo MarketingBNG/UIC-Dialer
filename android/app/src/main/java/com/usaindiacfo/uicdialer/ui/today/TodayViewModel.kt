@@ -51,6 +51,9 @@ data class TodayRow(
     val taskIds: List<String> = listOfNotNull(taskId),
     /** Label shown for a merged entry ("3 missed calls"); null = the usual single label. */
     val mergedLabel: String? = null,
+    /** New Sales OS leads: call-by time and when Sales OS takes the lead away (countdown under the label). */
+    val slaDueAt: String? = null,
+    val reassignAt: String? = null,
 ) {
     val title get() = name?.takeIf { it.isNotBlank() } ?: phoneE164
 }
@@ -95,6 +98,7 @@ internal fun FollowUpItem.toTodayRow(): TodayRow? {
         },
         phoneE164 = phoneE164, name = name, company = company, status = status, dueAtMs = due.toEpochMilli(),
         overdue = overdue, lastNote = lastNote, contactId = contactId, taskId = taskId, source = source,
+        slaDueAt = slaDueAt, reassignAt = reassignAt,
     )
 }
 

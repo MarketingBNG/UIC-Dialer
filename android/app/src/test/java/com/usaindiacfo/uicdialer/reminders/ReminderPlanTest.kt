@@ -14,6 +14,23 @@ class ReminderPlanTest {
     private fun item(key: String, due: String, kind: FollowUpKind = FollowUpKind.FOLLOW_UP) =
         FollowUpItem(key = key, kind = kind, phoneE164 = "+919876543210", name = "Rahul", dueAt = due)
 
+    @Test fun newSalesOsLeadGetsOneSecondAlertAtItsRemindTime() {
+        val lead = FollowUpItem(
+            key = "task:l1", kind = FollowUpKind.NEW_LEAD, phoneE164 = "+919876543210", name = "Priya Shah",
+            dueAt = "2026-11-18T04:25:00Z", slaDueAt = "2026-11-18T04:35:00Z", remindAt = "2026-11-18T04:35:00Z",
+        )
+        val noRemind = lead.copy(key = "task:l2", remindAt = null)
+        val plan = ReminderPlan.plan(listOf(lead, noRemind), emptyMap(), now)
+        assertEquals(listOf("leaddue:task:l1"), plan.map { it.key })
+        assertEquals(Instant.parse("2026-11-18T04:35:00Z").toEpochMilli(), plan[0].atMs)
+        assertEquals("New lead still not called: call Priya Shah now", ReminderPlan.title(plan[0]))
+        // Fired once: not again on the next sync.
+        assertEquals(emptyList<String>(), ReminderPlan.plan(listOf(lead), emptyMap(), now, mapOf("leaddue:task:l1" to plan[0].atMs)).map { it.key })
+        // Called (the server no longer returns the lead): a notice still showing comes down.
+        assertEquals(setOf("leaddue:task:l1"), ReminderPlan.staleNotices(mapOf("leaddue:task:l1" to plan[0].atMs), emptyList(), 10))
+        assertEquals(emptySet<String>(), ReminderPlan.staleNotices(mapOf("leaddue:task:l1" to plan[0].atMs), listOf(lead), 10))
+    }
+
     @Test fun onlyFutureContactFollowUpsGetAlarms() {
         val plan = ReminderPlan.plan(
             listOf(

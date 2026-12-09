@@ -210,9 +210,22 @@ private fun NowLine(nowMs: Long) {
     }
 }
 
+/** Speed-to-lead countdown for a new Sales OS lead (pure; LeadClockTest). */
+object LeadClock {
+    /** "Call within 4 min" / "Call-by time passed 6 min ago", plus " · Sales OS reassigns at 3:40 pm"; null without a call-by time. */
+    fun text(slaDueAt: String?, reassignAt: String?, nowMs: Long): Pair<String, Boolean>? {
+        val due = slaDueAt?.let { DialLogic.parseInstant(it)?.toEpochMilli() } ?: return null
+        val min = Math.round(kotlin.math.abs(due - nowMs) / 60_000.0)
+        val away = reassignAt?.let { DialLogic.parseInstant(it)?.toEpochMilli() }?.takeIf { it > nowMs }
+            ?.let { " · Sales OS reassigns at ${com.usaindiacfo.uicdialer.reminders.ReminderPlan.timeText(it)}" } ?: ""
+        return if (due > nowMs) "Call within $min min$away" to false else "Call-by time passed $min min ago$away" to true
+    }
+}
+
 @Composable
 private fun DayLabel(i: DayItem) = when {
     i.kind == "SALES_OS_CALLBACK" -> Pill("Sales OS callback" + (i.tier?.let { " · Tier $it" } ?: ""), PillTone.INFO)
+    i.kind == "ZOHO_CALLBACK" -> Pill(if (i.overdue) "Overdue · Zoho callback" else "Zoho callback", if (i.overdue) PillTone.DANGER else PillTone.INFO)
     i.overdue && i.kind != "MISSED_CALL" -> Pill("Overdue", PillTone.DANGER)
     i.kind == "MISSED_CALL" -> Pill("Missed call", PillTone.WARNING)
     i.kind == "NEW_LEAD" -> Pill("New lead", PillTone.SUCCESS)
@@ -240,8 +253,14 @@ private fun DayCard(i: DayItem, time: String, late: Boolean, vm: DayViewModel, c
                 if (i.kind == "SALES_OS_CALLBACK" && phone == null) {
                     Text("Not in the dialer yet: call it from Sales OS.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                if (i.kind == "ZOHO_CALLBACK" && phone == null) {
+                    Text("No number on the Zoho record: call it from Zoho.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (i.kind == "NEW_LEAD") LeadClock.text(i.slaDueAt, i.reassignAt, System.currentTimeMillis())?.let { (text, late) ->
+                    Text(text, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, color = if (late) UicColors.overdue else MaterialTheme.colorScheme.tertiary)
+                }
                 if (i.kind == "SALES_OS_CALLBACK") Row {
-                    // Kept in the dialer only: Sales OS is not changed.
+                    // Kept in the dialer, and Sales OS clears / moves its callback too.
                     TextButton(onClick = { vm.mark(i, snooze = false) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done") }
                     TextButton(onClick = { vm.mark(i, snooze = true) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Snooze 1 hour") }
                 }

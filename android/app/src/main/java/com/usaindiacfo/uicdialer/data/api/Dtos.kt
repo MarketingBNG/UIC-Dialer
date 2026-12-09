@@ -737,6 +737,11 @@ data class FollowUpItem(
     val source: String? = null,
     /** Short call brief for the heads-up (next call plan goal/opener, Sales OS tier/why/opener); null on older servers. */
     val brief: String? = null,
+    /** New Sales OS leads: Sales OS's call-by time and when it takes the lead away (null otherwise / older servers). */
+    val slaDueAt: String? = null,
+    val reassignAt: String? = null,
+    /** When to alert again if the lead is still not called (Settings > Sales OS); null = no second alert. */
+    val remindAt: String? = null,
 )
 
 @Serializable data class FollowUpCounts(val overdue: Int = 0, val today: Int = 0)
@@ -888,8 +893,9 @@ data class DncDto(val id: String, val phoneE164: String? = null, val raw: String
 @Serializable data class DncOverrideRequest(val phone: String)
 
 /**
- * One item of GET /v1/my/day: a follow-up / missed call / new lead (kind as on Today) or a Sales OS callback
- * ("SALES_OS_CALLBACK", phone null when the lead isn't in the dialer). kind is a String so a new kind never fails.
+ * One item of GET /v1/my/day: a follow-up / missed call / new lead (kind as on Today), a Sales OS callback
+ * ("SALES_OS_CALLBACK", phone null when the lead isn't in the dialer) or a callback the rep scheduled in Zoho
+ * ("ZOHO_CALLBACK"). kind is a String so a new kind never fails.
  */
 @Serializable
 data class DayItem(
@@ -904,6 +910,9 @@ data class DayItem(
     val name: String? = null,
     val company: String? = null,
     val tier: String? = null,
+    /** New Sales OS leads: call-by time and when Sales OS takes the lead away. */
+    val slaDueAt: String? = null,
+    val reassignAt: String? = null,
 )
 
 /** Sales OS callbacks: off, waiting (no sync yet), ok, stale (as of [at]). */
