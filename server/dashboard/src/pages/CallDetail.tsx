@@ -403,7 +403,7 @@ export function CallDetailPage() {
       </div>
 
       {contact && dialog === "followup" && <FollowUpDialog contact={contact} onClose={() => setDialog(null)} />}
-      {contact && dialog === "outcome" && <ChangeOutcomeDialog contact={contact} occurredAt={c.startedAt} onClose={() => setDialog(null)} />}
+      {contact && dialog === "outcome" && <ChangeOutcomeDialog contact={contact} callId={c.id} occurredAt={c.startedAt} onClose={() => setDialog(null)} />}
 
       <AlertDialog
         open={confirmDelete}
@@ -526,7 +526,7 @@ function FollowUpDialog({ contact, onClose }: { contact: Contact; onClose: () =>
 }
 
 /** Logs a new outcome for this call's time; the newest one counts. */
-function ChangeOutcomeDialog({ contact, occurredAt, onClose }: { contact: Contact; occurredAt: string; onClose: () => void }) {
+function ChangeOutcomeDialog({ contact, callId, occurredAt, onClose }: { contact: Contact; callId: string; occurredAt: string; onClose: () => void }) {
   const refresh = useRefreshContact(contact.id);
   const outcomes = useOutcomes();
   const [picked, setPicked] = useState<OutcomeDto | null>(null);
@@ -542,6 +542,7 @@ function ChangeOutcomeDialog({ contact, occurredAt, onClose }: { contact: Contac
           outcome: o.baseOutcome,
           followUpAt: datePrompt(o) ? followUpAt : undefined,
           occurredAt,
+          callId, // links to this call even when it already has an outcome (or is another rep's call)
         },
       }),
     onSuccess: () => {

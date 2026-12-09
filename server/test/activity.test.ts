@@ -340,6 +340,26 @@ describe("POST /api/activities (desktop dialer)", () => {
     expect(again.json().activity.id).toBe(res.json().activity.id);
   });
 
+  it("Change outcome on a call links the new outcome to that call; another rep's call is refused", async () => {
+    const email = uniqueEmail("agent");
+    const s = await t.loginDevice(email);
+    const phone = randomMobile();
+    const at = new Date(Date.now() - minutes(5));
+    const callId = await registerCall(s.headers, phone, at);
+    const h = await t.sessionFor(email);
+    const first = { clientId: randomUUID(), phone, type: "CALL", outcome: "NO_ANSWER", occurredAt: iso(at) };
+    expect((await t.app.inject({ method: "POST", url: "/api/activities", headers: h, payload: first })).statusCode).toBe(200);
+    const change = { clientId: randomUUID(), phone, type: "CALL", outcome: "INTERESTED", occurredAt: iso(at), callId };
+    expect((await t.app.inject({ method: "POST", url: "/api/activities", headers: h, payload: change })).statusCode).toBe(200);
+    expect((await t.db.activity.findUniqueOrThrow({ where: { clientId: change.clientId } })).callId).toBe(callId);
+
+    const otherEmail = uniqueEmail("agent");
+    await t.loginDevice(otherEmail);
+    const other = await t.sessionFor(otherEmail);
+    const theirs = { ...change, clientId: randomUUID() };
+    expect((await t.app.inject({ method: "POST", url: "/api/activities", headers: other, payload: theirs })).statusCode).toBe(404);
+  });
+
   it("needs our origin", async () => {
     const email = uniqueEmail("agent");
     await t.loginDevice(email);

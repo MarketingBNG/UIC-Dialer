@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { describeClient, requireSession } from "../auth/guards.js";
+import { repUserScope } from "../activity/service.js";
 import { currentUser, type Deps } from "../context.js";
 
 const KEEP_DAYS = 30;
@@ -43,8 +44,11 @@ export async function clientErrorRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get("/api/client-errors", managers, async (req) => {
     const { days } = ListQuery.parse(req.query);
+    const user = currentUser(req);
+    // A manager sees only their own people's devices, like Health > Phones (/api/devices).
+    const scope = user.role === "ADMIN" ? {} : { userId: { in: (await deps.db.user.findMany({ where: repUserScope(user), select: { id: true } })).map((u) => u.id) } };
     const rows = await deps.db.clientError.findMany({
-      where: { createdAt: { gte: new Date(Date.now() - days * 86400_000) } },
+      where: { createdAt: { gte: new Date(Date.now() - days * 86400_000) }, ...scope },
       orderBy: { createdAt: "desc" },
       take: 200,
     });

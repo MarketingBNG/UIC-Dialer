@@ -42,4 +42,18 @@ describe("client errors", () => {
 
     expect((await t.app.inject({ method: "GET", url: "/api/client-errors", headers: rep.headers })).statusCode).toBe(403);
   });
+
+  it("a manager sees only their own department's device problems", async () => {
+    const team = `ce-${randomUUID().slice(0, 6)}`;
+    const mEmail = uniqueEmail("cemgr");
+    await t.db.user.create({ data: { email: mEmail, role: "MANAGER", team } });
+    const mgr = await t.sessionFor(mEmail);
+    const mine = await t.loginDevice(uniqueEmail("ceown"));
+    await t.db.user.update({ where: { id: mine.user.id }, data: { team } });
+    const other = await t.loginDevice(uniqueEmail("ceoth"));
+    for (const r of [mine, other]) await t.app.inject({ method: "POST", url: "/v1/client-errors", headers: r.headers, payload: { kind: "k", message: "m" } });
+    const ids = (await t.app.inject({ url: "/api/client-errors?days=7", headers: mgr })).json().items.map((i: { user: { id: string } }) => i.user.id);
+    expect(ids).toContain(mine.user.id);
+    expect(ids).not.toContain(other.user.id);
+  });
 });

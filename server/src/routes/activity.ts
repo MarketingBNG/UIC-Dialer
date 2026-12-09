@@ -221,6 +221,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       callListItemId: body.callListItemId,
       channel: body.channel,
       templateId: body.templateId,
+      callId: "callId" in body ? (body.callId as string | undefined) : undefined,
     });
     // Retry of an already stored activity: return it without touching the contact (409 if not this rep's).
     const prior = await existingActivity(deps, body.clientId, userId);
@@ -285,7 +286,11 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
   /** Call outcome or message log from the desktop (same rules and idempotency as the phone's). */
   app.post("/api/activities", anyone, async (req) => {
     const userId = currentUser(req).id;
-    const body = ActivityBody.parse(req.body);
+    const body = ActivityBody.extend({ callId: z.uuid().optional() }).parse(req.body);
+    // "Change outcome" on a call page: only a call this viewer can see.
+    if (body.callId && !(await deps.db.call.findFirst({ where: { AND: [{ id: body.callId }, callScope(currentUser(req))] }, select: { id: true } }))) {
+      throw new HttpError(404, "Call not found");
+    }
     // The dashboard registered this click-to-call as a dial intent: it was dialled from the laptop.
     const intent = await deps.db.dialIntent.findFirst({ where: { clientId: body.clientId, userId }, select: { id: true } });
     const activity = await saveFromPhone(userId, body, intent ? "LAPTOP" : body.via, contactScope(currentUser(req)));

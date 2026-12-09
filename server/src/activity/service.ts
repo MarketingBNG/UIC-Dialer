@@ -225,6 +225,8 @@ export interface NewActivity {
   callListItemId?: string | undefined;
   channel?: (typeof CHANNELS)[number] | undefined;
   templateId?: string | undefined;
+  /** Dashboard "Change outcome" on a call: link to this call (already checked against the viewer's scope). */
+  callId?: string | undefined;
 }
 
 /** NewActivity after resolveActivity(): outcome = base, def loaded, followUpAt computed for RETRY. */
@@ -395,7 +397,10 @@ export async function addActivity(deps: Deps, userId: string, contactId: string,
       await tx.$executeRaw`SELECT 1 FROM contacts WHERE id = ${contactId}::uuid FOR UPDATE`;
       const contact = await tx.contact.findUniqueOrThrow({ where: { id: contactId } });
       const newest = await tx.activity.findFirst({ where: { contactId }, orderBy: { occurredAt: "desc" }, select: { occurredAt: true } });
-      const call = a.type === "CALL" ? await findCallFor(tx as Deps["db"], userId, contact.phoneE164, a.occurredAt) : null;
+      const call =
+        a.type !== "CALL" ? null
+        : a.callId ? await tx.call.findFirst({ where: { id: a.callId, phoneE164: contact.phoneE164 }, select: { id: true, startedAt: true, via: true } })
+        : await findCallFor(tx as Deps["db"], userId, contact.phoneE164, a.occurredAt);
       // A list item from a list this rep is not assigned to is ignored (the activity is still stored).
       const item = a.callListItemId
         ? await tx.callListItem.findFirst({
