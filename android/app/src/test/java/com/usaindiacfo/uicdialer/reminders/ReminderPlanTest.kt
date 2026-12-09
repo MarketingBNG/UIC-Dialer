@@ -8,6 +8,19 @@ import org.junit.Test
 import java.time.Instant
 
 class ReminderPlanTest {
+    @Test fun `morning report text for a rep and a manager`() {
+        val r = com.usaindiacfo.uicdialer.data.api.MeReport(viaUic = 30, viaPhone = 12, answered = 18, missed = 3, talkS = 4800, followUpsOverdue = 2)
+        val lines = ReminderPlan.reportText(r).lines()
+        assertEquals("Yesterday: 42 calls (30 UIC, 12 phone dialer) · 18 answered · 1 h 20 m talk · 3 missed", lines[0])
+        assertEquals("2 overdue follow-ups", lines[1])
+        val m = r.copy(followUpsOverdue = 0, team = com.usaindiacfo.uicdialer.data.api.TeamReport(reps = 5, viaUic = 50, viaPhone = 10, answered = 30, missed = 4,
+            lowest = listOf(com.usaindiacfo.uicdialer.data.api.LowRep("Ravi", 0))))
+        val ml = ReminderPlan.reportText(m).lines()
+        assertEquals("Team (5): 60 calls · 30 answered · 4 missed", ml[1])
+        assertEquals("Fewest calls: Ravi 0", ml[2])
+        assertEquals("Yesterday: no calls", ReminderPlan.reportText(com.usaindiacfo.uicdialer.data.api.MeReport()).lines()[0])
+    }
+
     // 2026-11-18 10:00 IST
     private val now = Instant.parse("2026-11-18T04:30:00Z").toEpochMilli()
 

@@ -218,6 +218,7 @@ class ApiClient(
     suspend fun skipItem(itemId: String): NextResponse = post("/v1/call-lists/items/$itemId/skip", JsonObject(emptyMap()))
     suspend fun releaseList(listId: String) = postUnit("/v1/call-lists/$listId/release", JsonObject(emptyMap()))
     suspend fun meToday(): MeToday = get("/v1/me/today")
+    suspend fun meReport(): MeReportResponse = get("/v1/me/report")
     /** Records a "Call anyway" on a do-not-call number in the server audit log. */
     suspend fun reportDncOverride(phone: String) = postUnit("/v1/dnc-overrides", DncOverrideRequest(phone))
     suspend fun markDnc(phone: String, reason: String?): DncDto =

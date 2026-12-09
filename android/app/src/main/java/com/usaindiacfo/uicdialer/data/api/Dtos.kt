@@ -868,6 +868,34 @@ data class MeToday(
     val progress: TargetProgress = TargetProgress(),
 )
 
+/** GET /v1/me/report: yesterday's (India time) calls for the morning notification; report null = switched off. */
+@Serializable data class MeReportResponse(val report: MeReport? = null)
+
+@Serializable
+data class MeReport(
+    val day: String = "",
+    val viaUic: Int = 0,
+    val viaPhone: Int = 0,
+    val answered: Int = 0,
+    val notAnswered: Int = 0,
+    val missed: Int = 0,
+    val talkS: Int = 0,
+    val followUpsOverdue: Int = 0,
+    val team: TeamReport? = null,
+)
+
+@Serializable
+data class TeamReport(
+    val reps: Int = 0,
+    val viaUic: Int = 0,
+    val viaPhone: Int = 0,
+    val answered: Int = 0,
+    val missed: Int = 0,
+    val lowest: List<LowRep> = emptyList(),
+)
+
+@Serializable data class LowRep(val name: String = "", val calls: Int = 0)
+
 @Serializable data class Objection(val objection: String = "", val handled: Boolean = false)
 
 @Serializable

@@ -235,7 +235,9 @@ class MorningSummaryWorker(ctx: Context, params: WorkerParameters) : CoroutineWo
                 val today = runCatching { Reminders.fetchToday(c).also { ReminderScheduler.reschedule(ctx, it) } }.getOrNull() ?: c.contactCache.today
                 // Every morning, even with nothing due, so reps know the brief works.
                 val n = today?.counts?.let { it.overdue + it.today } ?: 0
-                Notifications.showSummary(ctx, n)
+                // Never blocks the brief: a failed fetch (offline, old server) just leaves the report out.
+                val report = runCatching { c.apiClient.meReport().report }.getOrNull()?.let(ReminderPlan::reportText)
+                Notifications.showSummary(ctx, n, report)
                 store.lastSummaryDate = date
             }
         } finally {

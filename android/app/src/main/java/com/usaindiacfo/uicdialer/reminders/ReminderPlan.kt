@@ -201,5 +201,26 @@ object ReminderPlan {
 
     fun istDate(nowMs: Long): String = Instant.ofEpochMilli(nowMs).atZone(DialLogic.IST).toLocalDate().toString() // LocalDate.ofInstant is API 34+
 
+    /** The morning notification's report lines (yesterday's calls; a manager's team too). */
+    fun reportText(r: com.usaindiacfo.uicdialer.data.api.MeReport): String {
+        val out = r.viaUic + r.viaPhone
+        val lines = mutableListOf(
+            if (out + r.missed + r.answered == 0) "Yesterday: no calls"
+            else "Yesterday: $out calls (${r.viaUic} UIC, ${r.viaPhone} phone dialer) · ${r.answered} answered · ${talk(r.talkS)} talk · ${r.missed} missed",
+        )
+        if (r.followUpsOverdue > 0) lines += "${r.followUpsOverdue} overdue follow-up${if (r.followUpsOverdue == 1) "" else "s"}"
+        r.team?.let { t ->
+            lines += "Team (${t.reps}): ${t.viaUic + t.viaPhone} calls · ${t.answered} answered · ${t.missed} missed"
+            if (t.lowest.isNotEmpty()) lines += "Fewest calls: " + t.lowest.joinToString(", ") { "${it.name} ${it.calls}" }
+        }
+        lines += "Only calls uploaded so far are counted."
+        return lines.joinToString("\n")
+    }
+
+    private fun talk(s: Int): String {
+        val m = s / 60
+        return if (m >= 60) "${m / 60} h ${m % 60} m" else "$m m"
+    }
+
     fun summaryText(n: Int): String = if (n <= 0) "Good morning! No follow-ups due today" else if (n == 1) "You have 1 follow-up today" else "You have $n follow-ups today"
 }

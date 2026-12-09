@@ -183,11 +183,13 @@ object Notifications {
         notify(context, MISSED_SUMMARY_ID, n)
     }
 
-    fun showSummary(context: Context, count: Int) {
+    fun showSummary(context: Context, count: Int, report: String? = null) {
+        val tap = if (count > 0) "Tap to see who to call" else "Tap to open Today"
         val n = NotificationCompat.Builder(context, CH_FOLLOWUPS)
             .setSmallIcon(R.drawable.ic_stat_call)
             .setContentTitle(ReminderPlan.summaryText(count))
-            .setContentText(if (count > 0) "Tap to see who to call" else "Tap to open Today")
+            .setContentText(report?.lineSequence()?.first() ?: tap)
+            .apply { if (report != null) setStyle(NotificationCompat.BigTextStyle().bigText(report + "\n" + tap)) }
             .setAutoCancel(true)
             .setContentIntent(openApp(context, "today", null, "summary"))
             .build()
