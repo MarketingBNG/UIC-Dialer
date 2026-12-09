@@ -21,6 +21,7 @@ import com.usaindiacfo.uicdialer.data.api.MissedCallItem
 import com.usaindiacfo.uicdialer.data.db.PendingMissedEntity
 import com.usaindiacfo.uicdialer.detect.CallLogMatcher
 import com.usaindiacfo.uicdialer.dialer.DialLogic
+import com.usaindiacfo.uicdialer.dialer.MissedCall
 import com.usaindiacfo.uicdialer.dialer.MissedCallLogic
 import com.usaindiacfo.uicdialer.sync.AndroidContactCheck
 import com.usaindiacfo.uicdialer.sync.PrivacyDecision
@@ -166,17 +167,25 @@ object Reminders {
         val cfg = c.deviceConfigRepository.current()
         val contacts = AndroidContactCheck(context, c.db.clientHashes())
         val dao = c.db.pendingMissed()
-        val fresh = found.filter { m ->
+        val known = c.deviceConfigRepository.settingsKnown()
+        val fresh = ArrayList<MissedCall>()
+        var heldAt: Long? = null
+        for (m in found) { // oldest first
             // Same privacy rules as recordings: excluded numbers and personal contacts (business-only) never leave the phone.
-            val keep = PrivacyFilter.decide(m.number, cfg, contacts) == PrivacyDecision.Upload
-            keep && dao.insert(PendingMissedEntity(m.clientId, m.number, m.dateMs, m.callerName)) != -1L
+            when (PrivacyFilter.decide(m.number, cfg, contacts, settingsKnown = known)) {
+                PrivacyDecision.Upload ->
+                    if (dao.insert(PendingMissedEntity(m.clientId, m.number, m.dateMs, m.callerName)) != -1L) fresh += m
+                is PrivacyDecision.Skip -> Unit
+                // Waiting for settings, Contacts or the client list: stop here so the cursor never passes it.
+                is PrivacyDecision.Hold -> { heldAt = m.dateMs; break }
+            }
         }
-        store.lastMissedScanMs = MissedCallLogic.nextCursor(entries, from, now)
+        store.lastMissedScanMs = heldAt?.let { maxOf(since, it - 1) } ?: MissedCallLogic.nextCursor(entries, from, now)
         if (since > 0) {
             if (fresh.size > MAX_MISSED_NOTIFICATIONS) Notifications.showMissedSummary(context, fresh.size)
             else fresh.forEach { Notifications.showMissed(context, it) }
         }
-        return sendMissed(c)
+        return sendMissed(c) && heldAt == null
     }
 
     /** POSTs queued missed calls in batches of 50. Per-item ok/4xx rows are removed; others stay for retry. */
