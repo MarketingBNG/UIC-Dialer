@@ -39,6 +39,21 @@ const Heartbeat = z.object({
 const SimNumber = z.object({ simKey: z.string().min(1).max(100), number: z.string().max(40).nullish() });
 const M4_FIELDS = ["standbyBucket", "lastStopReason", "calls7d", "recordings7d", "autostartIntent", "defaultDialer", "backlogFgsError", "gaveUpCount", "uploadError"] as const;
 
+/**
+ * The first app build (1.0.19) whose updater shows why Android refused an install. Older builds swallow the refusal,
+ * so Update does nothing there, and they can only be reached through text they already show.
+ */
+export const FIRST_VISIBLE_UPDATER_CODE = 326;
+
+/**
+ * The version name an old phone shows on its banner ("Update available: <name>"). Below FIRST_VISIBLE_UPDATER_CODE
+ * it carries the one way that works on those phones: installing from the website. Newer phones get the plain name.
+ */
+export function oldUpdaterName(name: string, phoneCode: number | null, latestCode: number, host: string): string {
+  if (phoneCode === null || phoneCode >= FIRST_VISIBLE_UPDATER_CODE || phoneCode >= latestCode) return name;
+  return `${name}. If Update does nothing, open ${host}/download in Chrome and tap Download for Android`;
+}
+
 export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
   const auth = { preHandler: requireDevice(deps) };
 
@@ -122,8 +137,9 @@ export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
     const code = z.coerce.number().int().positive().safeParse((req.query as Record<string, unknown>)?.versionCode);
     const { required, requiredAt } = updateState(deviceConfig, latestApp, code.success ? code.data : null);
     const { history: _h, requiredFrom: _r, ...app } = latestApp;
+    const versionName = oldUpdaterName(app.versionName, code.success ? code.data : null, app.versionCode, req.hostname);
     // requiredAt: when this optional update becomes required (the phone shows the date).
-    return { available: true, ...app, downloadPath: "/v1/app/download", required, requiredAt };
+    return { available: true, ...app, versionName, downloadPath: "/v1/app/download", required, requiredAt };
   });
 
   // Public link for first installs (people without the app yet). Sign-in still limits who can use it.

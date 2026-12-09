@@ -73,6 +73,16 @@ object UpdateStatus {
 
     fun isRequired(context: Context): Boolean = prefs(context).getBoolean("required", false)
 
+    /** The version code whose session install Android refused or ignored (0 = none): it goes to the installer screen. */
+    fun sessionFailed(context: Context): Int = prefs(context).getInt("sessionFailedCode", 0)
+
+    fun setSessionFailed(context: Context, versionCode: Int) {
+        if (versionCode > 0) prefs(context).edit().putInt("sessionFailedCode", versionCode).apply()
+    }
+
+    /** When Android last answered an install of ours (a prompt, a refusal or success); 0 = never. */
+    @Volatile var answeredAt = 0L
+
     /** The version code whose silent install the phone refused (0 = none); that version is installed by a tap only. */
     fun silentRefused(context: Context): Int = prefs(context).getInt("silentRefusedCode", 0)
 

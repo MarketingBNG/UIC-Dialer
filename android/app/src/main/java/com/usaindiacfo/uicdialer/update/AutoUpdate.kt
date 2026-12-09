@@ -23,6 +23,8 @@ import androidx.work.workDataOf
 import com.usaindiacfo.uicdialer.R
 import com.usaindiacfo.uicdialer.container
 import com.usaindiacfo.uicdialer.reminders.Notifications
+import com.usaindiacfo.uicdialer.sync.HeartbeatReporter
+import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -221,12 +223,20 @@ class AutoUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWo
 class UpdateStatusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val code = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999)
+        UpdateStatus.answeredAt = System.currentTimeMillis()
         if (code == PackageInstaller.STATUS_SUCCESS) return
         if (code != PackageInstaller.STATUS_PENDING_USER_ACTION) {
             // Refused (e.g. Play Protect, Samsung Auto Blocker, not enough space) or cancelled. Say why on the banner.
             val why = installFailureText(code, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
             UpdateStatus.record(context, "Install refused: $why")
-            UpdateStatus.installError.value = why
+            UpdateStatus.installError.value = "$why\n$NEXT_TRY_HINT"
+            // The next tap on Install uses Android's installer screen for this version (see AppUpdater.install).
+            UpdateStatus.setSessionFailed(context, intent.getIntExtra(AutoUpdate.EXTRA_VERSION_CODE, 0))
+            // Tell the server now, so the Health page shows the refusal without waiting for the next heartbeat.
+            val pending = goAsync()
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                try { runCatching { HeartbeatReporter.report(context.applicationContext, force = true) } } finally { pending.finish() }
+            }
             // Only a refused *silent* install falls back to a notification that opens the installer screen, and that
             // version is never tried silently again. An install the person saw and that was refused or cancelled is
             // not reopened: doing so brought the same protection popup back each time, with no way out.
@@ -269,6 +279,10 @@ internal fun installInProgress(sessions: List<Triple<Boolean, Boolean, Long>>, n
  */
 internal fun stopsBackgroundInstalls(code: Int, silent: Boolean): Boolean =
     code == PackageInstaller.STATUS_FAILURE_BLOCKED || (silent && code == PackageInstaller.STATUS_FAILURE_ABORTED)
+
+/** Shown under every refusal: the next tap takes another way in, and the website always works. */
+internal const val NEXT_TRY_HINT =
+    "Tap Install again to use Android's installer screen. If that fails too, tap Download from website."
 
 /** Plain words for a PackageInstaller failure status. */
 internal fun installFailureText(code: Int, message: String?): String {

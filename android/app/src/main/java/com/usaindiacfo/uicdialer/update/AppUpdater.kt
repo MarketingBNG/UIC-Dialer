@@ -89,14 +89,20 @@ class AppUpdater(private val context: Context, private val api: ApiClient) {
         }
     }
 
+    /** How [install] handed the update to Android. */
+    enum class InstallRoute { SESSION, INSTALLER_SCREEN }
+
     /** Hands the verified APK to the system package installer. */
-    fun install(activity: Context, apk: File) {
-        // Android 12+: install through our own session so this app becomes the installer of record; later updates
-        // then install silently in the background (AutoUpdate). Falls back to the system installer screen.
-        // Not silent here: the person tapped the button, so they get Android's Install prompt (see installSession).
-        if (Build.VERSION.SDK_INT >= 31) {
+    fun install(activity: Context, apk: File): InstallRoute {
+        // Android 12+: install through our own session first (Android's Install prompt; see installSession).
+        // Once Android refused or ignored a session for this version (Samsung "INSTALL_FAILED_VERIFICATION_FAILURE",
+        // or no answer at all), every later tap goes to Android's installer screen, which some phones allow when
+        // they block sessions: the same session used to be tried again on every tap and failed the same way.
+        val code = versionCodeOf(apk) ?: 0
+        if (Build.VERSION.SDK_INT >= 31 && !useInstallerScreen(code, UpdateStatus.sessionFailed(context))) {
             val session = runCatching { AutoUpdate.installSession(context, apk, silent = false) }
-            if (session.isSuccess) { UpdateStatus.log(context, "Install tapped: asked Android to install"); return }
+            if (session.isSuccess) { UpdateStatus.log(context, "Install tapped: asked Android to install"); return InstallRoute.SESSION }
+            UpdateStatus.setSessionFailed(context, code)
             UpdateStatus.log(context, "Install tapped: session failed (${session.exceptionOrNull()?.message}); opening the installer screen")
         } else UpdateStatus.log(context, "Install tapped: opening the installer screen")
         val uri = FileProvider.getUriForFile(context, authority(context), apk)
@@ -108,12 +114,32 @@ class AppUpdater(private val context: Context, private val api: ApiClient) {
         } catch (e: ActivityNotFoundException) {
             throw IOException("No package installer available", e)
         }
+        return InstallRoute.INSTALLER_SCREEN
+    }
+
+    /** The public download page, for installing from the browser when the app cannot install its own update. */
+    fun openDownloadPage(activity: Context) {
+        UpdateStatus.log(context, "Opened the download page in the browser")
+        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downloadPageUrl(BuildConfig.API_URL))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     companion object {
         const val UPDATE_DIR = "updates"
         private val APK_RE = Regex("""uic-recorder-(\d+)\.apk""")
         fun authority(context: Context) = "${context.packageName}.updates"
+
+        /** A session install of [code] was refused or ignored before ([sessionFailedCode]): use the installer screen. */
+        fun useInstallerScreen(code: Int, sessionFailedCode: Int): Boolean = code > 0 && code == sessionFailedCode
+
+        /** "https://host/download" from the API address. */
+        fun downloadPageUrl(apiUrl: String): String = apiUrl.trimEnd('/') + "/download"
+
+        /** Android gave no answer at all to a session started at [startedAt] (last answer at [answeredAt]) by [now]. */
+        fun sessionUnanswered(startedAt: Long, answeredAt: Long, now: Long, waitMs: Long = SESSION_WAIT_MS): Boolean =
+            answeredAt < startedAt && now - startedAt >= waitMs
+
+        /** How long Android gets to answer an install it was handed (with a prompt, or a refusal). */
+        const val SESSION_WAIT_MS = 60_000L
 
         /** The version code in a downloaded update's file name, or null. */
         fun versionCodeOf(apk: File): Int? = APK_RE.matchEntire(apk.name)?.groupValues?.get(1)?.toIntOrNull()
