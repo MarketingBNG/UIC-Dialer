@@ -36,13 +36,15 @@ export async function setupTestApp(env: Record<string, string> = {}) {
   const { publicKey, privateKey } = await generateKeyPair("RS256");
   const jwk = { ...(await exportJWK(publicKey)), kid: "test", alg: "RS256" };
   const tokens = new TokenService(db, config.JWT_SECRET, config.SESSION_SECRET);
-  const app = await buildApp({
+  // Kept so a test can plug in optional parts (e.g. deps.crm) after the app is built.
+  const deps = {
     config,
     db,
     storage,
     tokens,
     verifyGoogle: createGoogleVerifier(WEB_CLIENT_ID, createLocalJWKSet({ keys: [jwk] })),
-  });
+  } as Parameters<typeof buildApp>[0];
+  const app = await buildApp(deps);
 
   const googleToken = (claims: Record<string, unknown> = {}, opts: { aud?: string; exp?: string } = {}) =>
     new SignJWT({ email_verified: true, ...claims })
@@ -76,7 +78,7 @@ export async function setupTestApp(env: Record<string, string> = {}) {
 
   const workerHeaders = { authorization: `Bearer ${WORKER_TOKEN}` };
 
-  return { app, db, config, storage, tokens, googleToken, loginDevice, sessionFor, workerHeaders };
+  return { app, deps, db, config, storage, tokens, googleToken, loginDevice, sessionFor, workerHeaders };
 }
 
 export const sha256 = (b: Buffer | string) => createHash("sha256").update(b).digest("hex");

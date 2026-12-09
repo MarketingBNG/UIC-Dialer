@@ -50,6 +50,9 @@ export const CRM_FOLLOW_UPS_PER_TICK = 10;
 export const ZOHO_CALLBACKS_EVERY_MS = 3 * MIN;
 const ZOHO_CALLBACK_BACK_MS = 2 * 24 * 60 * MIN;
 const ZOHO_CALLBACK_AHEAD_MS = 2 * 24 * 60 * MIN;
+/** Caller card: how long a Zoho answer for a number is reused, and how many numbers are kept. */
+const WHO_CACHE_MS = 10 * MIN;
+const WHO_CACHE_MAX = 500;
 /** Zoho Outgoing_Call_Status values of a callback still to make. */
 const OPEN_CALL = new Set(["Scheduled", "Overdue"]);
 
@@ -127,6 +130,27 @@ export async function matchRecord(client: ZohoClient, phone: string): Promise<{ 
   const leads = await client.searchByPhone("Leads", key);
   if (leads.length) return { module: "Leads", record: newest(leads)! };
   return null;
+}
+
+/** Who a number is in Zoho, for the caller card of a number UIC has never seen. */
+export interface ZohoCaller {
+  name: string | null;
+  company: string | null;
+  ownerName: string | null;
+  leadStatus: string | null;
+}
+
+/** The caller-card view of a matched Zoho Contact / Lead. */
+export function zohoCallerOf(module: ZohoModule, r: ZohoRecord): ZohoCaller {
+  const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const obj = (v: unknown) => (v && typeof v === "object" ? (v as { name?: unknown }) : null);
+  const name = str(r["Full_Name"]) ?? ([str(r["First_Name"]), str(r["Last_Name"])].filter(Boolean).join(" ") || null);
+  return {
+    name,
+    company: str(r["Company"]) ?? str(obj(r["Account_Name"])?.name),
+    ownerName: str(obj(r["Owner"])?.name),
+    leadStatus: module === "Leads" ? str(r["Lead_Status"]) : null,
+  };
 }
 
 /** Lead first, then Contact (the Lead carries Lead_Status). */
@@ -699,6 +723,31 @@ export class CrmSync {
 
   private async releaseContacts(ids: string[]) {
     if (ids.length) await this.db.contact.updateMany({ where: { id: { in: ids } }, data: { crmLockedUntil: null } });
+  }
+
+  // ---- Caller card: numbers UIC has never seen ----
+
+  /** Recent Zoho answers by number (null = not in Zoho), so a caller ringing again doesn't search twice. */
+  private whoCache = new Map<string, { at: number; who: ZohoCaller | null }>();
+
+  /**
+   * Who a number is in Zoho (Contact, else Lead): name, company, owner, lead status. Cached 10 minutes; null when
+   * the number is not in Zoho, or when Zoho can't answer right now (not cached: the next ring asks again).
+   */
+  async whoIs(phoneE164: string): Promise<ZohoCaller | null> {
+    const now = this.now().getTime();
+    const hit = this.whoCache.get(phoneE164);
+    if (hit && now - hit.at < WHO_CACHE_MS) return hit.who;
+    let who: ZohoCaller | null;
+    try {
+      const m = await matchRecord(this.client, phoneE164);
+      who = m ? zohoCallerOf(m.module, m.record) : null;
+    } catch {
+      return null;
+    }
+    if (this.whoCache.size >= WHO_CACHE_MAX) this.whoCache.clear();
+    this.whoCache.set(phoneE164, { at: now, who });
+    return who;
   }
 
   // ---- Callbacks both ways with Zoho scheduled Calls ----

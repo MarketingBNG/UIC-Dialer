@@ -284,6 +284,23 @@ describe("CrmSync", () => {
     expect(after.crmCallId).not.toBe(first.crmCallId);
   });
 
+  it("whoIs (caller card): the Zoho Contact / Lead as name, company, owner, lead status; cached; a Zoho failure is not", async () => {
+    f.contacts = [{ id: "c-who", Full_Name: "Asha Rao", Account_Name: { name: "Rao Exports" }, Owner: { name: "Kan Singh Rawat" } }];
+    expect(await sync.whoIs("+919812345678")).toEqual({ name: "Asha Rao", company: "Rao Exports", ownerName: "Kan Singh Rawat", leadStatus: null });
+    const searches = () => f.calls.filter((c) => c.url.includes("/search")).length;
+    const n = searches();
+    expect(await sync.whoIs("+919812345678")).toMatchObject({ name: "Asha Rao" });
+    expect(searches()).toBe(n); // from the cache
+    f.contacts = [];
+    f.leads = [{ id: "l-who", First_Name: "Ravi", Last_Name: "K", Company: "RK", Lead_Status: "Contacted", Owner: { name: "Madhu" } }];
+    expect(await sync.whoIs("+919800000001")).toEqual({ name: "Ravi K", company: "RK", ownerName: "Madhu", leadStatus: "Contacted" });
+    // Zoho down: null, and the next ring asks again.
+    f.failNext = Array.from({ length: 8 }, () => ({ status: 500 }));
+    expect(await sync.whoIs("+919800000002")).toBeNull();
+    f.failNext = [];
+    expect(await sync.whoIs("+919800000002")).toMatchObject({ name: "Ravi K" });
+  });
+
   it("marks unmatched numbers NO_MATCH, or creates a Lead when enabled", async () => {
     const call = await newCall({ phone: "+919811111111" });
     expect((await sync.syncCall(call.id)).status).toBe("NO_MATCH");

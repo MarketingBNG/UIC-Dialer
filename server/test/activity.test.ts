@@ -185,6 +185,47 @@ describe("device contact endpoints", () => {
     expect(patch.json()).toMatchObject({ company: "NewCo", name: null });
     expect((await t.app.inject({ method: "PATCH", url: `/v1/contacts/${contact.id}`, headers: b.headers, payload: { name: "x" } })).statusCode).toBe(404);
   });
+
+  it("caller card: a number UIC has never seen shows who it is in Zoho (in time, else nothing)", async () => {
+    const rep = await t.loginDevice(uniqueEmail("rep"));
+    const asked: string[] = [];
+    let answer: { name: string | null; company: string | null; ownerName: string | null; leadStatus: string | null } | null = {
+      name: "Meera Shah", company: "Shah Exports", ownerName: "Kan Singh Rawat", leadStatus: "Not Contacted",
+    };
+    let delayMs = 0;
+    t.deps.crm = {
+      whoIs: async (p: string) => {
+        asked.push(p);
+        await new Promise((r) => setTimeout(r, delayMs));
+        return answer;
+      },
+    } as unknown as NonNullable<typeof t.deps.crm>;
+    try {
+      const phone = randomMobile();
+      const res = (await t.app.inject({ url: `/v1/contacts/by-phone?phone=${phone}`, headers: rep.headers })).json();
+      expect(res.contact).toBeNull();
+      expect(res.other).toMatchObject({ name: "Meera Shah", company: "Shah Exports", ownerName: "Kan Singh Rawat", leadStatus: "Not Contacted", dnc: false, source: "zoho" });
+      expect(asked).toEqual([`+91${phone}`]);
+
+      // Someone at UIC knows the number: UIC's answer, Zoho isn't asked.
+      const known = randomMobile();
+      const owner = await t.db.user.create({ data: { email: uniqueEmail("owner"), name: "Owner Rep" } });
+      await t.db.contact.create({ data: { phoneE164: `+91${known}`, name: "Known One", ownerId: owner.id } });
+      expect((await t.app.inject({ url: `/v1/contacts/by-phone?phone=${known}`, headers: rep.headers })).json().other).toMatchObject({ name: "Known One", ownerName: "Owner Rep" });
+      expect(asked).toHaveLength(1);
+
+      // Not in Zoho, or Zoho too slow: nothing (the card says "New number").
+      answer = null;
+      expect((await t.app.inject({ url: `/v1/contacts/by-phone?phone=${randomMobile()}`, headers: rep.headers })).json().other).toBeNull();
+      answer = { name: "Late", company: null, ownerName: null, leadStatus: null };
+      delayMs = 2_000;
+      const t0 = Date.now();
+      expect((await t.app.inject({ url: `/v1/contacts/by-phone?phone=${randomMobile()}`, headers: rep.headers })).json().other).toBeNull();
+      expect(Date.now() - t0).toBeLessThan(1_900);
+    } finally {
+      t.deps.crm = undefined;
+    }
+  });
 });
 
 describe("call linking", () => {

@@ -37,6 +37,8 @@ import { briefJobOpen, queueBrief } from "../jobs/queue.js";
 const BRIEF_REFRESH_MS = 5 * 60_000;
 
 const TIMELINE_MAX = 200;
+/** Caller card: how long by-phone waits for Zoho on a number UIC has never seen (the phone allows 3 s in all). */
+const ZOHO_CALLER_WAIT_MS = 1_500;
 
 const idParam = (req: FastifyRequest) => z.uuid().parse((req.params as { id: string }).id);
 
@@ -146,6 +148,29 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       lastCalledBy: last?.user.name ?? null,
       lastCalledAt: last?.startedAt.toISOString() ?? null,
       dnc: !!dnc,
+    };
+  };
+
+  /**
+   * A number nobody at UIC knows yet: who it is in Zoho (Contact, else Lead), in the same shape, if Zoho answers
+   * within ZOHO_CALLER_WAIT_MS (the phone gives the whole lookup 3 s while it rings).
+   */
+  const zohoCaller = async (phoneE164: string) => {
+    const crm = deps.crm;
+    if (!crm) return null;
+    let timer: NodeJS.Timeout | undefined;
+    const z = await Promise.race([
+      crm.whoIs(phoneE164).catch(() => null),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), ZOHO_CALLER_WAIT_MS);
+      }),
+    ]).finally(() => clearTimeout(timer));
+    if (!z || (!z.name && !z.company)) return null;
+    return {
+      ...z,
+      lastOutcome: null, lastOutcomeAt: null, lastCalledBy: null, lastCalledAt: null, dnc: false,
+      // Older apps ignore it; the card still reads "Owner: <Zoho owner>".
+      source: "zoho" as const,
     };
   };
 
@@ -336,7 +361,9 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     if (!contact) {
       // Not this rep's customer: the basics anyone at UIC may see (who it is, whose it is, where it stands),
       // never notes, recordings or AI. `other` is new; older apps ignore it and show "New number" as before.
-      return { contact: null, activities: [], lastSummary: null, brief: null, lastCoaching: null, salesOs: null, other: await otherCaller(phoneE164) };
+      // Not at UIC at all: who it is in Zoho, so a Zoho lead never rings as "New number".
+      const other = (await otherCaller(phoneE164)) ?? (await zohoCaller(phoneE164));
+      return { contact: null, activities: [], lastSummary: null, brief: null, lastCoaching: null, salesOs: null, other };
     }
     const activities = await deps.db.activity.findMany({
       where: { contactId: contact.id },
