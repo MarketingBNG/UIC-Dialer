@@ -120,7 +120,7 @@ jobs:
       - run: npm test
       - run: npm run dist
       # Unsigned test build (the signed one is built by desktop-release). Download it from the run's artifacts.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: uic-dialer-windows
           path: desktop/dist/UIC-Dialer-Setup-*.exe
@@ -309,7 +309,7 @@ jobs:
           cat "$RUNNER_TEMP/publish.json"; echo
           [ "$code" = 201 ] || [ "$code" = 200 ] || { echo "::error::Publish failed with HTTP $code"; exit 1; }
           echo "Published $VERSION_NAME (versionCode $VERSION_CODE)" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.ready.outputs.ok == 'true'
         with:
           name: uic-dialer-${{ env.VERSION_NAME }}
