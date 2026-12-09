@@ -57,7 +57,11 @@ class UploadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val ctx = applicationContext
         if (!ctx.signedIn) return Result.success()
         val c = ctx.container
-        val outcome = SyncEngine(ctx, c).upload(RecordingSource.LIVE, c.deviceConfigRepository.current()) { isStopped }
+        // Uploads wait until this rep's settings have arrived (PrivacyFilter.NEED_SETTINGS): fetch them here, or the
+        // held recordings waited for the next call or the 12-hourly sweep.
+        val cfg = if (runCatching { c.deviceConfigRepository.settingsKnown() }.getOrDefault(true)) c.deviceConfigRepository.current()
+        else c.deviceConfigRepository.refreshIfStale()
+        val outcome = SyncEngine(ctx, c).upload(RecordingSource.LIVE, cfg) { isStopped }
         if (isStopped) recordStop(ctx)
         HeartbeatReporter.report(ctx)
         // KEEP drops enqueues while this runs, so pick up anything that arrived meanwhile.
