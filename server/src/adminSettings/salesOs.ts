@@ -60,7 +60,8 @@ export const defaultsSalesOs = (): SalesOsSettings => ({
   syncEveryMin: 1,
   leadReminder: true,
   leadManagerAlert: true,
-  leadAlertMinBefore: 10,
+  // Sales OS itself warns the manager in-app at 80% of the window (12 min before a 60-min move): just before the move.
+  leadAlertMinBefore: 5,
   webhookTokenHash: null,
   webhookTokenHint: null,
   link: null,

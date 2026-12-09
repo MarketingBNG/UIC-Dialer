@@ -486,6 +486,29 @@ export function leadAlertAt(e: { slaDueAt: Date | null; reassignAt: Date | null 
 }
 
 /**
+ * Sales OS stops listing a lead as open once it was called anywhere (UIC, a Sales OS click-to-call, a call logged in
+ * Zoho) or taken off the board: its clock has stopped. A filed lead of a rep read this pass that is no longer open
+ * loses its call-by / taken-away times, so the Today countdown, the second phone alert and the manager alert stop too.
+ * (If Sales OS lists it again, e.g. moved back without a call, importLeads puts the new times back.)
+ */
+export async function stopLeftOpenClocks(deps: Deps, open: SalesOsAssignment[], readUserIds: string[]): Promise<number> {
+  if (readUserIds.length === 0) return 0;
+  const source = await deps.db.leadSource.findUnique({ where: { name: SALES_OS_SOURCE }, select: { id: true } });
+  if (!source) return 0;
+  const { count } = await deps.db.leadEvent.updateMany({
+    where: {
+      sourceId: source.id,
+      status: "ASSIGNED",
+      assignedToId: { in: readUserIds },
+      externalId: { notIn: open.map((a) => a.leadId) },
+      OR: [{ slaDueAt: { not: null } }, { reassignAt: { not: null } }],
+    },
+    data: { slaDueAt: null, reassignAt: null },
+  });
+  return count;
+}
+
+/**
  * Speed-to-lead manager alert (Settings > Sales OS): a Sales OS lead the dialer filed for a rep whose "New lead" task is
  * still open (no call yet) gets one Cliq message when its alert time comes. One per lead and rep (sla_alerted_at,
  * claimed before sending; put back if the channel refuses, so the next tick retries).
@@ -630,6 +653,7 @@ export class SalesOsLoop {
       const q = await readQueues(this.deps, client, this.limits, now);
       // Reps not read this pass (their own rate limit, or Sales OS busy) keep what the last pass had for them.
       const held = new Set(q.held);
+      const readNow = q.reps.map((r) => r.userId);
       const prevCallbacks = this.callbacks?.byUser;
       for (const r of this.status.reps) if (held.has(r.userId)) q.reps.push(r);
       for (const id of held) {
@@ -639,6 +663,7 @@ export class SalesOsLoop {
       this.status.reps = q.reps;
       this.callbacks = { byUser: q.callbacks, at: now };
       const imp = s.importLeads ? await importLeads(this.deps, client, q.open, q.reps, now, this.limits) : { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
+      await stopLeftOpenClocks(this.deps, q.open, readNow);
       this.status.lastRun = { openLeads: q.open.length, notInSalesOs: q.notInSalesOs, held: held.size, ...imp };
       this.status.lastError = null;
       this.status.lastOkAt = now;

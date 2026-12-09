@@ -245,7 +245,7 @@ function Form({ view }: { view: SalesOsView }) {
             if (before !== s.leadAlertMinBefore && before >= 0 && before <= 240) save.mutate({ leadAlertMinBefore: before });
           }}
         >
-          <NumberField label="Alert this long before Sales OS takes the lead away" suffix="minutes" min={0} max={240} value={before} onChange={setBefore} />
+          <NumberField label="Alert this long before Sales OS takes the lead away" hint="Sales OS already warns the manager in its own app earlier (at 80% of the time). Recommended: 5." suffix="minutes" min={0} max={240} value={before} onChange={setBefore} />
           {before !== s.leadAlertMinBefore && (
             <Button type="submit" size="sm" className="mb-3" disabled={save.isPending || before < 0 || before > 240}>
               Save

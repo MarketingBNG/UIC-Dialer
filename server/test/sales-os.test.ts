@@ -551,10 +551,10 @@ describe("Sales OS speed-to-lead", () => {
     const fake = new FakeSalesOs();
     fake.reps = [{ key: "al1", name: "R", email: rep.email }];
     const now = new Date();
-    // Taken away in 8 min (alert 10 min before: due now); another in 30 min (not yet); a third called already.
-    const soon = await filed(fake, rep, "al1", { reassignAt: new Date(now.getTime() + 8 * 60_000).toISOString() });
+    // Taken away in 4 min (alert 5 min before: due now); another in 30 min (not yet); a third called already.
+    const soon = await filed(fake, rep, "al1", { reassignAt: new Date(now.getTime() + 4 * 60_000).toISOString() });
     await filed(fake, rep, "al1", { reassignAt: new Date(now.getTime() + 30 * 60_000).toISOString() });
-    const called = await filed(fake, rep, "al1", { reassignAt: new Date(now.getTime() + 5 * 60_000).toISOString() });
+    const called = await filed(fake, rep, "al1", { reassignAt: new Date(now.getTime() + 3 * 60_000).toISOString() });
     await new SalesOsLoop(deps(), { clientFor: () => fake.asClient() }).runOnce(now);
     await t.db.followUpTask.updateMany({ where: { userId: rep.id, phoneE164: called.phone }, data: { state: "DONE", doneAt: now } });
 
@@ -563,13 +563,36 @@ describe("Sales OS speed-to-lead", () => {
     // The channel refuses first: retried next time.
     expect(await leadAlerts(deps(), async () => false, s, now)).toBe(0);
     expect(await leadAlerts(deps(), async (m) => (sent.push(m), true), s, now)).toBe(1);
-    expect(sent[0]).toMatch(/^Sales OS lead not called yet: Asha Rao \(Rao Exports\), given to Ravi Rep\. Sales OS takes it away at .* \(in 8 min\)\. Manager: Mona Manager\.$/);
+    expect(sent[0]).toMatch(/^Sales OS lead not called yet: Asha Rao \(Rao Exports\), given to Ravi Rep\. Sales OS takes it away at .* \(in 4 min\)\. Manager: Mona Manager\.$/);
     expect((await t.db.leadEvent.findFirstOrThrow({ where: { externalId: soon.leadId } })).slaAlertedAt).not.toBeNull();
     // Once only.
     expect(await leadAlerts(deps(), async (m) => (sent.push(m), true), s, new Date(now.getTime() + 60_000))).toBe(0);
     // Switched off: nothing.
     expect(await leadAlerts(deps(), async (m) => (sent.push(m), true), { ...s, leadManagerAlert: false }, new Date(now.getTime() + 25 * 60_000))).toBe(0);
     expect(sent).toHaveLength(1);
+  });
+
+  it("a lead called outside UIC (it leaves Sales OS's open list) loses its clock: no countdown, no manager alert", async () => {
+    await on();
+    const rep = await t.db.user.create({ data: { email: uniqueEmail("sosgone"), name: "Gita Rep" } });
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "gn1", name: "G", email: rep.email }];
+    const now = new Date();
+    const due = new Date(now.getTime() + 2 * 60_000);
+    const away = new Date(now.getTime() + 8 * 60_000);
+    const { leadId } = await filed(fake, rep, "gn1", { slaDueAt: due.toISOString(), reassignAt: away.toISOString() });
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    await loop.runOnce(now);
+    // Called from Sales OS / the Zoho app: Sales OS drops it from open[].
+    fake.open = [];
+    await loop.runOnce(now);
+    const ev = await t.db.leadEvent.findFirstOrThrow({ where: { externalId: leadId } });
+    expect(ev).toMatchObject({ slaDueAt: null, reassignAt: null });
+    const s = await getSalesOsSettings(t.db, { fresh: true });
+    expect(await leadAlerts(deps(), async () => true, s, now)).toBe(0);
+    const item = (await followUpsToday(deps(), rep.id, now, { v2: true })).items.find((i) => i.kind === "NEW_LEAD")!;
+    expect(item.remindAt ?? null).toBeNull();
+    expect(item.slaDueAt ?? null).toBeNull();
   });
 });
 
