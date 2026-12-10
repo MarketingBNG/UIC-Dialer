@@ -2,7 +2,7 @@ import { Prisma } from "../src/generated/prisma/client.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { estimateMinutes, nextMonthStart, reserveForJob } from "../src/fireflies/budget.js";
+import { LIVE_RECHECK_MS, estimateMinutes, liveSlots, nextMonthStart, reserveForJob } from "../src/fireflies/budget.js";
 import { DEFAULT_FIREFLIES_CONFIG, saveFirefliesState } from "../src/fireflies/settings.js";
 import { MAX_IN_FLIGHT, SLOW_PREFIX, WAIT_PREFIX } from "../src/fireflies/waiting.js";
 import { signWebhookPath } from "../src/fireflies/signed-url.js";
@@ -243,6 +243,41 @@ describe("budget reservation", () => {
       expect((await reserveHttp(b.jobId)).json()).toMatchObject({ status: "refused", reason: "IN_FLIGHT" });
     } finally {
       await t.db.setting.update({ where: { id: 1 }, data: { data: Prisma.DbNull } });
+      await t.db.job.deleteMany({ where: { callId: parked.callId } });
+    }
+  });
+
+  it("new calls go first: the backlog leaves slots free and waits while a new call needs one", async () => {
+    await setCfg({ budgetMinutes: 100_000 });
+    const later = new Date(Date.now() + 86_400_000);
+    // MAX_IN_FLIGHT - liveSlots calls with Fireflies: the backlog may not add one, a new call may.
+    const parked = await runningJob({ durationS: 60 });
+    await t.db.job.update({ where: { id: parked.jobId }, data: { status: "WAITING_BUDGET", lastError: `${WAIT_PREFIX}: x`, lockedBy: null, runAfter: later } });
+    const extra = Array.from({ length: MAX_IN_FLIGHT - liveSlots(MAX_IN_FLIGHT) - 1 }, () => ({ callId: parked.callId, kind: "transcribe", status: "WAITING_BUDGET" as const, lastError: `${WAIT_PREFIX}: x`, runAfter: later }));
+    await t.db.job.createMany({ data: extra });
+    try {
+      const backlog = await runningJob({ source: "BACKLOG", durationS: 60 });
+      expect((await reserveHttp(backlog.jobId)).json()).toMatchObject({ status: "refused", reason: "IN_FLIGHT" });
+      const live = await runningJob({ durationS: 60 });
+      expect((await reserveHttp(live.jobId)).json().status).toBe("reserved");
+
+      // All slots taken: a new call is refused and checks back in 2 min, not 15.
+      await t.db.job.createMany({ data: Array.from({ length: liveSlots(MAX_IN_FLIGHT) }, () => extra[0]!) });
+      const t0 = Date.now();
+      const waitingLive = await runningJob({ durationS: 60 });
+      const r = (await reserveHttp(waitingLive.jobId)).json();
+      expect(r).toMatchObject({ status: "refused", reason: "IN_FLIGHT" });
+      expect(new Date(r.retryAt).getTime()).toBeLessThanOrEqual(t0 + LIVE_RECHECK_MS + 5_000);
+
+      // Slots free up again, but that new call is still waiting: the backlog doesn't jump in.
+      await t.db.job.deleteMany({ where: { callId: parked.callId, id: { not: parked.jobId } } });
+      const backlog2 = await runningJob({ source: "BACKLOG", durationS: 60 });
+      expect((await reserveHttp(backlog2.jobId)).json()).toMatchObject({ status: "refused", reason: "IN_FLIGHT" });
+      // Once it has its slot, the backlog goes on.
+      await t.db.job.update({ where: { id: waitingLive.jobId }, data: { status: "DONE" } });
+      const backlog3 = await runningJob({ source: "BACKLOG", durationS: 60 });
+      expect((await reserveHttp(backlog3.jobId)).json().status).toBe("reserved");
+    } finally {
       await t.db.job.deleteMany({ where: { callId: parked.callId } });
     }
   });
