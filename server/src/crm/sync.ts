@@ -327,7 +327,12 @@ export class CrmSync {
           OR c."crm_status" = 'ERROR'
           OR (c."crm_status" = 'SYNCED' AND t."updated_at" > c."crm_synced_at"))
       ) OR (
-        c."status" <> 'TRANSCRIBED' AND c."via" IN ('LAPTOP', 'APP')
+        c."status" <> 'TRANSCRIBED'
+        -- A dialer call: dialled from UIC, or its outcome was logged from the UIC dialer (older apps upload such calls
+        -- as phone-dialer calls, which then never reached Zoho unless transcribed).
+        AND c."direction" <> 'MISSED'
+        AND (c."via" IN ('LAPTOP', 'APP') OR EXISTS (
+          SELECT 1 FROM "activities" a WHERE a."call_id" = c."id" AND a."via" IN ('LAPTOP', 'APP')))
         AND (c."status" = 'NO_RECORDING' OR c."started_at" <= ${settled})
         AND (
           c."crm_queued_at" IS NOT NULL
@@ -646,8 +651,10 @@ export class CrmSync {
   private async upsert(module: string, id: string | null, data: Record<string, unknown>, recreate = true): Promise<string> {
     if (id) {
       try {
-        // Only Note_Title / Note_Content can change on a note.
+        // Only Note_Title / Note_Content can change on a note. Zoho refuses any change of a Call's Call_Type
+        // ("Call type cannot be modified"), so an existing Call keeps the type it was created with.
         const { Parent_Id: _p, ...rest } = data;
+        if (module === "Calls") delete rest["Call_Type"];
         return await this.client.update(module, id, rest);
       } catch (err) {
         if (!isNotFound(err)) throw err;

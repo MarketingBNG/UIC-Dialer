@@ -185,6 +185,19 @@ async function requeueSyncedCall(db: Deps["db"] | Prisma.TransactionClient, call
   });
 }
 
+/**
+ * An outgoing call that a UIC-dialer activity (via APP / LAPTOP) is linked to was dialled from UIC: older apps upload
+ * such calls as phone-dialer calls, and then they never went to Zoho unless transcribed. Only PHONE_DIALER / unset
+ * outgoing calls change; APP and LAPTOP stay as they are.
+ */
+export async function markDialerCall(db: Deps["db"] | Prisma.TransactionClient, callId: string, via: DialVia | null | undefined) {
+  if (via !== "APP" && via !== "LAPTOP") return;
+  await db.call.updateMany({
+    where: { id: callId, direction: "OUTGOING", OR: [{ via: null }, { via: "PHONE_DIALER" }] },
+    data: { via },
+  });
+}
+
 /** After a Call is registered: link it to the closest unlinked CALL activity by the same rep on the same number. */
 export async function linkCallToActivity(
   deps: Deps,
@@ -201,13 +214,15 @@ export async function linkCallToActivity(
       contact: { phoneE164: call.phoneE164 },
       occurredAt: { gte: new Date(at.getTime() - LINK_WINDOW_MS), lte: new Date(at.getTime() + LINK_WINDOW_MS) },
     },
-    select: { id: true, occurredAt: true, outcome: true },
+    select: { id: true, occurredAt: true, outcome: true, via: true },
   });
   const best = closest(candidates, (a) => a.occurredAt, at);
   if (!best) return;
   const { count } = await deps.db.activity.updateMany({ where: { id: best.id, callId: null }, data: { callId: call.id } });
-  // The call knows how it was dialled; an activity without its own via takes it (never the other way).
+  // The call knows how it was dialled; an activity without its own via takes it.
   if (count === 1 && call.via) await deps.db.activity.updateMany({ where: { id: best.id, via: null }, data: { via: call.via } });
+  // An outcome logged from the UIC dialer means the call was dialled from UIC, even if the phone said otherwise.
+  if (count === 1) await markDialerCall(deps.db, call.id, best.via);
   if (count === 1 && best.outcome) await requeueSyncedCall(deps.db, call.id);
 }
 
@@ -441,6 +456,7 @@ export async function addActivity(deps: Deps, userId: string, contactId: string,
       await tx.contact.update({ where: { id: contactId }, data: contactUpdate(contact, a, newest?.occurredAt ?? null) });
       if (a.type === "CALL" || a.type === "WHATSAPP") await closeMissedTasks(tx as Deps["db"], userId, contact.phoneE164, a.occurredAt);
       await applyListEffects(tx, userId, contact, a, item?.id ?? null);
+      if (call && a.type === "CALL") await markDialerCall(tx, call.id, a.via);
       if (call && a.outcome) await requeueSyncedCall(tx, call.id);
       return activity;
     });

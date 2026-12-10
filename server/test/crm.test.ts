@@ -357,6 +357,44 @@ describe("CrmSync", () => {
     await t.db.call.deleteMany({ where: { id: { in: [dialed.id, native.id, waiting.id, stale.id, old.id, tooOld.id] } } });
   });
 
+  it("a call uploaded as a phone-dialer call but logged from the UIC dialer goes to Zoho, and becomes a UIC call", async () => {
+    const phone = `+9196${String(Date.now()).slice(-8)}`;
+    const mk = (minsAgo: number) =>
+      t.db.call.create({
+        data: {
+          id: randomUUID(), userId, phoneE164: phone, direction: "OUTGOING", startedAt: new Date(Date.now() - minsAgo * 60_000),
+          durationS: 50, status: "UPLOADED", via: "PHONE_DIALER", originalSha256: sha256(randomBytes(8)),
+        },
+      });
+    const logged = await mk(120);
+    const plain = await mk(240); // a real phone-dialer call: still waits for its transcript
+    const contact = await t.db.contact.create({ data: { phoneE164: phone, ownerId: userId } });
+    const deps = { db: t.db, config: t.config } as unknown as Deps;
+    const a = await addActivity(deps, userId, contact.id, { type: "CALL", outcome: "INTERESTED", via: "APP", occurredAt: logged.startedAt });
+    expect(a.callId).toBe(logged.id);
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: logged.id } })).via).toBe("APP");
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: plain.id } })).via).toBe("PHONE_DIALER");
+    // Calls already stored as phone-dialer calls (before this fix) are picked up through their dialer activity.
+    await t.db.call.update({ where: { id: logged.id }, data: { via: "PHONE_DIALER" } });
+    const ready = await sync.candidates(1_000_000);
+    expect(ready).toContain(logged.id);
+    expect(ready).not.toContain(plain.id);
+    await t.db.activity.deleteMany({ where: { contactId: contact.id } });
+    await t.db.call.deleteMany({ where: { id: { in: [logged.id, plain.id] } } });
+  });
+
+  it("never sends Call_Type when updating a Call (Zoho: 'Call type cannot be modified')", async () => {
+    f.contacts = [{ id: "c-type" }];
+    const call = await newCall();
+    await sync.syncCall(call.id);
+    expect(f.writes("/Calls")[0]!.body.data[0].Call_Type).toBe("Outbound");
+    await t.db.call.update({ where: { id: call.id }, data: { direction: "INCOMING" } });
+    expect((await sync.resync(call.id)).status).toBe("SYNCED");
+    const put = f.calls.filter((c) => c.method === "PUT" && c.url.includes("/Calls/")).at(-1)!;
+    expect(put.body.data[0].Call_Type).toBeUndefined();
+    expect(put.body.data[0].Subject).toContain("Inbound");
+  });
+
   it("sends recent missed calls to Zoho as Missed (never creating a Lead), unless switched off", async () => {
     const mk = (phone: string, minsAgo = 1) =>
       t.db.call.create({

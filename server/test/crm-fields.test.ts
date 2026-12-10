@@ -314,7 +314,9 @@ describe("Zoho Call fields, Contact accounts and Sales OS leads", () => {
     f.appCalls = [{ id: "app-missed", Subject: `Missed call from Ravi (${phone})`, Call_Type: "Missed", Call_Start_Time: call.startedAt.toISOString(), Who_Id: { id: "C-miss" } }];
     expect((await sync().syncCall(call.id)).status).toBe("SYNCED");
     expect(f.calls.some((c) => c.method === "POST" && new URL(c.url).pathname.endsWith("/Calls"))).toBe(false);
-    expect(f.writes("/Calls/app-missed")[0]!.body.data[0]).toMatchObject({ Call_Type: "Missed", Who_Id: { id: "C-miss" } });
+    const put = f.writes("/Calls/app-missed")[0]!.body.data[0];
+    expect(put).toMatchObject({ Who_Id: { id: "C-miss" } });
+    expect(put.Call_Type).toBeUndefined(); // the app's Call is already Missed; Zoho refuses a Call_Type change
   });
 
   it("a dialer call logged before its recording arrived is sent again once the recording is in (even untranscribed)", async () => {
