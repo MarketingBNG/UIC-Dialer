@@ -1,7 +1,6 @@
 package com.usaindiacfo.uicdialer.ui.zoho
 
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import com.usaindiacfo.uicdialer.appContainer
 import com.usaindiacfo.uicdialer.data.api.ZohoStatus
 import kotlinx.coroutines.CancellationException
@@ -64,7 +64,7 @@ fun ZohoConnectBanner(modifier: Modifier = Modifier, checkKey: Any = Unit) {
                     scope.launch {
                         try {
                             val link = api.zohoLink()
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            context.startActivity(Intent(Intent.ACTION_VIEW, link.url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
