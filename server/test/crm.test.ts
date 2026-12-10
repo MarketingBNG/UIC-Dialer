@@ -365,13 +365,16 @@ describe("CrmSync", () => {
           durationS: 0, status: "NO_RECORDING", originalSha256: sha256(randomBytes(8)),
         },
       });
-    const known = await mk("+919833333333");
-    const unknown = await mk("+919844444444");
+    const known = await mk("+919833333333", 20);
+    const unknown = await mk("+919844444444", 20);
     const old = await mk("+919855555555", 3 * 24 * 60);
+    // Just missed: waits the settle time, so the Zoho CRM app's own copy is there to fill in.
+    const fresh = await mk("+919877777777", 2);
     sync = new CrmSync(t.db, client(f), { publicUrl: "https://rec.example.com", summarizeEnabled: false, createUnknownLeads: true });
     const ready = await sync.candidates(1_000_000);
     expect(ready).toEqual(expect.arrayContaining([known.id, unknown.id]));
     expect(ready).not.toContain(old.id);
+    expect(ready).not.toContain(fresh.id);
 
     f.leads = [{ id: "lead-m" }];
     expect((await sync.syncCall(known.id)).status).toBe("SYNCED");
@@ -386,10 +389,10 @@ describe("CrmSync", () => {
     expect((await sync.syncCall(unknown.id)).status).toBe("NO_MATCH");
     expect(f.writes("/Leads")).toHaveLength(0);
 
-    const again = await mk("+919866666666");
+    const again = await mk("+919866666666", 20);
     const off = new CrmSync(t.db, client(f), { publicUrl: "https://x", summarizeEnabled: false, createUnknownLeads: false, syncMissedCalls: false });
     expect(await off.candidates(1_000_000)).not.toContain(again.id);
-    await t.db.call.deleteMany({ where: { id: { in: [known.id, unknown.id, old.id, again.id] } } });
+    await t.db.call.deleteMany({ where: { id: { in: [known.id, unknown.id, old.id, again.id, fresh.id] } } });
   });
 
   it("stores errors with backoff and retries later", async () => {

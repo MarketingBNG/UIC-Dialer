@@ -333,7 +333,10 @@ export class CrmSync {
       ) OR (
         -- Missed calls (phone call log, no recording) from the last 48 h: the Zoho CRM phone app logged these, so it can
         -- be switched off without losing them. Only numbers already in Zoho (no new Lead for a missed call).
+        -- Waits like dialer calls (dialerSettleMin): the Zoho CRM app logs its own "Missed call from" a few minutes
+        -- later, and the dialer then fills that one in instead of adding a second.
         ${this.cur.syncMissedCalls !== false} AND c."direction" = 'MISSED' AND c."status" = 'NO_RECORDING'
+        AND c."started_at" <= ${settled}
         AND (
           c."crm_queued_at" IS NOT NULL
           OR (c."crm_status" IS NULL AND c."started_at" >= ${recent})

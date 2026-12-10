@@ -300,6 +300,23 @@ describe("Zoho Call fields, Contact accounts and Sales OS leads", () => {
     expect((await sync().syncCall(third.id)).status).toBe("SYNCED");
   });
 
+  it("a missed call the Zoho CRM phone app already logged is filled in, not added a second time", async () => {
+    const email = (await t.db.user.findUniqueOrThrow({ where: { id: userId } })).email;
+    f.users = [{ id: "zu-rep", email }];
+    f.contacts = [{ id: "C-miss" }];
+    const phone = randomPhone();
+    const call = await t.db.call.create({
+      data: {
+        id: randomUUID(), userId, phoneE164: phone, direction: "MISSED", startedAt: new Date(Date.now() - 20 * 60_000),
+        durationS: 0, status: "NO_RECORDING", originalSha256: sha256(randomBytes(8)),
+      },
+    });
+    f.appCalls = [{ id: "app-missed", Subject: `Missed call from Ravi (${phone})`, Call_Type: "Missed", Call_Start_Time: call.startedAt.toISOString(), Who_Id: { id: "C-miss" } }];
+    expect((await sync().syncCall(call.id)).status).toBe("SYNCED");
+    expect(f.calls.some((c) => c.method === "POST" && new URL(c.url).pathname.endsWith("/Calls"))).toBe(false);
+    expect(f.writes("/Calls/app-missed")[0]!.body.data[0]).toMatchObject({ Call_Type: "Missed", Who_Id: { id: "C-miss" } });
+  });
+
   it("a dialer call logged before its recording arrived is sent again once the recording is in (even untranscribed)", async () => {
     const call = await newCall({ recording: false });
     const synced = new Date(Date.now() - 3600_000);
