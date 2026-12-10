@@ -14,7 +14,7 @@ export const SECTIONS: { id: string; title: string; intro: string; items: Featur
       ["Dials on your SIM", "Tap Call and it dials straight away. Two SIMs? It remembers which one you used for that number.", "The keypad pastes numbers, shows matching contacts as you type, and has a WhatsApp button."],
       ["One-tap outcome", "After each call: Interested, Call back, Not interested or No answer.", "Call back offers In 1 hour, Tomorrow 11 am, Next week, Next month, or any day and time."],
       ["Call-back alarms", "\"Call Rahul at 3:30 pm\" rings with Call now and Snooze 15 min, plus a heads-up shortly before.", "Change the morning reminder time in Settings > Reminders."],
-      ["Morning report", "Each morning: today's follow-ups and yesterday's calls (UIC vs phone dialer, answered, talk time, missed). Managers also see their team and who called least.", "Comes with the morning reminder. Only calls uploaded by then are counted.", "off"],
+      ["Morning report", "Each morning: today's follow-ups and yesterday's calls (UIC vs phone dialer, answered, talk time, missed). Managers also see their team and who called least.", "Comes with the morning reminder. Only calls uploaded by then are counted."],
       ["Missed calls and new leads", "A missed call or a new lead lands on Today and notifies you with Call back and WhatsApp.", "Nothing to set up."],
       ["Caller card", "When the phone rings you see who it is, what the last call was about and the plan for this call.", "Works for incoming and outgoing calls."],
       ["\"Tried to reach you\" WhatsApp", "After No answer, send a ready WhatsApp so they can call you back. Their name and yours fill in; you press Send.", "Turn on Message after saving and pick the template."],

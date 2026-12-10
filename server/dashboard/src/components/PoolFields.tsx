@@ -59,7 +59,8 @@ export function PoolFields({ value, onChange }: { value: PoolSettings; onChange:
       <div className="space-y-2">
         <p className="text-sm">Calling hours (India time){value.slots.length === 0 && <span className="text-muted-foreground">: any time</span>}</p>
         {value.slots.map((s, i) => (
-          <div key={i} className="flex flex-wrap items-center gap-1.5">
+          <div key={i} className="space-y-1.5 rounded-md border p-2">
+            <div className="flex flex-wrap gap-1.5">
             {DAYS.map((d, k) => {
               const on = s.days.includes(k + 1);
               return (
@@ -69,12 +70,15 @@ export function PoolFields({ value, onChange }: { value: PoolSettings; onChange:
                 </Button>
               );
             })}
-            <Input type="time" aria-label="From" className="h-8 w-28" value={s.start} onChange={(e) => setSlot(i, { ...s, start: e.target.value })} />
+            </div>
+            <div className="flex items-center gap-1.5">
+            <Input type="time" aria-label="From" className="h-8 w-32" value={s.start} onChange={(e) => setSlot(i, { ...s, start: e.target.value })} />
             <span className="text-sm">to</span>
-            <Input type="time" aria-label="To" className="h-8 w-28" value={s.end} onChange={(e) => setSlot(i, { ...s, end: e.target.value })} />
+            <Input type="time" aria-label="To" className="h-8 w-32" value={s.end} onChange={(e) => setSlot(i, { ...s, end: e.target.value })} />
             <Button type="button" variant="ghost" size="icon" aria-label="Remove time slot" onClick={() => set({ slots: value.slots.filter((_, j) => j !== i) })}>
               <X aria-hidden />
             </Button>
+            </div>
           </div>
         ))}
         {value.slots.length < 14 && (
