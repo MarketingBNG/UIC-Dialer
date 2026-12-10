@@ -4,6 +4,7 @@ import { claudeCostUsd } from "../translation/cost.js";
 import { dncExistsSql } from "../activity/dnc.js";
 import { classifyTranscript } from "../calls/junk.js";
 import { getGateSettings } from "../adminSettings/ai.js";
+import { ON_CLICK_PRIORITY } from "../fireflies/waiting.js";
 
 export const MAX_ATTEMPTS = 5;
 export const STALE_LOCK_MINUTES = 10;
@@ -398,8 +399,7 @@ const EMPTY_SUMMARY = {
 
 /** Open = still to be paid for or being paid for: never a second paid job of the same kind for a call. */
 const OPEN_JOB = ["QUEUED", "RUNNING", "WAITING_BUDGET"] as const;
-/** Priority of a job someone clicked for: ahead of the backlog, like a new call. */
-export const ON_CLICK_PRIORITY = 10;
+export { ON_CLICK_PRIORITY };
 
 /**
  * Once a call's text is final (transcribed, or translated): what AI to run on it. Automatic mode: the summary (the

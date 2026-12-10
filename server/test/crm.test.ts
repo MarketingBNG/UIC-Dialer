@@ -449,6 +449,12 @@ describe("CrmSync", () => {
     await new Promise((r) => setTimeout(r, 5));
     await t.db.transcript.update({ where: { callId: call.id }, data: { textEn: "re-transcribed" } });
     expect(await sync.candidates(1_000_000)).toContain(call.id);
+    // A summary someone tapped for later (AI on click; saved with updateMany) re-sends the call too.
+    await sync.syncCall(call.id);
+    expect(await sync.candidates(1_000_000)).not.toContain(call.id);
+    await new Promise((r) => setTimeout(r, 5));
+    await t.db.transcript.updateMany({ where: { callId: call.id }, data: { summary: "Tapped summary." } });
+    expect(await sync.candidates(1_000_000)).toContain(call.id);
   });
 
   it("admin routes: stats, resync and backfill (audited)", async () => {

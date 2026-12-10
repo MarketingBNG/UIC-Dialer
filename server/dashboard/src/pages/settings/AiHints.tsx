@@ -146,7 +146,7 @@ function AiForm({ initial }: { initial: AiGroupView }) {
           label="Only when someone clicks (saves AI credits)"
           hint={
             v.onDemand
-              ? "Summaries and coaching are made only when someone clicks Summarise or Score this call on a call. Zoho gets the summary after the click. Next call plans use only the calls that were summarised or scored."
+              ? "Summaries and coaching are made only when someone clicks Summarise or Score this call on a call. Zoho gets the summary after the click. Next call plans are built only from calls that were summarised."
               : "Off: every call is summarised (and scored, with coaching on) automatically."
           }
           checked={v.onDemand}

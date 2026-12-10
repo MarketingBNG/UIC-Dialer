@@ -1,7 +1,7 @@
 import type { Db } from "../db.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import { getFirefliesState, isBlocked, saveFirefliesState, type FirefliesState } from "./settings.js";
-import { MAX_IN_FLIGHT, RECHECK_MS, inFlight } from "./waiting.js";
+import { MAX_IN_FLIGHT, ON_CLICK_PRIORITY, RECHECK_MS, inFlight } from "./waiting.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -71,12 +71,12 @@ export const LIVE_RECHECK_MS = 2 * 60_000;
 /** Fireflies slots the backlog leaves for new calls: a quarter of the limit (at least 2), never all of them. */
 export const liveSlots = (maxInFlight: number) => Math.max(0, Math.min(maxInFlight - 1, Math.max(2, Math.ceil(maxInFlight / 4))));
 
-/** A new call is waiting for a Fireflies slot (refused IN_FLIGHT): the backlog takes no slot until it has one. */
+/** A new (or tapped) call is waiting for a Fireflies slot (refused IN_FLIGHT): the backlog takes no slot until it has one. */
 async function liveWaitingForSlot(tx: Tx): Promise<boolean> {
   const rows = await tx.$queryRaw<{ one: number }[]>`
     SELECT 1 AS one FROM "jobs" j JOIN "calls" c ON c."id" = j."call_id"
     WHERE j."kind" = 'transcribe' AND j."status" = 'WAITING_BUDGET' AND j."last_error" LIKE 'WAITING_BUDGET: IN_FLIGHT%'
-      AND c."source" = 'LIVE'
+      AND (c."source" = 'LIVE' OR j."priority" >= ${ON_CLICK_PRIORITY})
     LIMIT 1`;
   return rows.length > 0;
 }
@@ -156,7 +156,8 @@ export async function reserveForJob(
     // freed, while new calls slept 15 min between checks: today's calls waited days. Now the backlog leaves a
     // share of the slots free and takes none while a new call is waiting for one, and new calls check every 2 min.
     const waiting = await inFlight(tx);
-    if (live) {
+    // An older call someone tapped Summarise / Score for goes with the new calls (they are waiting for it).
+    if (live || job.priority >= ON_CLICK_PRIORITY) {
       if (waiting >= maxInFlight) {
         return refuse("IN_FLIGHT", new Date(now.getTime() + LIVE_RECHECK_MS), `${waiting} calls already with Fireflies; waiting for them first`);
       }

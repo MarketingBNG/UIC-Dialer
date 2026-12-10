@@ -48,3 +48,9 @@ export async function transcriptReady(db: Db, callId: string): Promise<number> {
   });
   return count;
 }
+
+/**
+ * Priority of a job someone tapped Summarise / Score this call for (AI on click). Its transcription is treated like a
+ * new call's at Fireflies: same slots, checked every 2 minutes, ahead of the backlog.
+ */
+export const ON_CLICK_PRIORITY = 10;

@@ -282,6 +282,25 @@ describe("budget reservation", () => {
     }
   });
 
+  it("an older call someone tapped Summarise for goes with the new calls, not behind the backlog", async () => {
+    await setCfg({ budgetMinutes: 100_000 });
+    const later = new Date(Date.now() + 86_400_000);
+    // Backlog's share of the slots is full and a new call is waiting: a plain backlog call is refused.
+    const parked = await runningJob({ durationS: 60 });
+    await t.db.job.update({ where: { id: parked.jobId }, data: { status: "WAITING_BUDGET", lastError: `${WAIT_PREFIX}: IN_FLIGHT x`, lockedBy: null, runAfter: later } });
+    const extra = Array.from({ length: MAX_IN_FLIGHT - liveSlots(MAX_IN_FLIGHT) - 1 }, () => ({ callId: parked.callId, kind: "transcribe", status: "WAITING_BUDGET" as const, lastError: `${WAIT_PREFIX}: x`, runAfter: later }));
+    await t.db.job.createMany({ data: extra });
+    try {
+      const plain = await runningJob({ source: "BACKLOG", durationS: 60 });
+      expect((await reserveHttp(plain.jobId)).json()).toMatchObject({ status: "refused", reason: "IN_FLIGHT" });
+      const tapped = await runningJob({ source: "BACKLOG", durationS: 60 });
+      await t.db.job.update({ where: { id: tapped.jobId }, data: { priority: 10 } });
+      expect((await reserveHttp(tapped.jobId)).json().status).toBe("reserved");
+    } finally {
+      await t.db.job.deleteMany({ where: { callId: parked.callId } });
+    }
+  });
+
   it("keeps the live reserve away from backlog calls", async () => {
     await setCfg({ budgetMinutes: 100, liveReservePct: 10 });
     for (let i = 0; i < 9; i++) {
