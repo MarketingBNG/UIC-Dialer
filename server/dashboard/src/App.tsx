@@ -6,7 +6,7 @@ import { useReducedMotion } from "motion/react";
 import { animate } from "motion/mini";
 import { BASE } from "@/lib/motion";
 import type * as React from "react";
-import { Download, History, ListChecks, LogOut, PhoneCall, Settings2, Users, type LucideIcon } from "lucide-react";
+import { Download, History, ListChecks, LogOut, PhoneCall, Settings2, Sparkles, Users, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import {
   Sidebar,
@@ -21,7 +21,7 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { NavLink, Navigate, Route, Routes, useLocation, useParams } from "react-router";
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { ApiError, api, fetchMe, isManager, type Me } from "./api";
 import { FirefliesBanner } from "./components/Fireflies";
 import { QuickSearch, QuickSearchButton, useQuickSearchShortcut } from "./components/QuickSearch";
@@ -38,6 +38,7 @@ import { SettingsPage } from "./pages/Settings";
 import { DncTab } from "./pages/settings/Dnc";
 import { TeamPage } from "./pages/Team";
 import { DownloadsPage } from "./pages/Downloads";
+import { FeaturesPage } from "./pages/Features";
 import { DepartmentsPage } from "./pages/Departments";
 import { SignInPage } from "./pages/SignIn";
 import { TodayPage } from "./pages/Today";
@@ -176,6 +177,7 @@ function Shell({ me }: { me: Me }) {
           <Route path="/activity" element={<ActivityRedirect />} />
           <Route path="/activity/contacts/:id" element={<ActivityRedirect />} />
           <Route path="/lists" element={<ListsPage />} />
+          <Route path="/features" element={<FeaturesPage />} />
           <Route path="/lists/:id" element={<ListDetailPage />} />
           <Route path="/lists/:id/work" element={<ListSessionPage />} />
           {isManager(me.role) && <Route path="/admin" element={<AdminPage />} />}
@@ -276,6 +278,12 @@ function AppSidebar({
             {me.team ? ` · ${me.team}` : ""}
           </div>
         </div>
+        <SidebarMenuButton asChild>
+          <Link to="/features">
+            <Sparkles aria-hidden />
+            What the app does
+          </Link>
+        </SidebarMenuButton>
         <SidebarMenuButton asChild>
           <a href="/download">
             <Download aria-hidden />
