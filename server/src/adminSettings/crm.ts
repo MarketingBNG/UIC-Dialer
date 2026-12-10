@@ -18,6 +18,9 @@ export const CrmSettings = z.object({
   syncFollowUps: z.boolean(),
   // Missed calls from the phone's call log (last 48 h) go to Zoho as Missed Calls on the matching Lead / Contact.
   syncMissedCalls: z.boolean(),
+  // Calls are written to Zoho with the rep's own Zoho sign-in (Created By = the rep) when they have connected Zoho;
+  // otherwise, and when off, with the shared token.
+  useRepZoho: z.boolean(),
 });
 export type CrmSettings = z.infer<typeof CrmSettings>;
 
@@ -29,6 +32,7 @@ export const defaultsCrm = (env: Pick<Config, "ZOHO_CREATE_UNKNOWN_LEADS">): Crm
   fillCallFields: true,
   syncFollowUps: true,
   syncMissedCalls: true,
+  useRepZoho: true,
 });
 
 export const getCrmSettings = (db: Tx, env: Pick<Config, "ZOHO_CREATE_UNKNOWN_LEADS">, opts?: GetOpts) =>

@@ -15,6 +15,7 @@ import { getAiSettings } from "../adminSettings/ai.js";
 import { getCrmSettings } from "../adminSettings/crm.js";
 import { SALES_OS_SOURCE } from "../salesos/sync.js";
 import { type FillNamesResult, fillNames, isRealName, nameOf, zohoNameIndex } from "./names.js";
+import { type RepZoho, repTokenError } from "./repZoho.js";
 import { type ZohoClient, ZohoError, type ZohoModule, type ZohoRecord, isGlobalError } from "./zoho.js";
 
 const MIN = 60_000;
@@ -85,6 +86,8 @@ export interface CrmLiveOptions {
   syncFollowUps?: boolean;
   /** Missed calls from the phone's call log go to Zoho as Missed Calls (default on; Settings > Zoho CRM). */
   syncMissedCalls?: boolean;
+  /** Write each rep's calls with their own Zoho sign-in when they have one (default on; Settings > Zoho CRM). */
+  useRepZoho?: boolean;
 }
 
 export interface CrmSyncOptions extends CrmLiveOptions {
@@ -95,6 +98,8 @@ export interface CrmSyncOptions extends CrmLiveOptions {
   crmWebUrl?: string;
   /** Region for numbers read from Zoho without a country code (default IN). */
   phoneRegion?: string;
+  /** Reps' own Zoho sign-ins (crm/repZoho.ts); absent = every call uses the shared client. */
+  reps?: RepZoho;
   now?: () => Date;
 }
 
@@ -401,7 +406,7 @@ export class CrmSync {
    */
   private async syncClaimed(callId: string, fieldsOnly = false): Promise<CrmStatus | "SKIPPED"> {
     try {
-      return await this.syncInner(callId, fieldsOnly);
+      return await this.syncWithRep(callId, fieldsOnly);
     } catch (err) {
       const msg = (err instanceof Error ? err.message : String(err)).slice(0, 500);
       if (isGlobalError(err)) throw new CrmGlobalError(msg);
@@ -437,8 +442,35 @@ export class CrmSync {
     }
   }
 
-  /** fieldsOnly: older-calls fill (see CRM_FIELDS_PER_TICK); the Call is rewritten, an existing Note is left alone. */
-  private async syncInner(callId: string, fieldsOnly = false): Promise<CrmStatus | "SKIPPED"> {
+  /**
+   * The rep's own Zoho sign-in writes their call (Created By = the rep). If Zoho refuses their token, it is marked failed
+   * (they connect again) and the call goes with the shared token; a record their Zoho profile may not write also goes
+   * with the shared token, this time only.
+   */
+  private async syncWithRep(callId: string, fieldsOnly: boolean): Promise<CrmStatus | "SKIPPED"> {
+    const reps = this.o.reps;
+    const userId = reps && this.cur.useRepZoho !== false && !fieldsOnly
+      ? (await this.db.call.findUnique({ where: { id: callId }, select: { userId: true } }))?.userId
+      : undefined;
+    const own = userId ? await reps!.clientFor(userId).catch(() => null) : null;
+    if (!own) return this.syncInner(callId, fieldsOnly, this.client);
+    try {
+      const r = await this.syncInner(callId, fieldsOnly, own);
+      await reps!.markUsed(userId!).catch(() => {});
+      return r;
+    } catch (err) {
+      const kind = repTokenError(err);
+      if (!kind) throw err;
+      if (kind === "auth") await reps!.markFailed(userId!, err instanceof Error ? err.message : String(err));
+      return this.syncInner(callId, fieldsOnly, this.client);
+    }
+  }
+
+  /**
+   * fieldsOnly: older-calls fill (see CRM_FIELDS_PER_TICK); the Call is rewritten, an existing Note is left alone.
+   * w: the client that writes (the rep's own sign-in or the shared one); searches use the shared client.
+   */
+  private async syncInner(callId: string, fieldsOnly: boolean, w: ZohoClient): Promise<CrmStatus | "SKIPPED"> {
     const call = await this.db.call.findUnique({
       where: { id: callId },
       include: {
@@ -479,7 +511,7 @@ export class CrmSync {
       // Settings > Zoho CRM; off: unknown numbers are "not in Zoho". Never for a missed call (spam, personal numbers).
       if (phone && this.cur.createUnknownLeads && call.direction !== "MISSED") {
         const name = call.contactName?.trim() || phone;
-        const id = await this.client.create("Leads", { Last_Name: name, Phone: call.phoneE164 ?? phone, Lead_Source: LEAD_SOURCE });
+        const id = await w.create("Leads", { Last_Name: name, Phone: call.phoneE164 ?? phone, Lead_Source: LEAD_SOURCE });
         // Saved before anything else can fail, so a retry reuses this Lead instead of creating another.
         await this.db.call.update({ where: { id: call.id }, data: { crmRecordModule: "Leads", crmRecordId: id } });
         return { module: "Leads", id, account: null };
@@ -542,7 +574,7 @@ export class CrmSync {
     let crmCallId: string;
     try {
       // The older-calls fill only adds fields: a Call someone deleted in Zoho stays deleted.
-      crmCallId = await this.writeCall(call.crmCallId ?? app?.id ?? null, firstRecord(linked.module, linked.id, linked.account), !fieldsOnly);
+      crmCallId = await this.writeCall(w, call.crmCallId ?? app?.id ?? null, firstRecord(linked.module, linked.id, linked.account), !fieldsOnly);
     } catch (err) {
       if (err instanceof GoneInZoho) {
         await this.db.call.update({ where: { id: call.id }, data: { ...done, crmStatus: "SYNCED" } });
@@ -556,7 +588,7 @@ export class CrmSync {
       if (!salesOsLead || stored) throw err;
       linked = await matchByPhone();
       if (!linked) return noMatch();
-      crmCallId = await this.writeCall(call.crmCallId ?? app?.id ?? null, firstRecord(linked.module, linked.id, linked.account));
+      crmCallId = await this.writeCall(w, call.crmCallId ?? app?.id ?? null, firstRecord(linked.module, linked.id, linked.account));
     }
     const module = linked.module;
     const record = linked;
@@ -568,7 +600,7 @@ export class CrmSync {
     if (t && !t.tag && !(fieldsOnly && crmNoteId)) {
       const date = istKey(call.startedAt); // India day: a 2 am call is not "yesterday"
       const note = { Note_Title: `Call transcript – ${date}`, Note_Content: noteContent(t, link) };
-      crmNoteId = await this.upsert("Notes", crmNoteId, { ...note, Parent_Id: { module: { api_name: module }, id: record.id } });
+      crmNoteId = await this.upsert(w, "Notes", crmNoteId, { ...note, Parent_Id: { module: { api_name: module }, id: record.id } });
     }
     await this.db.call.update({ where: { id: call.id }, data: { ...done, crmStatus: "SYNCED", crmNoteId } });
     await clearQueued();
@@ -576,15 +608,15 @@ export class CrmSync {
   }
 
   /** Creates or updates the Call; if Zoho refuses Call_Result or Voice_Recording__s, sends it again without them. */
-  private async writeCall(id: string | null, rec: Record<string, unknown>, recreate = true): Promise<string> {
+  private async writeCall(w: ZohoClient, id: string | null, rec: Record<string, unknown>, recreate = true): Promise<string> {
     try {
-      return await this.upsert("Calls", id, rec, recreate);
+      return await this.upsert(w, "Calls", id, rec, recreate);
     } catch (err) {
       const field = err instanceof ZohoError && err.code === "INVALID_DATA" ? String(err.details?.["api_name"] ?? "") : "";
       if (!(OPTIONAL_CALL_FIELDS as readonly string[]).includes(field) || !OPTIONAL_CALL_FIELDS.some((k) => k in rec)) throw err;
       const rest = { ...rec };
       for (const k of OPTIONAL_CALL_FIELDS) delete rest[k];
-      return this.upsert("Calls", id, rest, recreate);
+      return this.upsert(w, "Calls", id, rest, recreate);
     }
   }
 
@@ -648,20 +680,20 @@ export class CrmSync {
    * Updates an existing record; creates a new one only when Zoho says the old one no longer exists (unless recreate is
    * false: then GoneInZoho is thrown).
    */
-  private async upsert(module: string, id: string | null, data: Record<string, unknown>, recreate = true): Promise<string> {
+  private async upsert(w: ZohoClient, module: string, id: string | null, data: Record<string, unknown>, recreate = true): Promise<string> {
     if (id) {
       try {
         // Only Note_Title / Note_Content can change on a note. Zoho refuses any change of a Call's Call_Type
         // ("Call type cannot be modified"), so an existing Call keeps the type it was created with.
         const { Parent_Id: _p, ...rest } = data;
         if (module === "Calls") delete rest["Call_Type"];
-        return await this.client.update(module, id, rest);
+        return await w.update(module, id, rest);
       } catch (err) {
         if (!isNotFound(err)) throw err;
         if (!recreate) throw new GoneInZoho();
       }
     }
-    return this.client.create(module, data);
+    return w.create(module, data);
   }
 
   /** One loop pass: claims a batch and syncs it. Throws CrmGlobalError (remaining claims released) on auth / outage. */
@@ -1217,8 +1249,9 @@ export function startCrmLoop(loop: CrmLoop): { stop: () => Promise<void> } {
   };
 }
 
-export function crmFromConfig(db: Db, config: Config, client: ZohoClient) {
+export function crmFromConfig(db: Db, config: Config, client: ZohoClient, reps?: RepZoho) {
   return new CrmSync(db, client, {
+    reps,
     publicUrl: config.PUBLIC_URL,
     summarizeEnabled: config.SUMMARIZE_ENABLED,
     createUnknownLeads: config.ZOHO_CREATE_UNKNOWN_LEADS,
@@ -1239,5 +1272,6 @@ export async function crmLiveFromSettings(db: Db, config: Config): Promise<CrmLi
     fillCallFields: crm.fillCallFields,
     syncFollowUps: crm.syncFollowUps,
     syncMissedCalls: crm.syncMissedCalls,
+    useRepZoho: crm.useRepZoho,
   };
 }

@@ -46,6 +46,11 @@ const schema = z.object({
   ZOHO_REFRESH_TOKEN: z.string().default(""),
   ZOHO_ACCOUNTS_URL: z.url().default("https://accounts.zoho.in"),
   ZOHO_API_URL: z.url().default("https://www.zohoapis.in"),
+  // Reps' own Zoho sign-in (docs/zoho-crm-setup.md "Each rep's own Zoho sign-in"): a Zoho *server-based* client with
+  // redirect URI <PUBLIC_URL>/auth/zoho/callback. Off while empty (every call then uses ZOHO_REFRESH_TOKEN). Use a
+  // separate client for DEV. Secrets: never log.
+  ZOHO_OAUTH_CLIENT_ID: z.string().default(""),
+  ZOHO_OAUTH_CLIENT_SECRET: z.string().default(""),
   // Zoho CRM web UI, for "open in Zoho" links on the dashboard.
   ZOHO_CRM_WEB_URL: z.url().default("https://crm.zoho.in"),
   // Initial default only (Settings > Zoho CRM wins once saved): unknown numbers become a new Lead instead of "no match".

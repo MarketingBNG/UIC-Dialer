@@ -144,6 +144,7 @@ model User {
   dncCreated       DncNumber[]
   leadsAssigned    LeadEvent[]
   salesOsCallbackMarks SalesOsCallbackMark[]
+  zohoConnection   ZohoConnection?
 
   @@index([managerId])
   @@map("users")
@@ -962,4 +963,26 @@ model ContactBrief {
   contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
 
   @@map("contact_briefs")
+}
+
+// A rep's own Zoho CRM sign-in (OAuth, server-based client): their calls are written to Zoho as them, not the shared
+// token's user. refresh_token_enc is AES-256-GCM (crm/repZoho.ts); never logged or sent to the dashboard.
+model ZohoConnection {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  userId          String    @unique @map("user_id") @db.Uuid
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  zohoUserId      String    @map("zoho_user_id")
+  zohoEmail       String    @map("zoho_email")
+  zohoName        String?   @map("zoho_name")
+  refreshTokenEnc String    @map("refresh_token_enc")
+  accountsUrl     String    @map("accounts_url")
+  apiUrl          String    @map("api_url")
+  connectedAt     DateTime  @default(now()) @map("connected_at")
+  lastUsedAt      DateTime? @map("last_used_at")
+  // Set when Zoho refused this rep's token (revoked, expired, no permission): their calls use the shared token
+  // until they connect again.
+  failedAt        DateTime? @map("failed_at")
+  lastError       String?   @map("last_error")
+
+  @@map("zoho_connections")
 }

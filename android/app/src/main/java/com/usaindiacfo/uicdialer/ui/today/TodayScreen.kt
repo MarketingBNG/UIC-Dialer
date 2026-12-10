@@ -181,6 +181,8 @@ fun TodayScreen(
             // The update banner always shows when there is an update (it hides itself otherwise): updates install
             // only on a tap, and with notifications off this banner is the only place to tap.
             item(key = "update") { UpdateBanner(checkKey = resumeTick / 10) } // re-check occasionally
+            // Hides itself once the rep has connected their own Zoho; re-checked on every resume (back from the browser).
+            item(key = "zoho") { com.usaindiacfo.uicdialer.ui.zoho.ZohoConnectBanner(checkKey = resumeTick) }
             // Then at most one more: a setup problem (worst first) or recording off; "N more" counts the rest.
             // The SIM banner only shows when nothing needs fixing (it hides itself when not needed).
             val problemCount = issues.size + (if (recordingOff) 1 else 0)

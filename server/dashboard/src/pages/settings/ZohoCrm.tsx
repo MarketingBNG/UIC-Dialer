@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { api } from "../../api";
 import { SwitchRow } from "../../ui";
 import type { CrmGroup } from "./adminApi";
+import { ZohoConnectionsCard } from "../../components/ZohoConnect";
 import { GroupCard, NumberField, SaveBar, rangeError, useDraft, useSaveGroup } from "./common";
 
 /** Zoho CRM tab (admin): new Leads for unknown numbers and how long calls wait before syncing. */
@@ -14,6 +15,7 @@ export function ZohoCrmTab() {
       <GroupCard group="crm" title="Zoho CRM" intro="How calls are sent to Zoho.">
         {(data) => <CrmForm initial={data} />}
       </GroupCard>
+      <ZohoConnectionsCard />
       <NamesCard />
     </div>
   );
@@ -74,6 +76,7 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
     fillCallFields: initial.fillCallFields,
     syncFollowUps: initial.syncFollowUps,
     syncMissedCalls: initial.syncMissedCalls,
+    useRepZoho: initial.useRepZoho,
   });
   const save = useSaveGroup("crm");
   const invalid = rangeError([
@@ -89,6 +92,12 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
       }}
     >
       <div className="divide-y">
+        <SwitchRow
+          label="Log each person's calls with their own Zoho sign-in"
+          hint="People who connected their Zoho (card below) appear in Zoho as the creator of their calls. Off: every call is created by the shared account. Not connected yet: the shared account is used."
+          checked={v.useRepZoho}
+          onChange={(x) => set("useRepZoho", x)}
+        />
         <SwitchRow
           label="Create a new Lead in Zoho for numbers not found there"
           checked={v.createUnknownLeads}

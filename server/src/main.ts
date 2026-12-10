@@ -21,6 +21,7 @@ import { backfillJunk } from "./calls/junk.js";
 import { getCrmSettings } from "./adminSettings/crm.js";
 import { CrmLoop, crmFromConfig, startCrmLoop, startFieldsBackfill } from "./crm/sync.js";
 import { ZohoClient } from "./crm/zoho.js";
+import { RepZoho } from "./crm/repZoho.js";
 import { SalesOsLoop } from "./salesos/sync.js";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -42,7 +43,17 @@ const zoho = config.ZOHO_REFRESH_TOKEN
       apiUrl: config.ZOHO_API_URL,
     })
   : undefined;
-const crm = zoho ? crmFromConfig(db, config, zoho) : undefined;
+// Reps' own Zoho sign-ins (Settings > Zoho CRM): their calls are written to Zoho as them.
+const repZoho =
+  config.ZOHO_OAUTH_CLIENT_ID && config.ZOHO_OAUTH_CLIENT_SECRET
+    ? new RepZoho(db, {
+        clientId: config.ZOHO_OAUTH_CLIENT_ID,
+        clientSecret: config.ZOHO_OAUTH_CLIENT_SECRET,
+        secret: config.SESSION_SECRET,
+        accountsUrl: config.ZOHO_ACCOUNTS_URL,
+      })
+    : undefined;
+const crm = zoho ? crmFromConfig(db, config, zoho, repZoho) : undefined;
 // Errors are logged through app.log once the app exists.
 let logCrmError: (err: unknown) => void = () => {};
 let logWarn: (msg: string) => void = () => {};
@@ -72,6 +83,7 @@ const deps: Deps = {
   oidc,
   crm,
   crmLoop,
+  repZoho,
 };
 deps.salesOs = new SalesOsLoop(deps, {
   onError: (err) => logWarn(`Sales OS sync: ${err instanceof Error ? err.message : String(err)}`),

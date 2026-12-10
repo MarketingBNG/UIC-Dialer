@@ -24,6 +24,7 @@ import {
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from "react-router";
 import { ApiError, api, fetchMe, isManager, type Me } from "./api";
 import { FirefliesBanner } from "./components/Fireflies";
+import { ZohoConnectBanner } from "./components/ZohoConnect";
 import { QuickSearch, QuickSearchButton, useQuickSearchShortcut } from "./components/QuickSearch";
 import { CallDetailPage } from "./pages/CallDetail";
 import { DialerProvider } from "./dialer";
@@ -166,6 +167,7 @@ function Shell({ me }: { me: Me }) {
         </header>
         <div id="main" className="mx-auto w-full max-w-6xl px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:px-8">
         {isManager(me.role) && <FirefliesBanner />}
+        <ZohoConnectBanner />
         <PageFade pathname={pathname}>
         <Routes>
           <Route path="/" element={<Navigate to="/today" replace />} />

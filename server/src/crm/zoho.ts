@@ -252,6 +252,14 @@ export class ZohoClient {
     return users;
   }
 
+  /** The Zoho user this client's token belongs to. */
+  async currentUser(): Promise<ZohoUser & { full_name?: string }> {
+    const r = await this.request<{ users?: (ZohoUser & { full_name?: string })[] }>("GET", "users?type=CurrentUser");
+    const u = r?.users?.[0];
+    if (!u?.id) throw new ZohoError(400, "Zoho did not say who signed in");
+    return u;
+  }
+
   /** Inserts one record and returns its id. */
   async create(module: string, record: Record<string, unknown>): Promise<string> {
     const r = await this.request<{ data: WriteResult[] }>("POST", module, { data: [record] });

@@ -220,6 +220,10 @@ class ApiClient(
     suspend fun releaseList(listId: String) = postUnit("/v1/call-lists/$listId/release", JsonObject(emptyMap()))
     suspend fun meToday(): MeToday = get("/v1/me/today")
     suspend fun meReport(): MeReportResponse = get("/v1/me/report")
+    /** The rep's own Zoho sign-in (404 on older servers). */
+    suspend fun zohoStatus(): ZohoStatus = get("/v1/me/zoho")
+    /** A one-time link (10 min) to open in the browser: Zoho sign-in, then back to the server. */
+    suspend fun zohoLink(): ZohoLink = post("/v1/me/zoho/link", JsonObject(emptyMap()))
     /** Records a "Call anyway" on a do-not-call number in the server audit log. */
     suspend fun reportDncOverride(phone: String) = postUnit("/v1/dnc-overrides", DncOverrideRequest(phone))
     suspend fun markDnc(phone: String, reason: String?): DncDto =

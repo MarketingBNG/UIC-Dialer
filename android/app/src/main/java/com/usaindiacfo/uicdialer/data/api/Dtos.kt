@@ -986,3 +986,16 @@ data class CallbackMark(val action: String, val until: String? = null)
 @Serializable
 data class OkResult(val ok: Boolean = true)
 
+
+/** GET /v1/me/zoho: the rep's own Zoho sign-in (their calls are logged in Zoho under their name once connected). */
+@Serializable
+data class ZohoStatus(
+    val available: Boolean = false,
+    val connected: Boolean = false,
+    val zohoEmail: String? = null,
+    val zohoName: String? = null,
+    val needsReconnect: Boolean = false,
+)
+
+/** POST /v1/me/zoho/link */
+@Serializable data class ZohoLink(val url: String)

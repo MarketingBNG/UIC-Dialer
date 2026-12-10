@@ -86,6 +86,7 @@ fun SettingsScreen(onOpenSetup: () -> Unit, onOpenGuide: () -> Unit, onOpenAdmin
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             UpdateBanner()
+            com.usaindiacfo.uicdialer.ui.zoho.ZohoConnectBanner()
 
             Section("Account") {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

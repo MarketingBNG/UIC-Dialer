@@ -59,6 +59,7 @@ export interface CrmGroup {
   fillCallFields: boolean;
   syncFollowUps: boolean;
   syncMissedCalls: boolean;
+  useRepZoho: boolean;
 }
 export interface RecordingRules {
   flagNoRecCalls: number;
