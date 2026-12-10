@@ -61,6 +61,8 @@ export interface CallDetail extends Omit<CallItem, "transcript" | "score"> {
   summaryJob?: JobState | null;
   score?: ScoreDto | null;
   scorePending?: boolean;
+  /** AI on click (Settings > AI): what the page offers, and whether a clicked summary / score is on its way. */
+  ai?: CallAi;
   filePath: string | null;
   /** Set when the retention setting deleted the audio (transcript kept). */
   audioDeletedAt?: string | null;
@@ -88,6 +90,16 @@ export interface CallDetail extends Omit<CallItem, "transcript" | "score"> {
     summaryPending?: boolean;
   } | null;
 }
+export interface CallAi {
+  onDemand: boolean;
+  summaries: boolean;
+  scoring: boolean;
+  /** The call is still being transcribed (a clicked summary / score follows). */
+  transcribing: boolean;
+  summaryWorking: boolean;
+  scoreWorking: boolean;
+}
+export type AiRequest = { state: "done" | "working" } | { state: "unavailable"; reason: string };
 export type Sentiment = "positive" | "neutral" | "negative" | "mixed";
 export interface SpeakerRole {
   speaker: string;
@@ -889,6 +901,8 @@ export interface Features {
   summaries: boolean;
   /** Next call plans are on (older servers leave it out). */
   briefs?: boolean;
+  /** Summaries and scores are made only on click. */
+  onDemand?: boolean;
 }
 
 /** One unresolved thing from earlier calls, shown as a chip on the next call plan. */

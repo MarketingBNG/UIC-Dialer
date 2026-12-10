@@ -166,7 +166,8 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
     val cb = leadCfg ?: com.usaindiacfo.uicdialer.data.api.DeviceConfig()
     /** Only to show the post-call coaching hint when coaching or plans are on (one request, no polling). */
     var aiOn by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { aiOn = runCatching { c.apiClient.features() }.getOrNull()?.let { it.scoring || it.briefs } == true }
+    // With AI on click nothing is made by itself, so the hint would be wrong.
+    LaunchedEffect(Unit) { aiOn = runCatching { c.apiClient.features() }.getOrNull()?.let { (it.scoring || it.briefs) && !it.onDemand } == true }
     /** "Pick a day" + "Pick a time" builder under the quick picks. */
     var day by remember { mutableStateOf<java.time.LocalDate?>(null) }
     var time by remember { mutableStateOf(java.time.LocalTime.of(TimeSlot.MORNING.hour(), 0)) }

@@ -1224,7 +1224,8 @@ export function crmFromConfig(db: Db, config: Config, client: ZohoClient) {
 export async function crmLiveFromSettings(db: Db, config: Config): Promise<CrmLiveOptions> {
   const [crm, ai] = await Promise.all([getCrmSettings(db, config), getAiSettings(db, config)]);
   return {
-    summarizeEnabled: ai.summarize,
+    // AI on click: most calls never get a summary, so Zoho doesn't wait for one (a later summary is re-sent).
+    summarizeEnabled: ai.summarize && !ai.onDemand,
     createUnknownLeads: crm.createUnknownLeads,
     dialerSettleMin: crm.dialerSettleMin,
     summaryWaitMin: crm.summaryWaitMin,

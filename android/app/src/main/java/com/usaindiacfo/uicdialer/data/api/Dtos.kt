@@ -260,6 +260,8 @@ data class Transcript(
     val tags: List<String>? = null,
     val speakerRoles: List<SpeakerRole>? = null,
     val summaryPending: Boolean = false,
+    /** VOICEMAIL / NO_SPEECH / NETWORK_MESSAGE: no real talk, so nothing to summarise or score. */
+    val tag: String? = null,
 )
 
 /** role is "Agent" (the staff member), "Customer" or "Unknown". */
@@ -296,7 +298,28 @@ data class CallDetail(
     /** AI call score (stage 3); null until scored or when scoring is off. */
     val score: CallScore? = null,
     val scorePending: Boolean = false,
+    /** Too short / not connected: never transcribed. */
+    val skipReason: String? = null,
+    /** AI on click (Settings > AI); null on older servers (automatic summaries). */
+    val ai: CallAi? = null,
 )
+
+/** What the call screen offers when summaries / scores are made only on click. */
+@Serializable data class CallAi(
+    val onDemand: Boolean = false,
+    val summaries: Boolean = false,
+    val scoring: Boolean = false,
+    /** Still being transcribed: a clicked summary / score follows. */
+    val transcribing: Boolean = false,
+    val summaryWorking: Boolean = false,
+    val scoreWorking: Boolean = false,
+)
+
+/** Answer to "Summarise" / "Score this call": done, working, or unavailable with a plain reason. */
+@Serializable data class AiRequest(val state: String, val reason: String? = null)
+
+/** The newest call on a number with talk on it and no summary yet (contact screen's "Summarise last call"). */
+@Serializable data class CallRef(val id: String, val startedAt: String? = null)
 
 @Serializable
 data class CallCrm(
@@ -641,6 +664,8 @@ data class CreateActivityRequest(
     val activities: List<ActivityDto> = emptyList(),
     /** AI summary of the newest transcribed call on this number (caller card). */
     val lastSummary: String? = null,
+    /** AI on click: a newer call without a summary, offered as "Summarise last call"; null otherwise. */
+    val summarizeCall: CallRef? = null,
     /** Next call plan (null while plans are off, or on older servers). */
     val brief: ContactBrief? = null,
     /** Coaching from the newest scored call on this number. */
@@ -913,7 +938,7 @@ data class CallScore(
     val createdAt: String? = null,
 )
 
-@Serializable data class Features(val scoring: Boolean = false, val summaries: Boolean = false, val briefs: Boolean = false)
+@Serializable data class Features(val scoring: Boolean = false, val summaries: Boolean = false, val briefs: Boolean = false, val onDemand: Boolean = false)
 
 @Serializable data class DncRequest(val phone: String, val reason: String? = null)
 

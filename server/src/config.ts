@@ -76,6 +76,13 @@ const schema = z.object({
     .default("false")
     .transform((v) => v === "true" || v === "1"),
 
+  // Default for Settings > AI > "Only when someone clicks" until an admin saves it: summaries and coaching scores
+  // are made on click, not after every call (saves Claude credits).
+  AI_ON_DEMAND: z
+    .enum(["true", "false", "1", "0", ""])
+    .default("true")
+    .transform((v) => v !== "false" && v !== "0"),
+
   // Initial default only, seeded into settings.ai at startup (Settings > AI wins): coaching (a score job) after
   // every summary. Counts toward the Claude cap.
   SCORE_ENABLED: z

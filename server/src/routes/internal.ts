@@ -287,6 +287,8 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
           translate: ai.translate,
           compress: data.autoCompress,
           summarize: ai.summarize,
+          coaching: ai.coaching,
+          onDemand: ai.onDemand,
         })
       : await failJob(deps.db, jobId, body.workerId, body.error, body.retryable, { brief: ai.briefs });
     if (!ok) throw new HttpError(409, "Job is not locked by this worker");
@@ -296,8 +298,8 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
   app.post<{ Params: { jobId: string } }>("/internal/jobs/:jobId/translation", resultOpts, async (req, reply) => {
     const jobId = z.uuid().parse(req.params.jobId);
     const body = Translation.parse(req.body);
-    const { summarize } = await getAiSettings(deps.db, deps.config);
-    if (!(await completeTranslation(deps.db, jobId, body.workerId, body, { summarize }))) {
+    const { summarize, coaching, onDemand } = await getAiSettings(deps.db, deps.config);
+    if (!(await completeTranslation(deps.db, jobId, body.workerId, body, { summarize, coaching, onDemand }))) {
       throw new HttpError(409, "Job is not a translate job locked by this worker");
     }
     return reply.code(204).send();
@@ -307,7 +309,8 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
     const jobId = z.uuid().parse(req.params.jobId);
     const body = Summary.parse(req.body);
     const ai = await getAiSettings(deps.db, deps.config);
-    if (!(await completeSummary(deps.db, jobId, body.workerId, body, { score: ai.coaching, brief: ai.briefs }))) {
+    // AI on click: the score is only made when someone asks for it (requestAi), not after every summary.
+    if (!(await completeSummary(deps.db, jobId, body.workerId, body, { score: ai.coaching && !ai.onDemand, brief: ai.briefs }))) {
       throw new HttpError(409, "Job is not a summarize job locked by this worker");
     }
     return reply.code(204).send();

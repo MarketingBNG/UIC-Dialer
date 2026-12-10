@@ -27,6 +27,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -83,6 +84,10 @@ data class ContactDetailState(
     val localDnc: Boolean = false,
     /** AI summary of the newest transcribed call; shown first. */
     val lastSummary: String? = null,
+    /** AI on click: a newer call without a summary ("Summarise last call"), and whether one is being made. */
+    val summarizeCall: com.usaindiacfo.uicdialer.data.api.CallRef? = null,
+    val summarizing: Boolean = false,
+    val summarizeNote: String? = null,
     /** Next call plan card (hidden while plans are off). */
     val brief: BriefUiState = BriefUiState(),
     /** Sales OS research filed with this number's lead (null: not a Sales OS lead). */
@@ -92,6 +97,8 @@ data class ContactDetailState(
 /** After a refresh: re-read the plan up to this many times, this far apart, until it is no longer pending. */
 private const val BRIEF_POLLS = 6
 private const val BRIEF_POLL_MS = 5_000L
+/** "Summarise last call": re-read the call this many times, BRIEF_POLL_MS apart. */
+private const val SUMMARY_POLLS = 120
 
 class ContactDetailViewModel(private val c: AppContainer, val phone: String) : ViewModel() {
     private val _state = MutableStateFlow(ContactDetailState())
@@ -106,13 +113,43 @@ class ContactDetailViewModel(private val c: AppContainer, val phone: String) : V
         try {
             val r = c.apiClient.contactByPhone(phone)
             _state.update {
-                it.copy(loading = false, contact = r.contact, activities = r.activities, lastSummary = r.lastSummary, salesOs = r.salesOs, error = null,
+                it.copy(loading = false, contact = r.contact, activities = r.activities, lastSummary = r.lastSummary, summarizeCall = r.summarizeCall, salesOs = r.salesOs, error = null,
                     brief = BriefStates.fromNetwork(it.brief, r.brief, r.lastCoaching))
             }
             c.contactCache.putContact(listOfNotNull(phone, r.contact?.phoneE164), r)
             r.contact?.id?.let { loadBrief(it) }
         } catch (e: IOException) {
             _state.update { it.copy(loading = false, error = friendlyError(e)) }
+        }
+    }
+
+    /**
+     * "Summarise last call" (AI on click): asks the server once, then re-reads that call every few seconds until its
+     * summary is there (up to ~10 minutes; a call still being transcribed takes longer).
+     */
+    fun summarizeLastCall() {
+        val ref = _state.value.summarizeCall ?: return
+        if (_state.value.summarizing) return
+        viewModelScope.launch {
+            _state.update { it.copy(summarizing = true, summarizeNote = null) }
+            try {
+                val r = c.apiClient.requestAi(ref.id, score = false)
+                if (r.state == "unavailable") {
+                    _state.update { it.copy(summarizing = false, summarizeNote = r.reason) }
+                    return@launch
+                }
+                repeat(SUMMARY_POLLS) { i ->
+                    if (i > 0 || r.state != "done") delay(BRIEF_POLL_MS)
+                    val summary = runCatching { c.apiClient.call(ref.id).transcript?.summary }.getOrNull()
+                    if (!summary.isNullOrBlank()) {
+                        _state.update { it.copy(summarizing = false, lastSummary = summary, summarizeCall = null) }
+                        return@launch
+                    }
+                }
+                _state.update { it.copy(summarizing = false, summarizeNote = "Still working on it. Open the call later to see it.") }
+            } catch (e: IOException) {
+                _state.update { it.copy(summarizing = false, summarizeNote = friendlyError(e)) }
+            }
         }
     }
 
@@ -352,7 +389,21 @@ fun ContactDetailScreen(phone: String, onBack: () -> Unit) {
             state.salesOs?.takeIf { it.text.isNotBlank() }?.let { SalesOsResearchCard(it, Modifier.fillMaxWidth()) }
 
             // Last call summary next: what the rep needs before calling back.
-            state.lastSummary?.takeIf { it.isNotBlank() }?.let { summary ->
+            // AI on click: a newer call has no summary yet; summarise it here (shown instead of an older summary).
+            if (state.summarizeCall != null || state.summarizing) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Last call", style = MaterialTheme.typography.titleSmall)
+                        if (state.summarizing) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Summarising…", style = MaterialTheme.typography.bodyMedium)
+                        } else androidx.compose.material3.OutlinedButton(onClick = vm::summarizeLastCall, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text("Summarise last call")
+                        }
+                        state.summarizeNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }
+            } else state.lastSummary?.takeIf { it.isNotBlank() }?.let { summary ->
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("Last call", style = MaterialTheme.typography.titleSmall)

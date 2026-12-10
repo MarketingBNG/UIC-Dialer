@@ -97,7 +97,7 @@ type Draft = Omit<AiGroup, "models" | keyof Gate> & { models: DraftModels };
 /** Only what the admin changed (and only the model choices that changed), so nothing else gets pinned. */
 function changes(start: Draft, v: Draft): GroupTypes["ai"]["patch"] {
   const out: GroupTypes["ai"]["patch"] = {};
-  for (const k of ["summarize", "coaching", "briefs", "translate"] as const) if (v[k] !== start[k]) out[k] = v[k];
+  for (const k of ["summarize", "coaching", "briefs", "translate", "onDemand"] as const) if (v[k] !== start[k]) out[k] = v[k];
   if (v.transcribeLanguage !== start.transcribeLanguage) out.transcribeLanguage = v.transcribeLanguage;
   const models: Partial<AiModels> = {};
   for (const [k] of MODEL_FEATURES) {
@@ -117,6 +117,7 @@ function AiForm({ initial }: { initial: AiGroupView }) {
     coaching: initial.coaching,
     briefs: initial.briefs,
     translate: initial.translate,
+    onDemand: initial.onDemand,
     models: startModels,
     transcribeLanguage: initial.transcribeLanguage,
   };
@@ -136,10 +137,21 @@ function AiForm({ initial }: { initial: AiGroupView }) {
     >
       <div className="divide-y">
         <SwitchRow
-          label="Summarize every call (AI summary, action items, sentiment)"
+          label={v.onDemand ? "AI summaries (summary, action items, sentiment)" : "Summarize every call (AI summary, action items, sentiment)"}
           hint={needsSummary}
           checked={v.summarize}
           onChange={(x) => set("summarize", x)}
+        />
+        <SwitchRow
+          label="Only when someone clicks (saves AI credits)"
+          hint={
+            v.onDemand
+              ? "Summaries and coaching are made only when someone clicks Summarise or Score this call on a call. Zoho gets the summary after the click. Next call plans use only the calls that were summarised or scored."
+              : "Off: every call is summarised (and scored, with coaching on) automatically."
+          }
+          checked={v.onDemand}
+          disabled={!v.summarize}
+          onChange={(x) => set("onDemand", x)}
         />
         <SwitchRow
           label="Translate transcripts to English"
@@ -148,7 +160,7 @@ function AiForm({ initial }: { initial: AiGroupView }) {
           onChange={(x) => set("translate", x)}
         />
         <SwitchRow
-          label="Coaching after each call"
+          label={v.onDemand ? "Coaching (call score)" : "Coaching after each call"}
           hint={v.summarize ? "Scores each summarized call and lists what went well and what to do better next time." : needsSummary}
           checked={v.coaching}
           disabled={!v.summarize}

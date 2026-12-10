@@ -110,7 +110,7 @@ export async function completeJob(
   jobId: string,
   workerId: string,
   result: TranscriptResult,
-  opts: { translate?: boolean; compress?: boolean; summarize?: boolean } = {},
+  opts: { translate?: boolean; compress?: boolean; summarize?: boolean; coaching?: boolean; onDemand?: boolean } = {},
 ) {
   // Settings > AI > Transcription gate: when tagging is off nothing is tagged.
   const tagOn = (await getGateSettings(db)).tagJunkTranscripts;
@@ -166,9 +166,9 @@ export async function completeJob(
         select: { id: true },
       });
       if (!open) await tx.job.create({ data: { callId: job.callId, kind: "translate", priority: job.priority } });
-    } else if (opts.summarize) {
-      // No English step: summarize the original text straight away.
-      await queueSummary(tx, job.callId, job.priority);
+    } else {
+      // No English step: summarize (and, on click, score) the original text straight away.
+      await queueAfterText(tx, job.callId, job.priority, opts);
     }
     if (opts.compress) await queueCompression(tx, job.callId);
     return true;
@@ -211,7 +211,7 @@ export async function completeTranslation(
   jobId: string,
   workerId: string,
   result: TranslationResult,
-  opts: { summarize?: boolean } = {},
+  opts: { summarize?: boolean; coaching?: boolean; onDemand?: boolean } = {},
 ) {
   const cost = await recordTranslationCost(db, jobId, result.model, result.usage);
   return db.$transaction(async (tx) => {
@@ -231,7 +231,7 @@ export async function completeTranslation(
     if (count !== 1) return false;
     await tx.job.update({ where: { id: job.id }, data: { status: "DONE", lockedAt: null, lastError: null, finishedAt: new Date() } });
     // The summary reads the English text, so it is queued once the translation is stored.
-    if (opts.summarize) await queueSummary(tx, job.callId, job.priority);
+    await queueAfterText(tx, job.callId, job.priority, opts);
     return true;
   });
 }
@@ -396,6 +396,33 @@ const EMPTY_SUMMARY = {
   summarizedAt: null,
 };
 
+/** Open = still to be paid for or being paid for: never a second paid job of the same kind for a call. */
+const OPEN_JOB = ["QUEUED", "RUNNING", "WAITING_BUDGET"] as const;
+/** Priority of a job someone clicked for: ahead of the backlog, like a new call. */
+export const ON_CLICK_PRIORITY = 10;
+
+/**
+ * Once a call's text is final (transcribed, or translated): what AI to run on it. Automatic mode: the summary (the
+ * score follows it). AI on click (Settings > AI): only what someone asked for, the summary and / or the score.
+ */
+async function queueAfterText(tx: Tx, callId: string, priority: number, opts: { summarize?: boolean; coaching?: boolean; onDemand?: boolean }) {
+  if (!opts.onDemand) {
+    if (opts.summarize) await queueSummary(tx, callId, priority);
+    return;
+  }
+  const c = await tx.call.findUnique({ where: { id: callId }, select: { summaryRequestedAt: true, scoreRequestedAt: true } });
+  if (c?.summaryRequestedAt && opts.summarize) await queueSummary(tx, callId, Math.max(priority, ON_CLICK_PRIORITY));
+  if (c?.scoreRequestedAt && opts.coaching) await queueScore(tx, callId, Math.max(priority, ON_CLICK_PRIORITY));
+}
+
+/** Queues a score job unless one is open (a score reads the transcript, not the summary). */
+async function queueScore(tx: Tx, callId: string, priority: number): Promise<void> {
+  const t = await tx.transcript.findUnique({ where: { callId }, select: { text: true, textEn: true, tag: true } });
+  if (!t || t.tag || !(t.textEn ?? t.text ?? "").trim()) return;
+  const open = await tx.job.findFirst({ where: { callId, kind: "score", status: { in: [...OPEN_JOB] } }, select: { id: true } });
+  if (!open) await tx.job.create({ data: { callId, kind: "score", priority } });
+}
+
 /** Queues a summarize job for a call unless one is already queued (a running one is superseded by the caller). */
 async function queueSummary(tx: Tx, callId: string, priority: number): Promise<void> {
   // Nothing said (empty transcript): no summary to make, so don't queue a job that can only fail.
@@ -528,6 +555,76 @@ export async function completeScore(db: Db, jobId: string, workerId: string, res
     // The next call plan uses this score's objections and improvements.
     if (opts.brief) await queueBrief(tx, job.callId, job.priority);
     return true;
+  });
+}
+
+export type AiKind = "summary" | "score";
+/**
+ * done: already made (nothing paid). working: being made, or the call is being transcribed first.
+ * Not possible: `reason` says why in plain words (no talk on the call, no recording, ...).
+ */
+export type AiRequestResult = { state: "done" | "working" } | { state: "unavailable"; reason: string };
+
+/**
+ * Someone clicked "Summarise" / "Score this call" (AI on click, Settings > AI). Never pays twice: a made result or an
+ * open job is reported as it is. A call without a transcript keeps the request and its transcription is moved to the
+ * front (priority ON_CLICK_PRIORITY, out of the budget wait); the summary / score follows once it is transcribed.
+ */
+export async function requestAi(db: Db, callId: string, kind: AiKind, opts: { translate: boolean }): Promise<AiRequestResult> {
+  return db.$transaction(async (tx) => {
+    const call = await tx.call.findUnique({
+      where: { id: callId },
+      select: {
+        status: true,
+        skipReason: true,
+        filePath: true,
+        audioDeletedAt: true,
+        transcript: { select: { text: true, textEn: true, tag: true, summary: true } },
+        score: { select: { callId: true } },
+      },
+    });
+    if (!call) return { state: "unavailable", reason: "Call not found." };
+    if (kind === "summary" ? call.transcript?.summary : call.score) return { state: "done" };
+    const jobKind = kind === "summary" ? "summarize" : "score";
+    const open = (k: string) => tx.job.findFirst({ where: { callId, kind: k, status: { in: [...OPEN_JOB] } }, orderBy: { createdAt: "desc" }, select: { id: true, status: true } });
+    const t = call.transcript;
+    if (t) {
+      if (t.tag || !(t.textEn ?? t.text ?? "").trim()) return { state: "unavailable", reason: "No conversation on this call (voicemail, ringing or silence)." };
+    } else {
+      if (call.status === "NO_RECORDING") return { state: "unavailable", reason: "No recording for this call." };
+      if (call.skipReason) return { state: "unavailable", reason: "Too short or didn't connect, so it wasn't transcribed." };
+      if (!call.filePath || call.audioDeletedAt) return { state: "unavailable", reason: "The recording isn't on the server." };
+    }
+    const at = new Date();
+    await tx.call.update({ where: { id: callId }, data: kind === "summary" ? { summaryRequestedAt: at } : { scoreRequestedAt: at } });
+    const front = { status: "QUEUED" as const, priority: ON_CLICK_PRIORITY, runAfter: at };
+    if (!t) {
+      // Transcribe first, at the front of the queue; the summary / score is queued when the transcript is saved.
+      const tj = await open("transcribe");
+      if (tj) {
+        if (tj.status !== "RUNNING") await tx.job.update({ where: { id: tj.id }, data: { ...front, lastError: null } });
+      } else {
+        const old = await tx.job.findFirst({ where: { callId, kind: "transcribe" }, orderBy: { createdAt: "desc" }, select: { id: true } });
+        const fresh = { ...front, attempts: 0, lastError: null, externalRef: null, lockedAt: null, lockedBy: null, finishedAt: null };
+        if (old) await tx.job.update({ where: { id: old.id }, data: fresh });
+        else await tx.job.create({ data: { callId, priority: ON_CLICK_PRIORITY } });
+        if (call.status === "FAILED") await tx.call.update({ where: { id: callId }, data: { status: "UPLOADED" } });
+      }
+      return { state: "working" };
+    }
+    // An English version on its way: the summary / score reads it, so it is queued after the translation.
+    const tr = opts.translate && !t.textEn ? await open("translate") : null;
+    if (tr) {
+      if (tr.status !== "RUNNING") await tx.job.update({ where: { id: tr.id }, data: front });
+      return { state: "working" };
+    }
+    const job = await open(jobKind);
+    if (job) {
+      if (job.status !== "RUNNING") await tx.job.update({ where: { id: job.id }, data: front });
+    } else {
+      await tx.job.create({ data: { callId, kind: jobKind, priority: ON_CLICK_PRIORITY } });
+    }
+    return { state: "working" };
   });
 }
 

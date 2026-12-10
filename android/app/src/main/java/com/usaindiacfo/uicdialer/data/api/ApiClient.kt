@@ -262,6 +262,10 @@ class ApiClient(
     /** Next call plan + last coaching for a contact. */
     suspend fun getContactBrief(id: String): BriefResponse = get("/v1/contacts/$id/brief")
 
+    /** AI on click: "Summarise" ([score] false) or "Score this call" ([score] true). Pays only if nothing is made yet. */
+    suspend fun requestAi(callId: String, score: Boolean): AiRequest =
+        post("/api/calls/$callId/${if (score) "score" else "summarize"}", JsonObject(emptyMap()))
+
     /** Asks for a new plan: 404 = plans off, 409 = no summarized calls yet. */
     suspend fun refreshContactBrief(id: String): BriefRefreshResponse =
         post("/v1/contacts/$id/brief/refresh", JsonObject(emptyMap()))

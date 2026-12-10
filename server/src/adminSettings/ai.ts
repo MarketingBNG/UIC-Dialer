@@ -34,6 +34,9 @@ export const AiSettings = z.object({
   briefs: z.boolean(),
   // English translation after every transcript.
   translate: z.boolean(),
+  // AI on click: summaries and coaching scores are made only when someone clicks "Summarise" / "Score this call"
+  // (saves Claude credits). Off: made automatically after every call, as before. Next call plans follow them.
+  onDemand: z.boolean(),
   models: AiModels,
   transcribeLanguage: z.enum(TRANSCRIBE_LANGUAGES).nullable(),
   // Transcription gate (src/calls/junk.ts). Recordings shorter than this (with a small file) are not transcribed; 0 = off.
@@ -45,7 +48,7 @@ export const AiSettings = z.object({
 });
 export type AiSettings = z.infer<typeof AiSettings>;
 
-type AiEnv = Pick<Config, "SUMMARIZE_ENABLED" | "SCORE_ENABLED" | "BRIEFS_ENABLED" | "TRANSLATE_ENABLED">;
+type AiEnv = Pick<Config, "SUMMARIZE_ENABLED" | "SCORE_ENABLED" | "BRIEFS_ENABLED" | "TRANSLATE_ENABLED"> & Partial<Pick<Config, "AI_ON_DEMAND">>;
 
 /** Today's behaviour: the env switches, the worker's default models, auto-detected language. */
 export const defaultsAi = (env: AiEnv): AiSettings => ({
@@ -53,6 +56,7 @@ export const defaultsAi = (env: AiEnv): AiSettings => ({
   coaching: env.SCORE_ENABLED,
   briefs: env.BRIEFS_ENABLED,
   translate: env.TRANSLATE_ENABLED,
+  onDemand: env.AI_ON_DEMAND ?? true,
   models: { ...DEFAULT_MODELS },
   transcribeLanguage: null,
   ...DEFAULT_GATE,

@@ -375,7 +375,21 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     const last = await deps.db.call.findFirst({
       where: { AND: [callScope(currentUser(req)), { phoneE164, transcript: { summary: { not: null } } }] },
       orderBy: { startedAt: "desc" },
-      select: { transcript: { select: { summary: true } } },
+      select: { startedAt: true, transcript: { select: { summary: true } } },
+    });
+    // AI on click: the newest call with talk on it and no summary yet (newer than the last summary), for the contact
+    // screen's "Summarise last call". Older apps ignore it.
+    const aiSet = await getAiSettings(deps.db, deps.config);
+    const unsummarized = !(aiSet.onDemand && aiSet.summarize) ? null : await deps.db.call.findFirst({
+      where: {
+        AND: [
+          callScope(currentUser(req)),
+          { phoneE164, transcript: { summary: null, tag: null } },
+          ...(last ? [{ startedAt: { gt: last.startedAt } }] : []),
+        ],
+      },
+      orderBy: { startedAt: "desc" },
+      select: { id: true, startedAt: true },
     });
     // The caller card shows the next call plan and the last coaching too, in this one request.
     const view = await briefFor(currentUser(req), contact);
@@ -383,6 +397,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       contact: await contactDtoOf(deps.db, contact),
       activities: activities.map(activityDto),
       lastSummary: last?.transcript?.summary ?? null,
+      summarizeCall: unsummarized ? { id: unsummarized.id, startedAt: unsummarized.startedAt } : null,
       // No plan while plans are switched off (the phone has no "enabled" flag here).
       brief: view.enabled ? view.brief : null,
       lastCoaching: view.lastCoaching,

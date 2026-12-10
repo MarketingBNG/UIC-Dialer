@@ -265,6 +265,10 @@ model Call {
   crmNextAttemptAt DateTime? @map("crm_next_attempt_at")
   // Lease held while one server syncs the call (see CrmSync.claim).
   crmLockedUntil   DateTime? @map("crm_locked_until")
+  // AI on click (Settings > AI): someone asked for this call's summary / coaching score. Kept until it is made, so a
+  // call still waiting for its transcript gets it once transcribed (src/jobs/queue.ts requestAi).
+  summaryRequestedAt DateTime? @map("summary_requested_at")
+  scoreRequestedAt   DateTime? @map("score_requested_at")
   // How an OUTGOING call was dialled (src/activity/via.ts); null for incoming/missed and old rows.
   via              DialVia?  @map("via")
   // Which SIM on the device made/took the call: the call log's PHONE_ACCOUNT_ID. The number itself lives on

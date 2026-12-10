@@ -10,7 +10,8 @@ import { bucketName, callsWithoutRecordings, fewRecordings, isThrottled } from "
 import { callArrivals, countBefore, phoneProblems, readDiag, shownToday } from "../devices/problems.js";
 import { fromNumbers, isNewSim, setSimNumber } from "../devices/sims.js";
 import { firefliesUsage } from "../fireflies/budget.js";
-import { compressionStats, queueCompressionBackfill, queueSummaryBackfill, queueTranslationBackfill, retryTranscription } from "../jobs/queue.js";
+import { compressionStats, queueCompressionBackfill, queueSummaryBackfill, queueTranslationBackfill, requestAi, retryTranscription } from "../jobs/queue.js";
+import { getAiSettings } from "../adminSettings/ai.js";
 import { BOM, CSV_HEADER, csvLines } from "../calls/export.js";
 import { activeCliqUrl, getAlertSettings } from "../adminSettings/alerts.js";
 import { getCallingSettings } from "../adminSettings/calling.js";
@@ -354,14 +355,23 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
       },
     });
     if (!call) throw new HttpError(404, "Not found");
-    const open = call.transcript
-      ? await deps.db.job.groupBy({
-          by: ["kind"],
-          where: { callId: call.id, kind: { in: ["translate", "summarize", "score"] }, status: { in: ["QUEUED", "RUNNING", "WAITING_BUDGET"] } },
-          _count: true,
-        })
-      : [];
+    const open = await deps.db.job.groupBy({
+      by: ["kind"],
+      where: {
+        callId: call.id,
+        kind: { in: call.transcript ? ["translate", "summarize", "score"] : ["transcribe"] },
+        status: { in: ["QUEUED", "RUNNING", "WAITING_BUDGET"] },
+      },
+      _count: true,
+    });
     const pending = (kind: string) => open.some((g) => g.kind === kind);
+    // AI on click (Settings > AI): what the call page offers. A clicked summary / score counts as on its way while the
+    // call is still being transcribed or translated (it is queued right after).
+    const aiSet = await getAiSettings(deps.db, deps.config);
+    const before = pending("transcribe") || pending("translate");
+    const summaryWorking = pending("summarize") || (!!call.summaryRequestedAt && before);
+    const scoreWorking = pending("score") || (!!call.scoreRequestedAt && before);
+    const ai = { onDemand: aiSet.onDemand, summaries: aiSet.summarize, scoring: aiSet.coaching, transcribing: pending("transcribe"), summaryWorking, scoreWorking };
     // Latest transcription job: why there is no transcript yet (budget wait, failure) in plain words on the page.
     // Latest transcription (no transcript yet) or summary (transcript without summary) job: the call page says why in
     // plain words (dashboard callStatus.ts noTranscriptReason / noSummaryReason).
@@ -370,7 +380,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     const transcribeJob = call.transcript ? null : await lastJob("transcribe");
     const summaryJob = call.transcript && !call.transcript.summary ? await lastJob("summarize") : null;
     const transcript = call.transcript
-      ? { ...call.transcript, translationPending: pending("translate"), summaryPending: pending("summarize") }
+      ? { ...call.transcript, translationPending: pending("translate"), summaryPending: summaryWorking }
       : null;
     const crm = {
       enabled: !!deps.crm,
@@ -397,8 +407,24 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
         }
       : null;
     const [from] = await fromNumbers(deps.db, [call]);
-    return { ...rest, ...from, transcript, crm, fileSize: call.fileSize?.toString() ?? null, bytesSaved: call.bytesSaved?.toString() ?? null, score, scorePending: pending("score"), transcribeJob, summaryJob };
+    return { ...rest, ...from, transcript, crm, fileSize: call.fileSize?.toString() ?? null, bytesSaved: call.bytesSaved?.toString() ?? null, score, scorePending: scoreWorking, transcribeJob, summaryJob, ai };
   });
+
+  /**
+   * AI on click: "Summarise" / "Score this call" for a call this user may see. Pays only when nothing is made or on
+   * its way; a call without a transcript is transcribed first (moved to the front of the queue).
+   */
+  for (const [path, kind] of [["summarize", "summary"], ["score", "score"]] as const) {
+    app.post(`/api/calls/:id/${path}`, anyone, async (req) => {
+      const call = await deps.db.call.findFirst({ where: { AND: [{ id: idParam(req) }, callScope(currentUser(req))] }, select: { id: true } });
+      if (!call) throw new HttpError(404, "Not found");
+      const ai = await getAiSettings(deps.db, deps.config);
+      if (kind === "summary" ? !ai.summarize : !ai.coaching) throw new HttpError(409, kind === "summary" ? "Summaries are off in Settings > AI." : "Coaching is off in Settings > AI.");
+      const r = await requestAi(deps.db, call.id, kind, { translate: ai.translate });
+      req.log.info({ callId: call.id, kind, state: r.state, by: currentUser(req).id }, "AI on click");
+      return r;
+    });
+  }
 
   /** Audio playback with HTTP Range support (seeking in the browser player). `?download=1` saves the file (audited). */
   app.get("/api/calls/:id/audio", anyone, async (req, reply) => {

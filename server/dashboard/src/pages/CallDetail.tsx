@@ -15,6 +15,7 @@ import {
   type OutcomeDto,
   type ScoreDto,
   type SpeakerRole,
+  type AiRequest,
 } from "../api";
 import { useMe } from "../App";
 import { formatBytes, formatDuration, formatWhen, fromLabel, fromLocalInput, parseSegments, personName } from "../format";
@@ -63,7 +64,13 @@ export function CallDetailPage() {
     queryFn: () => api<CallDetail>(`/api/calls/${id}`),
     enabled: validId,
     // While the recording is still being processed, check back every 15s so results appear without a reload.
-    refetchInterval: (q) => (q.state.data && processingSteps(q.state.data).some((s) => s.state !== "done") ? 15_000 : false),
+    // A clicked summary / score takes under a minute: check every 5s for it.
+    refetchInterval: (q) =>
+      q.state.data?.ai?.summaryWorking || q.state.data?.ai?.scoreWorking
+        ? 5_000
+        : q.state.data && processingSteps(q.state.data).some((s) => s.state !== "done")
+          ? 15_000
+          : false,
   });
 
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -336,9 +343,9 @@ export function CallDetailPage() {
         </div>
 
         <div className="space-y-4 lg:order-2">
-        {c.transcript && <SummaryCard t={c.transcript} />}
+        {c.transcript?.summary ? <SummaryCard t={c.transcript} /> : <AiAsk c={c} kind="summary" />}
 
-        <ScoreCard score={c.score ?? null} pending={!!c.scorePending} />
+        {!c.score && c.ai?.onDemand ? <AiAsk c={c} kind="score" /> : <ScoreCard score={c.score ?? null} pending={!!c.scorePending} />}
 
         {/* Rarely needed facts stay folded away. */}
         <Card role="region" aria-label="Call details" className="p-0">
@@ -696,6 +703,45 @@ function ScoreCard({ score, pending }: { score: ScoreDto | null; pending: boolea
   );
 }
 
+/**
+ * AI on click (Settings > AI): "Summarise" / "Score this call". The AI runs only on the click and the result is saved,
+ * so the next visit shows it without paying again. Without a transcript the click starts the transcription first.
+ */
+function AiAsk({ c, kind }: { c: CallDetail; kind: "summary" | "score" }) {
+  const qc = useQueryClient();
+  const ask = useMutation({
+    mutationFn: () => api<AiRequest>(`/api/calls/${c.id}/${kind === "summary" ? "summarize" : "score"}`, { method: "POST", body: {} }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["call", c.id] }),
+  });
+  const ai = c.ai;
+  if (!ai?.onDemand || !(kind === "summary" ? ai.summaries : ai.scoring)) return null;
+  // Nothing to run it on: no recording, too short / not connected, or no talk on the call.
+  if (c.status === "NO_RECORDING" || c.skipReason || c.transcript?.tag || (c.audioDeletedAt && !c.transcript)) return null;
+  const title = kind === "summary" ? "Summary" : "Coaching";
+  const working = (kind === "summary" ? ai.summaryWorking : ai.scoreWorking) || ask.isPending;
+  const r = ask.data;
+  return (
+    <Card role="region" aria-label={title} className="p-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <span className="font-semibold">{title}</span>
+        {working ? (
+          <span role="status" className="flex items-center gap-2 text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" aria-hidden />
+            {!c.transcript || ai.transcribing ? "Transcribing first…" : kind === "summary" ? "Summarising…" : "Scoring…"}
+          </span>
+        ) : (
+          <Button variant="outline" size="sm" onClick={() => ask.mutate()}>
+            {kind === "summary" ? (c.transcript ? "Summarise" : "Transcribe & summarise") : c.transcript ? "Score this call" : "Transcribe & score"}
+          </Button>
+        )}
+      </div>
+      {!c.transcript && !working && <p className="mt-2 text-xs text-muted-foreground">No transcript yet: the click transcribes the call first, then {kind === "summary" ? "summarises" : "scores"} it.</p>}
+      {r?.state === "unavailable" && <p className="mt-2 text-xs text-muted-foreground">{r.reason}</p>}
+      <FormError error={ask.isError ? ask.error : null} />
+    </Card>
+  );
+}
+
 /** AI summary, action items, sentiment and tags (same layout as the Android call screen). */
 function SummaryCard({ t }: { t: NonNullable<CallDetail["transcript"]> }) {
   if (!t.summary) {
@@ -813,7 +859,8 @@ function processingSteps(c: CallDetail): { label: string; state: StepState }[] {
   ];
   if (t?.translationPending || (t?.textEn && transcribed)) steps.push({ label: "English", state: t?.translationPending ? (transcribed ? "active" : "waiting") : "done" });
   if (t?.summaryPending || t?.summary) steps.push({ label: "Summary", state: t?.summary ? "done" : transcribed ? "active" : "waiting" });
-  if (c.scorePending || c.score) steps.push({ label: "Score", state: c.score ? "done" : t?.summary ? "active" : "waiting" });
+  // On click, a score doesn't wait for a summary.
+  if (c.scorePending || c.score) steps.push({ label: "Score", state: c.score ? "done" : t?.summary || (c.ai?.onDemand && transcribed) ? "active" : "waiting" });
   return steps;
 }
 

@@ -18,6 +18,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import java.io.IOException
 
+private const val AI_POLLS = 120
+private const val AI_POLL_MS = 5_000L
+
+private fun com.usaindiacfo.uicdialer.data.api.CallAi?.working() = this != null && (summaryWorking || scoreWorking)
+
 /** startMs is null when the provider gave no timing; en is the English line once translated. */
 data class Segment(val startMs: Long?, val speaker: String?, val text: String, val en: String? = null) {
     fun textIn(english: Boolean): String = if (english) en ?: text else text
@@ -34,6 +39,12 @@ data class CallDetailState(
     val deleted: Boolean = false,
     /** null until the user picks; then the default follows whether an English version exists. */
     val chosenLanguage: TranscriptLanguage? = null,
+    /** AI on click: a click being sent, and why a summary / score can't be made (no talk, no recording...). */
+    /** Which tap is being sent: false = summary, true = score; null when none. */
+    val asking: Boolean? = null,
+    val aiNote: String? = null,
+    /** Which button [aiNote] belongs to (false = summary, true = score). */
+    val aiNoteScore: Boolean = false,
 ) {
     val hasEnglish: Boolean get() = !call?.transcript?.textEn.isNullOrBlank()
     val translationPending: Boolean get() = call?.translationPending == true || call?.transcript?.translationPending == true
@@ -64,9 +75,49 @@ class CallDetailViewModel(private val c: AppContainer, private val id: String) :
             val call = c.apiClient.call(id)
             val segs = withContext(Dispatchers.Default) { parseSegments(call.transcript?.segments) }
             _state.update { it.copy(loading = false, call = call, segments = segs) }
+            if (call.ai.working()) watchAi()
         } catch (e: IOException) {
             _state.update { it.copy(loading = false, error = e.message ?: "Could not load call") }
         }
+    }
+
+    /** "Summarise" / "Score this call": the server runs the AI once and saves it; the screen re-reads until it shows. */
+    fun askAi(score: Boolean) {
+        if (_state.value.asking != null) return
+        viewModelScope.launch {
+            _state.update { it.copy(asking = score, aiNote = null, aiNoteScore = score) }
+            try {
+                val r = c.apiClient.requestAi(id, score)
+                _state.update { it.copy(asking = null, aiNote = r.reason.takeIf { r.state == "unavailable" }) }
+                reload()
+                watchAi()
+            } catch (e: IOException) {
+                _state.update { it.copy(asking = null, aiNote = e.message ?: "Couldn't ask. Try again.") }
+            }
+        }
+    }
+
+    private var watching: kotlinx.coroutines.Job? = null
+
+    /** While a clicked summary / score is on its way, re-reads the call every few seconds (stops after ~10 minutes). */
+    private fun watchAi() {
+        if (watching?.isActive == true) return
+        watching = viewModelScope.launch {
+            repeat(AI_POLLS) {
+                kotlinx.coroutines.delay(AI_POLL_MS)
+                if (!reload()) return@launch
+            }
+        }
+    }
+
+    /** Quiet refresh (no spinner). True while a clicked summary / score is still on its way. */
+    private suspend fun reload(): Boolean = try {
+        val call = c.apiClient.call(id)
+        val segs = withContext(Dispatchers.Default) { parseSegments(call.transcript?.segments) }
+        _state.update { it.copy(call = call, segments = segs) }
+        call.ai.working()
+    } catch (e: IOException) {
+        true
     }
 
     fun selectLanguage(lang: TranscriptLanguage) = _state.update { it.copy(chosenLanguage = lang) }

@@ -84,7 +84,7 @@ export async function teamRoutes(app: FastifyInstance, deps: Deps) {
   /** What the UIs may show: AI scoring, summaries and plans as switched in Settings > AI. */
   app.get("/api/features", anyone, async () => {
     const ai = await getAiSettings(deps.db, deps.config);
-    return { scoring: ai.coaching, summaries: ai.summarize, briefs: ai.briefs };
+    return { scoring: ai.coaching, summaries: ai.summarize, briefs: ai.briefs, onDemand: ai.onDemand };
   });
 
   /** Queues an AI score for every summarized call without one (counts toward the Claude cap). */

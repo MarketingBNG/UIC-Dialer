@@ -26,6 +26,8 @@ export async function setupTestApp(env: Record<string, string> = {}) {
     WORKER_TOKEN,
     PUBLIC_URL,
     MAX_UPLOAD_MB: "1",
+    // Most tests check the automatic summary / score chain; ai-on-click.test turns AI on click on.
+    AI_ON_DEMAND: "false",
     ...env,
   });
   const db = createDb(config.DATABASE_URL);

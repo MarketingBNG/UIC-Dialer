@@ -13,6 +13,8 @@ export interface AiGroup {
   coaching: boolean;
   briefs: boolean;
   translate: boolean;
+  /** Summaries and coaching only when someone clicks "Summarise" / "Score this call". */
+  onDemand: boolean;
   models: AiModels;
   transcribeLanguage: string | null;
   skipShortSeconds: number;

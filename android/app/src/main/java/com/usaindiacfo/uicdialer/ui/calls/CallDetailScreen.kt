@@ -144,8 +144,13 @@ fun CallDetailScreen(id: String, onBack: () -> Unit) {
                             modifier = Modifier.padding(vertical = 16.dp),
                         )
                     }
-                    call.transcript?.let { t -> item(key = "summary") { SummaryCard(t, t.summaryPending) } }
-                    if (call.score != null || call.scorePending) item(key = "score") { ScoreCard(call.score, call.scorePending) }
+                    // AI on click (Settings > AI): a button instead of an automatic summary / score.
+                    if (canAskAi(call, score = false)) item(key = "summary") {
+                        AiAskCard(call, score = false, asking = state.asking == false, note = state.aiNote.takeIf { !state.aiNoteScore }) { vm.askAi(score = false) }
+                    } else call.transcript?.let { t -> item(key = "summary") { SummaryCard(t, t.summaryPending) } }
+                    if (canAskAi(call, score = true)) item(key = "score") {
+                        AiAskCard(call, score = true, asking = state.asking == true, note = state.aiNote.takeIf { state.aiNoteScore }) { vm.askAi(score = true) }
+                    } else if (call.score != null || call.scorePending) item(key = "score") { ScoreCard(call.score, call.scorePending) }
                     item(key = "th") {
                         Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Transcript", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
