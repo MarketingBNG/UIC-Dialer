@@ -29,6 +29,7 @@ import { CallDetailPage } from "./pages/CallDetail";
 import { DialerProvider } from "./dialer";
 import { AdminPage } from "./pages/Admin";
 import { AuditPage } from "./pages/Audit";
+import { SpendingPage } from "./pages/Spending";
 import { CallsPage } from "./pages/Calls";
 import { ContactDetailPage } from "./pages/ContactDetail";
 import { ContactsPage } from "./pages/Contacts";
@@ -96,7 +97,7 @@ function navItems(me: Me) {
 }
 
 /** Pages that live under Admin (the Admin entry stays highlighted on them). */
-const ADMIN_PATHS = ["/team", "/health", "/users", "/departments", "/settings", "/audit"];
+const ADMIN_PATHS = ["/team", "/health", "/users", "/departments", "/settings", "/audit", "/spending"];
 
 const NAV_ICON: Record<string, LucideIcon> = { "/today": PhoneCall, "/contacts": Users, "/calls": History, "/lists": ListChecks, "/admin": Settings2 };
 
@@ -188,6 +189,7 @@ function Shell({ me }: { me: Me }) {
           {me.role === "ADMIN" && <Route path="/settings/*" element={<SettingsPage />} />}
           {me.role === "MANAGER" && <Route path="/settings/dnc" element={<DncTab standalone />} />}
           {me.role === "ADMIN" && <Route path="/audit" element={<AuditPage />} />}
+          {me.role === "ADMIN" && <Route path="/spending" element={<SpendingPage />} />}
           {me.role === "ADMIN" && <Route path="/departments" element={<DepartmentsPage />} />}
           <Route path="*" element={<Navigate to="/today" replace />} />
         </Routes>

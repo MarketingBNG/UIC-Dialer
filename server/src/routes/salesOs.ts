@@ -7,6 +7,7 @@ import { audit } from "../audit.js";
 import { applyPatch, saveGroup, storedGroup } from "../adminSettings/index.js";
 import { SALES_OS_SERVER_KEYS, SalesOsSettings, getSalesOsSettings, maskSalesOs } from "../adminSettings/salesOs.js";
 import { SalesOsError } from "../salesos/client.js";
+import { SpendMonth, spendReport, spendView } from "../spend.js";
 import { SALES_OS_SOURCE, SalesOsLoop, readQueues } from "../salesos/sync.js";
 
 /** Settings > Sales OS (ADMIN): the link, a connection test, the sync status and "Sync now". */
@@ -175,6 +176,30 @@ export async function salesOsTokenRoutes(app: FastifyInstance, deps: Deps) {
    * hints). The dialer answers at once and reads Sales OS's board right after, so the lead is on the rep's Today
    * list in well under a second. event "closed" also closes the lead's open "New lead" task here.
    */
+  /** True when the request carries the Sales OS link token (the one Sales OS sends events with). */
+  const salesOsToken = async (req: FastifyRequest) => {
+    const s = await getSalesOsSettings(deps.db);
+    const token = tokenOf(req);
+    return !!token && !!s.webhookTokenHash && timingSafeEqual(Buffer.from(sha256(token)), Buffer.from(s.webhookTokenHash));
+  };
+  const monthOf = (req: FastifyRequest) => {
+    const m = SpendMonth.safeParse((req.query as { month?: unknown }).month);
+    if (!m.success) throw new HttpError(400, "month must be yyyy-mm");
+    return m.data;
+  };
+
+  /**
+   * Read-only, for Sales OS's combined spending view: what UIC spent in a UTC month (src/spend.ts). Same token as the
+   * event webhook; works whether or not the Sales OS link is switched on here.
+   */
+  app.get("/api/integrations/sales-os/spend", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req) => {
+    if (!(await salesOsToken(req))) throw new HttpError(401, "Bad Sales OS token");
+    return spendReport(deps.db, monthOf(req));
+  });
+
+  /** Admin Spending page: the same figures, with a total and the Fireflies plan size. */
+  app.get("/api/spend", admins, async (req) => spendView(deps.db, monthOf(req)));
+
   app.post("/v1/sales-os/events", { bodyLimit: 16 * 1024, config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (req, reply) => {
     const s = await getSalesOsSettings(deps.db);
     const token = tokenOf(req);

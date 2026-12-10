@@ -1,4 +1,4 @@
-import { Activity, Building2, ChevronRight, ClipboardList, PhoneOff, ScrollText, Settings, UserCog, Users, type LucideIcon } from "lucide-react";
+import { Activity, Building2, ChevronRight, ClipboardList, PhoneOff, ReceiptText, ScrollText, Settings, UserCog, Users, type LucideIcon } from "lucide-react";
 import { Link } from "react-router";
 import { Card } from "@/components/ui/card";
 import { useMe } from "../App";
@@ -27,6 +27,7 @@ export function AdminPage() {
       { to: "/departments", label: "Departments", text: "Drag people into departments; heads see only their department.", icon: Building2 },
       { to: "/settings", label: "Settings", text: "Calling, leads & numbers, privacy.", icon: Settings },
       { to: "/audit", label: "Audit log", text: "Who played, downloaded or changed what.", icon: ScrollText },
+      { to: "/spending", label: "Spending", text: "What calls cost each month: Claude by feature, Fireflies minutes.", icon: ReceiptText },
     );
   return (
     <>
