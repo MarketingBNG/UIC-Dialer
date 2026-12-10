@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useLeadOptions } from "../../components/LeadFields";
 import { Button } from "../../components/ui/button";
 import type { CallingGroup } from "./adminApi";
+import { SwitchRow } from "../../ui";
 import { GroupCard, HourSelect, NumberField, SaveBar, rangeError, useDraft, useSaveGroup } from "./common";
 
 /** Calling tab: follow-up quick picks (Tomorrow / Next week / Next month) and the three time slots. */
@@ -72,6 +73,37 @@ function ListHoldForm({ initial }: { initial: CallingGroup }) {
         onChange={(x) => set("listHoldMin", x)}
       />
       <SaveBar dirty={dirty} pending={save.isPending} error={save.error} invalid={invalid} />
+    </form>
+  );
+}
+
+/** Calling tab: whether a connected call's outcome must be picked before the rep moves on. */
+export function OutcomeRequiredSection() {
+  return (
+    <GroupCard group="calling" title="Call outcome">
+      {(data) => <OutcomeRequiredForm initial={data} />}
+    </GroupCard>
+  );
+}
+
+function OutcomeRequiredForm({ initial }: { initial: CallingGroup }) {
+  const { value: v, set, dirty } = useDraft({ outcomeRequired: initial.outcomeRequired });
+  const save = useSaveGroup("calling");
+  return (
+    <form
+      className="mt-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (dirty) save.mutate(v);
+      }}
+    >
+      <SwitchRow
+        label="Outcome required after a connected call"
+        hint="In the phone app and the web dialer: no “Don’t log”, and the outcome prompt can’t be closed until one is picked. Calls that didn’t connect stay optional. Recommended: on."
+        checked={v.outcomeRequired}
+        onChange={(x) => set("outcomeRequired", x)}
+      />
+      <SaveBar dirty={dirty} pending={save.isPending} error={save.error} invalid={null} />
     </form>
   );
 }

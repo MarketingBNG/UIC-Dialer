@@ -73,6 +73,7 @@ export interface CallingGroup {
   recording: RecordingRules;
   flagWaiting: number;
   leadStatusPriority: string[];
+  outcomeRequired: boolean;
 }
 export interface SecurityGroup {
   sessionIdleDays: number;

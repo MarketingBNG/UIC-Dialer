@@ -36,6 +36,8 @@ export const DeviceConfig = z.object({
       minCallSec: z.number().int(),
     })
     .default({ flagNoRecCalls: 5, flagLowRecMinCalls: 10, flagLowRecPct: 50, nagCalls: 3, nagDays: 2, minCallSec: 30 }),
+  /** After a connected call, the outcome must be picked: no "Don't log" and the outcome sheet can't be closed. */
+  outcomeRequired: z.boolean().default(true),
 });
 export type DeviceConfig = z.infer<typeof DeviceConfig>;
 
@@ -64,10 +66,11 @@ export const DEFAULT_DEVICE_CONFIG: DeviceConfig = {
   morningReminderHour: 9,
   headsUpMin: 10,
   recordingCheck: { flagNoRecCalls: 5, flagLowRecMinCalls: 10, flagLowRecPct: 50, nagCalls: 3, nagDays: 2, minCallSec: 30 },
+  outcomeRequired: true,
 };
 
 /** Phone config keys owned by settings.calling: never stored in device_config (getSettings fills them in). */
-export const CALLING_KEYS = ["callbackDefaultHour", "callbackSlotHours", "morningReminderHour", "headsUpMin", "recordingCheck"] as const;
+export const CALLING_KEYS = ["callbackDefaultHour", "callbackSlotHours", "morningReminderHour", "headsUpMin", "recordingCheck", "outcomeRequired"] as const;
 export function withoutCallingKeys<T extends object>(c: T): Omit<T, (typeof CALLING_KEYS)[number]> {
   const out: Record<string, unknown> = { ...(c as Record<string, unknown>) };
   for (const k of CALLING_KEYS) delete out[k];
@@ -135,6 +138,7 @@ export async function getSettings(db: Db) {
       morningReminderHour: calling.morningReminderHour,
       headsUpMin: calling.headsUpMin,
       recordingCheck: calling.recording,
+      outcomeRequired: calling.outcomeRequired,
     },
     latestApp: latestApp.success ? latestApp.data : null,
   };

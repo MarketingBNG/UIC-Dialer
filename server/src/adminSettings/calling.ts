@@ -48,6 +48,9 @@ export const CallingSettings = z.object({
   // Call lists hand out contacts in this Zoho lead status order first ("(no status)" places contacts without one);
   // statuses not listed come after. Empty = off (list order only).
   leadStatusPriority: z.array(z.string().trim().min(1).max(60)).max(30).refine((a) => new Set(a).size === a.length, "A status is listed twice"),
+  // After a connected call from the dialer, the rep must pick an outcome: no "Don't log", and the outcome prompt
+  // can't be closed. Unanswered calls stay optional.
+  outcomeRequired: z.boolean(),
 });
 export type CallingSettings = z.infer<typeof CallingSettings>;
 
@@ -66,6 +69,7 @@ export const DEFAULT_CALLING: CallingSettings = {
   recording: DEFAULT_RECORDING_RULES,
   flagWaiting: 200,
   leadStatusPriority: [],
+  outcomeRequired: true,
 };
 
 export const getCallingSettings = (db: Tx, opts?: GetOpts) =>

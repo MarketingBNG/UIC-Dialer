@@ -132,7 +132,6 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
     val c = appContainer()
     val repo = c.activityRepository
     val scope = rememberCoroutineScope()
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var defs by remember { mutableStateOf(c.outcomeCatalog.outcomes) }
     var selected by remember { mutableStateOf(OutcomeLogic.defaultFor(a.durationS, defs)) }
     LaunchedEffect(Unit) {
@@ -172,6 +171,17 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
     var day by remember { mutableStateOf<java.time.LocalDate?>(null) }
     var time by remember { mutableStateOf(java.time.LocalTime.of(TimeSlot.MORNING.hour(), 0)) }
     LaunchedEffect(leadCfg) { leadCfg?.let { if (day == null) time = java.time.LocalTime.of(TimeSlot.MORNING.hour(it.callbackSlotHours), 0) } }
+    /**
+     * Connected call and the admin requires an outcome (Settings > Calling): no "Don't log", and swipe, Back or a
+     * tap outside don't close the sheet. Unanswered calls and an unknown duration (no call-log permission) stay
+     * optional; so does an empty outcome list, which would leave the rep stuck.
+     */
+    val required = cb.outcomeRequired && (a.durationS ?: 0) > 0 && defs.isNotEmpty()
+    val requiredNow by androidx.compose.runtime.rememberUpdatedState(required)
+    val sheet = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != androidx.compose.material3.SheetValue.Hidden || !requiredNow },
+    )
     val askName = a.contact?.name.isNullOrBlank()
     val askCompany = a.contact?.company.isNullOrBlank()
 
@@ -275,7 +285,9 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
 
     // Swipe, Back or a tap outside only hides the sheet: it used to count as "Don't log" and the outcome was
     // never asked again. The dial stays pending, so the sheet returns the next time the app is opened.
-    ModalBottomSheet(onDismissRequest = onDone, sheetState = sheet) {
+    // When the outcome is required, closing is refused (confirmValueChange above); if a dismiss still gets through,
+    // the sheet is shown again rather than dropped.
+    ModalBottomSheet(onDismissRequest = { if (required) scope.launch { sheet.show() } else onDone() }, sheetState = sheet) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -297,6 +309,9 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             // Post-call: coaching and the next call plan are built by the server a few minutes later (no polling here).
+            if (required) {
+                Text("Pick an outcome to continue.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (aiOn && a.contact != null && (a.durationS ?: 0) > 0) {
                 Text(
                     "Coaching will appear on this contact in a few minutes.",
@@ -420,7 +435,7 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
                     selected = messageAfter, onClick = { messageAfter = !messageAfter; messageTouched = true },
                     label = { Text("Message after saving") }, modifier = Modifier.heightIn(min = 48.dp),
                 )
-                TextButton(onClick = ::skip, modifier = Modifier.heightIn(min = 48.dp)) { Text("Don't log") }
+                if (!required) TextButton(onClick = ::skip, modifier = Modifier.heightIn(min = 48.dp)) { Text("Don't log") }
             }
         }
     }

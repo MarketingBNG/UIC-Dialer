@@ -62,6 +62,8 @@ interface PendingCall {
   listId?: string;
   /** Typed in the call bar during the call; pre-fills the outcome note. */
   note?: string;
+  /** The phone reported the call answered: its outcome is required when Settings > Calling says so. */
+  answered?: boolean;
 }
 export interface CallOptions {
   /** Shown in the do-not-call confirm when the caller already knows it (contact.dnc.reason). */
@@ -141,6 +143,7 @@ export const useDialer = () => {
 };
 
 export function DialerProvider({ children }: { children: ReactNode }) {
+  const me = useMe();
   const [pending, setPending] = useState<PendingCall | null>(loadPending);
   const [asking, setAsking] = useState(false);
   // unverified: the do-not-call check could not be made (timeout, offline, server error).
@@ -237,7 +240,15 @@ export function DialerProvider({ children }: { children: ReactNode }) {
       if (state === "ringing") { foreign = !p || digits(detail?.phone) !== digits(p.phone); return; }
       if (foreign) { if (state === "ended") foreign = false; return; }
       if (!p) return;
-      if (state === "answered") setLive({ state: "on", since: Date.now() });
+      if (state === "answered") {
+        setLive({ state: "on", since: Date.now() });
+        // Kept on the pending call (survives a reload): a connected call's outcome can be required.
+        if (!p.answered) {
+          const q = { ...p, answered: true };
+          savePending(q);
+          setPending(q);
+        }
+      }
       if (state !== "ended") return;
       setLive({ state: "ended", since: Date.now() });
       if (Date.now() - p.at > MIN_CALL_MS) setAsking(true);
@@ -281,9 +292,11 @@ export function DialerProvider({ children }: { children: ReactNode }) {
             <Button onClick={() => setAsking(true)}>
               <ClipboardCheck /> Log outcome
             </Button>
-            <Button variant="ghost" onClick={() => update(null)}>
-              Dismiss
-            </Button>
+            {!(pending.answered && me.outcomeRequired) && (
+              <Button variant="ghost" onClick={() => update(null)}>
+                Dismiss
+              </Button>
+            )}
           </div>
         </div>
       )}
@@ -420,6 +433,8 @@ function OutcomeDialog({
   };
   const prompt = picked ? datePrompt(picked) : null;
   const me = useMe();
+  /** Connected call and Settings > Calling requires an outcome: no "Don't log" / "Later", and the dialog stays open. */
+  const required = !!call.answered && me.outcomeRequired === true && (outcomes.isPending || outcomes.items.length > 0);
   const templates = useQuery({ queryKey: ["templates"], queryFn: () => api<{ items: TemplateDto[] }>("/api/templates"), staleTime: 5 * 60_000, enabled: open });
   /** After saving an outcome with a linked WhatsApp template: the message, ready to open (once a day per number). */
   const [suggest, setSuggest] = useState<{ t: TemplateDto; text: string } | null>(null);
@@ -545,11 +560,13 @@ function OutcomeDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && !save.isPending && onClose()}>
-      <DialogContent>
+    <Dialog open={open} onOpenChange={(o) => !o && !save.isPending && !required && onClose()}>
+      <DialogContent showClose={!required}>
         <DialogHeader>
           <DialogTitle>How did the call to {call.label} go?</DialogTitle>
-          <DialogDescription>One tap logs it. The recording is linked automatically once the phone uploads it.</DialogDescription>
+          <DialogDescription>
+            {required ? "Pick an outcome to continue. " : "One tap logs it. "}The recording is linked automatically once the phone uploads it.
+          </DialogDescription>
         </DialogHeader>
         {/* Note first: the outcome tap saves it along with the outcome. */}
         <div>
@@ -672,14 +689,16 @@ function OutcomeDialog({
           </div>
         )}
         <FormError error={save.isError ? save.error : null} />
-        <DialogFooter>
-          <Button variant="ghost" className="sm:mr-auto" disabled={save.isPending} onClick={onDone}>
-            Don&apos;t log
-          </Button>
-          <Button variant="outline" disabled={save.isPending} onClick={onClose}>
-            Later
-          </Button>
-        </DialogFooter>
+        {!required && (
+          <DialogFooter>
+            <Button variant="ghost" className="sm:mr-auto" disabled={save.isPending} onClick={onDone}>
+              Don&apos;t log
+            </Button>
+            <Button variant="outline" disabled={save.isPending} onClick={onClose}>
+              Later
+            </Button>
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );

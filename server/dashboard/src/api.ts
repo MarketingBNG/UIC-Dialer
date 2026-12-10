@@ -12,6 +12,8 @@ export interface Me {
   team: string | null;
   isHead?: boolean;
   pictureUrl: string | null;
+  /** Settings > Calling: a connected call's outcome must be picked (older servers leave it out: optional). */
+  outcomeRequired?: boolean;
 }
 export interface UserRef {
   id: string;
@@ -260,6 +262,7 @@ export interface DeviceConfig {
   morningReminderHour?: number;
   headsUpMin?: number;
   recordingCheck?: Record<string, number>;
+  outcomeRequired?: boolean;
 }
 /** Admin privacy settings: retentionMonths null = keep audio forever (default). */
 export interface PrivacySettings {

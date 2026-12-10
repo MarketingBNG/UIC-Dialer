@@ -106,6 +106,8 @@ data class DeviceConfig(
     /** Alert this many minutes before a follow-up is due, with the brief (0 = only at the time). */
     val headsUpMin: Int = 10,
     val recordingCheck: RecordingCheckConfig = RecordingCheckConfig(),
+    /** Settings > Calling: after a connected call the outcome must be picked (no "Don't log", sheet can't close). */
+    val outcomeRequired: Boolean = true,
 ) {
     companion object {
         /** "Tomorrow / Next week / Next month" follow-up hour until the server sends one. */

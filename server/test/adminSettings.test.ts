@@ -297,11 +297,15 @@ describe("settings applied", () => {
       callbackSlotHours: { morning: 10, afternoon: 15, evening: 18 },
       morningReminderHour: 9,
       recordingCheck: { flagNoRecCalls: 5, nagCalls: 3, minCallSec: 30 },
+      outcomeRequired: true,
     });
-    await saveCallingSettings(t.db, { ...DEFAULT_CALLING, callbackDefaultHour: 8, morningReminderHour: 7 });
+    expect((await get("/api/me")).json().outcomeRequired).toBe(true);
+    await saveCallingSettings(t.db, { ...DEFAULT_CALLING, callbackDefaultHour: 8, morningReminderHour: 7, outcomeRequired: false });
     const phone = await t.loginDevice(uniqueEmail("asphone"));
     const cfg = await t.app.inject({ method: "GET", url: "/v1/device/config", headers: phone.headers });
-    expect(cfg.json()).toMatchObject({ callbackDefaultHour: 8, morningReminderHour: 7, callbackSlotHours: { morning: 10 } });
+    expect(cfg.json()).toMatchObject({ callbackDefaultHour: 8, morningReminderHour: 7, callbackSlotHours: { morning: 10 }, outcomeRequired: false });
+    // The web dialer reads the same switch.
+    expect((await get("/api/me")).json().outcomeRequired).toBe(false);
     expect((await getSettings(t.db)).deviceConfig).toMatchObject({ callbackDefaultHour: 8, morningReminderHour: 7 });
     // Saving the phone config never stores the calling fields (they belong to settings.calling).
     const r = await put("/api/settings/device-config", { ...old, callbackDefaultHour: 3 });
@@ -314,6 +318,7 @@ describe("settings applied", () => {
     const trimmed = await put("/api/settings/device-config", { ...old, recorderFolders: [" Recordings/Call ", "", "Recordings/Call"] });
     expect(trimmed.json().recorderFolders).toEqual(["Recordings/Call"]);
     await t.db.setting.update({ where: { id: 1 }, data: { deviceConfig: DEFAULT_DEVICE_CONFIG } });
+    await saveCallingSettings(t.db, DEFAULT_CALLING);
   });
 
   it("the alert loop sends nothing while alerts are off and resumes once a channel is set", async () => {
