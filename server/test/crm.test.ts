@@ -421,6 +421,24 @@ describe("CrmSync", () => {
     expect(await waiting.candidates(1_000_000)).not.toContain(call.id);
     await t.db.transcript.update({ where: { callId: call.id }, data: { summary: "done" } });
     expect(await waiting.candidates(1_000_000)).toContain(call.id);
+    // Parked on budget: a transcribed call still waits for it.
+    await t.db.job.update({ where: { id: job.id }, data: { status: "WAITING_BUDGET" } });
+    expect(await sync.candidates(1_000_000)).not.toContain(call.id);
+    await t.db.call.delete({ where: { id: call.id } });
+  });
+
+  it("a dialer call whose transcription waits for budget still goes to Zoho (with its recording link); a queued one waits", async () => {
+    const call = await t.db.call.create({
+      data: {
+        id: randomUUID(), userId, phoneE164: "+919833300011", direction: "OUTGOING", startedAt: new Date(Date.now() - 30 * 60_000),
+        durationS: 60, status: "UPLOADED", via: "APP", originalSha256: sha256(randomBytes(8)), filePath: `rec/${randomUUID()}.m4a`,
+      },
+    });
+    const job = await t.db.job.create({ data: { callId: call.id, kind: "transcribe", status: "WAITING_BUDGET" } });
+    expect(await sync.candidates(1_000_000)).toContain(call.id);
+    await t.db.job.update({ where: { id: job.id }, data: { status: "QUEUED" } });
+    expect(await sync.candidates(1_000_000)).not.toContain(call.id);
+    await t.db.call.delete({ where: { id: call.id } });
   });
 
   it("re-syncs when the transcript changes after a sync", async () => {

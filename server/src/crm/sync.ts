@@ -311,9 +311,14 @@ export class CrmSync {
       AND NOT EXISTS (
         SELECT 1 FROM "jobs" j WHERE j."call_id" = c."id"
           AND j."kind" IN ('transcribe', 'translate', 'summarize')
-          AND j."status" IN ('QUEUED', 'RUNNING', 'WAITING_BUDGET'))
+          AND j."status" IN ('QUEUED', 'RUNNING'))
       AND ((
         c."status" = 'TRANSCRIBED' AND t."call_id" IS NOT NULL
+        -- A transcribed call waits for a translation / summary parked on budget, as before. A dialer call (below)
+        -- doesn't: a job waiting for budget can wait days, and its Zoho Call (and recording link) shouldn't.
+        AND NOT EXISTS (
+          SELECT 1 FROM "jobs" j WHERE j."call_id" = c."id"
+            AND j."kind" IN ('transcribe', 'translate', 'summarize') AND j."status" = 'WAITING_BUDGET')
         -- Tagged (voicemail / no talk) calls never get a summary: don't wait for one.
         AND (${!this.cur.summarizeEnabled} OR t."summary" IS NOT NULL OR t."tag" IS NOT NULL OR t."updated_at" <= ${summaryCutoff} OR c."crm_queued_at" IS NOT NULL)
         AND (
