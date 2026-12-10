@@ -33,7 +33,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Progress } from "@/components/ui/progress";
 import { CardSkeleton, ContactStatusBadge, EmptyState, ErrorBox, FormError, Hint, PageHeader, Pill } from "../ui";
-import { progressText } from "./Lists";
+import { listErrorText, progressText, useReopenAt } from "./Lists";
 import { DayView } from "../components/DayView";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
@@ -368,6 +368,7 @@ function ListNext({ list, onFinished }: { list: MyList; onFinished: () => void }
     refetchOnWindowFocus: false,
     retry: false,
   });
+  useReopenAt(next.error, () => void next.refetch());
   const skip = useMutation({
     mutationFn: (itemId: string) => api<NextResponse>(`/api/my/call-list-items/${itemId}/skip`, { method: "POST", body: {} }),
     onSuccess: (r) => {
@@ -398,12 +399,7 @@ function ListNext({ list, onFinished }: { list: MyList; onFinished: () => void }
     );
   if (next.isError) {
     const e = next.error;
-    const msg =
-      e instanceof ApiError && e.code === "LIST_PAUSED"
-        ? "This list is paused by your admin."
-        : e instanceof ApiError && e.code === "NOT_ASSIGNED"
-          ? "You're not assigned to this list."
-          : null;
+    const msg = listErrorText(e);
     return (
       <NextCard aside={aside}>
         {msg ? <p className="mt-3 text-sm text-muted-foreground">{msg}</p> : <ErrorBox error={e} onRetry={() => void next.refetch()} />}

@@ -679,6 +679,24 @@ export interface ListSummary {
   createdAt: string;
   progress: ListProgress;
   results: ListResult[];
+  slots?: PoolSlot[];
+  feed?: "CNR" | null;
+  maxTries?: number | null;
+  retryGapHours?: number | null;
+  /** Outside its calling hours: when it opens next. */
+  opensAt?: string | null;
+}
+/** Calling hours, India time: days 1..7 = Monday..Sunday, "HH:MM". */
+export interface PoolSlot {
+  days: number[];
+  start: string;
+  end: string;
+}
+export interface PoolSettings {
+  slots: PoolSlot[];
+  feed: "CNR" | null;
+  maxTries: number | null;
+  retryGapHours: number | null;
 }
 export interface ContactFilter {
   q?: string;
@@ -695,6 +713,10 @@ export interface CreateList {
   assigneeIds: string[];
   contactIds?: string[];
   filter?: ContactFilter;
+  slots?: PoolSlot[];
+  feed?: "CNR" | null;
+  maxTries?: number | null;
+  retryGapHours?: number | null;
 }
 export interface AddItemsResult {
   added: number;

@@ -16,6 +16,7 @@ import {
   type ListProgress,
   type ListResult,
   type ListSummary,
+  type PoolSettings,
   type MyList,
   type NextResponse,
   type ScriptDto,
@@ -24,6 +25,7 @@ import {
 import { useMe } from "../App";
 import { CsvImportView, listableCount, useCsvImport } from "../components/CsvImport";
 import { OutcomeChip } from "../components/Outcomes";
+import { EMPTY_POOL, PoolFields, poolError, slotsText } from "../components/PoolFields";
 import { UserMultiSelect, useAssignableUsers } from "../components/UserPicker";
 import { useDialer } from "../dialer";
 import { ago, CONTACT_STATUS_LABEL, DIRECTION_LABEL, formatDuration, formatShortWhen, personName } from "../format";
@@ -149,8 +151,13 @@ function MyLists({ alwaysShow }: { alwaysShow: boolean }) {
                   {l.createdBy ? `Assigned by ${personName(l.createdBy)}` : "Call list"}
                   {l.script ? ` · script: ${l.script.name}` : ""}
                 </div>
+                {!!l.slots?.length && <div className="text-xs text-muted-foreground">Calling hours: {slotsText(l.slots)}</div>}
               </div>
-              {l.state !== "ACTIVE" && <Badge variant={STATE_TONE[l.state]}>{STATE_LABEL[l.state]}</Badge>}
+              {l.state !== "ACTIVE" ? (
+                <Badge variant={STATE_TONE[l.state]}>{STATE_LABEL[l.state]}</Badge>
+              ) : l.opensAt ? (
+                <Badge variant="gray">Closed · {opensLabel(l.opensAt)}</Badge>
+              ) : null}
             </div>
             <ProgressBar p={l.progress} />
             <ResultChips results={l.results} />
@@ -243,7 +250,7 @@ function ManagedLists() {
   );
 }
 
-type Source = "filter" | "ids" | "csv";
+type Source = "filter" | "ids" | "csv" | "empty";
 
 function filterText(f: ContactFilter) {
   const parts = [
@@ -267,13 +274,15 @@ export function NewListDialog({ initial, onClose, onCreated }: { initial: NewLis
   const [name, setName] = useState("");
   const [scriptId, setScriptId] = useState("");
   const [assignees, setAssignees] = useState<string[]>([]);
+  const [pool, setPool] = useState<PoolSettings>(EMPTY_POOL);
   const csv = useCsvImport();
   const filter = initial.filter ?? {};
 
   const create = useMutation({
     mutationFn: async () => {
-      const body: CreateList = { name: name.trim(), scriptId: scriptId || null, assigneeIds: assignees };
-      if (source === "ids") body.contactIds = initial.contactIds ?? [];
+      const body: CreateList = { name: name.trim(), scriptId: scriptId || null, assigneeIds: assignees, ...pool };
+      if (source === "empty") body.contactIds = [];
+      else if (source === "ids") body.contactIds = initial.contactIds ?? [];
       else if (source === "filter") body.filter = filter;
       else {
         // Import once: if the list create below fails, a retry reuses this import instead of running it again.
@@ -289,8 +298,9 @@ export function NewListDialog({ initial, onClose, onCreated }: { initial: NewLis
       onCreated(r.id);
     },
   });
-  const sourceOk = source === "ids" ? !!initial.contactIds?.length : source === "filter" ? true : !!csv.preview.data && listableCount(csv.preview.data) > 0;
-  const ok = !!name.trim() && assignees.length > 0 && sourceOk && !csv.preview.isPending;
+  const sourceOk =
+    source === "empty" ? pool.feed === "CNR" : source === "ids" ? !!initial.contactIds?.length : source === "filter" ? true : !!csv.preview.data && listableCount(csv.preview.data) > 0;
+  const ok = !!name.trim() && assignees.length > 0 && sourceOk && !csv.preview.isPending && !poolError(pool);
 
   const radio = (v: Source, label: string, disabled = false) => (
     <div
@@ -323,6 +333,7 @@ export function NewListDialog({ initial, onClose, onCreated }: { initial: NewLis
           {initial.filter && radio("filter", `Contacts filter: ${filterText(filter)}`)}
           {radio("ids", initial.contactIds?.length ? `${initial.contactIds.length} selected contacts` : "Selected contacts (pick them on the Contacts page)", !initial.contactIds?.length)}
           {radio("csv", "Upload a CSV")}
+          {radio("empty", "None yet: filled with not-answered calls (switch it on below)")}
           </RadioGroup>
         </fieldset>
         {source === "csv" && <CsvImportView state={csv} />}
@@ -346,6 +357,8 @@ export function NewListDialog({ initial, onClose, onCreated }: { initial: NewLis
               ))}
           </NativeSelect>
         </div>
+        <PoolFields value={pool} onChange={setPool} />
+        {poolError(pool) && <p className="text-sm text-warning-text">{poolError(pool)}</p>}
         <FormError error={create.error ?? csv.run.error} />
       </div>
       <DialogFooter>
@@ -606,10 +619,16 @@ function EditListDialog({ list, onClose, onSaved }: { list: ListSummary; onClose
   const [name, setName] = useState(list.name);
   const [scriptId, setScriptId] = useState(list.script?.id ?? "");
   const [assignees, setAssignees] = useState(list.assignees.map((a) => a.id));
+  const [pool, setPool] = useState<PoolSettings>({
+    slots: list.slots ?? [],
+    feed: list.feed ?? null,
+    maxTries: list.maxTries ?? null,
+    retryGapHours: list.retryGapHours ?? null,
+  });
   // Keep current assignees selectable even when outside the picker's scope.
   const pickable = [...users.items, ...list.assignees.filter((a) => !users.items.some((u) => u.id === a.id)).map((a) => ({ ...a, role: "AGENT" as const, team: null, active: true, excludedNumbers: [], lastLoginAt: null, createdAt: "" }))];
   const save = useMutation({
-    mutationFn: () => api(`/api/call-lists/${list.id}`, { method: "PATCH", body: { name: name.trim(), scriptId: scriptId || null, assigneeIds: assignees } }),
+    mutationFn: () => api(`/api/call-lists/${list.id}`, { method: "PATCH", body: { name: name.trim(), scriptId: scriptId || null, assigneeIds: assignees, ...pool } }),
     onSuccess: () => {
       onSaved();
       onClose();
@@ -642,13 +661,15 @@ function EditListDialog({ list, onClose, onSaved }: { list: ListSummary; onClose
             ))}
           </NativeSelect>
         </div>
+        <PoolFields value={pool} onChange={setPool} />
+        {poolError(pool) && <p className="text-sm text-warning-text">{poolError(pool)}</p>}
         <FormError error={save.error} />
       </div>
       <DialogFooter>
         <Button variant="outline" disabled={save.isPending} onClick={onClose}>
           Cancel
         </Button>
-        <Button disabled={!name.trim() || !assignees.length || save.isPending} onClick={() => save.mutate()}>
+        <Button disabled={!name.trim() || !assignees.length || !!poolError(pool) || save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? "Saving…" : "Save changes"}
         </Button>
       </DialogFooter>
@@ -683,6 +704,7 @@ export function ListSessionPage() {
     refetchOnWindowFocus: false,
     retry: false,
   });
+  useReopenAt(next.error, () => void next.refetch());
   const skip = useMutation({
     mutationFn: (itemId: string) => api<NextResponse>(`/api/my/call-list-items/${itemId}/skip`, { method: "POST", body: {} }),
     onSuccess: (r) => {
@@ -755,12 +777,7 @@ export function ListSessionPage() {
   );
   if (next.isError) {
     const e = next.error;
-    const msg =
-      e instanceof ApiError && e.code === "LIST_PAUSED"
-        ? "This list is paused by your admin."
-        : e instanceof ApiError && e.code === "NOT_ASSIGNED"
-          ? "You're not assigned to this list."
-          : null;
+    const msg = listErrorText(e);
     return (
       <>
         {header}
@@ -941,4 +958,37 @@ function ScriptPanel({ script }: { script: ScriptDto | null }) {
     </aside>
     </Card>
   );
+}
+
+/** "Opens at 15:00" / "Opens Tue 11:00", India time. */
+export function opensLabel(iso: string): string {
+  const d = new Date(iso);
+  const fmt = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", ...o }).format(d);
+  const day = (x: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(x);
+  const hm = fmt({ hour: "2-digit", minute: "2-digit", hour12: false });
+  return day(d) === day(new Date()) ? `Opens at ${hm}` : `Opens ${fmt({ weekday: "short" })} ${hm}`;
+}
+
+/** The message for a list that can't hand out a number right now, or null for other errors. */
+export function listErrorText(e: unknown): string | null {
+  if (!(e instanceof ApiError)) return null;
+  if (e.code === "LIST_CLOSED") {
+    const at = typeof e.body?.opensAt === "string" ? e.body.opensAt : null;
+    return at ? `Outside this list's calling hours. ${opensLabel(at)}.` : "Outside this list's calling hours.";
+  }
+  if (e.code === "LIST_PAUSED") return "This list is paused by your admin.";
+  if (e.code === "NOT_ASSIGNED") return "You're not assigned to this list.";
+  return null;
+}
+
+/** A closed list is asked again when it opens. */
+export function useReopenAt(e: unknown, refetch: () => void) {
+  const at = e instanceof ApiError && e.code === "LIST_CLOSED" && typeof e.body?.opensAt === "string" ? e.body.opensAt : null;
+  useEffect(() => {
+    if (!at) return;
+    const ms = Math.max(1000, Date.parse(at) - Date.now() + 2000);
+    if (ms > 24 * 3600_000) return;
+    const t = setTimeout(refetch, ms);
+    return () => clearTimeout(t);
+  }, [at, refetch]);
 }
