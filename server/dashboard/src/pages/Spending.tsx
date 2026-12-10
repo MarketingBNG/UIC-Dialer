@@ -35,7 +35,9 @@ const FEATURE: Record<string, string> = {
 
 /** UTC month (yyyy-mm), the way the server counts spend. */
 const thisMonth = () => new Date().toISOString().slice(0, 7);
-const usd = (n: number) => `$${n.toFixed(n < 10 ? 2 : 0)}`;
+/** Every cent shows; an amount under a cent shows to a hundredth of a cent, so even the first tiny spend is visible. */
+const usd = (n: number) =>
+  `$${n.toLocaleString("en-US", n > 0 && n < 0.01 ? { minimumFractionDigits: 4, maximumFractionDigits: 4 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 /**
  * Admin: what UIC spent in a month (Claude per feature, Fireflies minutes against the plan). Figures only: nothing
@@ -45,7 +47,14 @@ const usd = (n: number) => `$${n.toFixed(n < 10 ? 2 : 0)}`;
 export function SpendingPage() {
   const [month, setMonth] = useState(thisMonth);
   const valid = /^\d{4}-\d{2}$/.test(month);
-  const q = useQuery({ queryKey: ["spend", month], queryFn: () => api<SpendView>(`/api/spend?month=${month}`), enabled: valid });
+  // Live: the page refetches on every "a job finished" push from the server (each paid job records its cost then),
+  // and every 10 s as a backstop while the current month is open.
+  const q = useQuery({
+    queryKey: ["spend", month],
+    queryFn: () => api<SpendView>(`/api/spend?month=${month}`),
+    enabled: valid,
+    refetchInterval: month === thisMonth() ? 10_000 : false,
+  });
   const d = q.data;
   return (
     <>
@@ -100,6 +109,9 @@ export function SpendingPage() {
               </TableRow>
             </TableBody>
           </Table>
+          <p className="px-4 py-2 text-xs text-muted-foreground" aria-live="polite">
+            {month === thisMonth() ? "Live" : "Final"} · updated {new Date(d.updatedAt).toLocaleTimeString()}
+          </p>
         </Card>
       )}
     </>
