@@ -15,6 +15,8 @@ export interface AiGroup {
   translate: boolean;
   /** Summaries and coaching only when someone clicks "Summarise" / "Score this call". */
   onDemand: boolean;
+  /** Older (backlog / import) calls are transcribed automatically; off: only on a tap. */
+  backlogAuto: boolean;
   models: AiModels;
   transcribeLanguage: string | null;
   skipShortSeconds: number;

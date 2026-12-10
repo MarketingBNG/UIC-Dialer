@@ -18,6 +18,11 @@ data class StatusText(val label: String, val tone: StatusTone, val explanation: 
  * (server/dashboard/src/callStatus.ts). Red is only for things someone must act on.
  */
 object CallStatusText {
+    /** Server skip reason of an older call that is transcribed only on a tap (Settings > AI). */
+    const val ON_TAP = "ON_TAP"
+    val HELD = StatusText("Tap to transcribe", StatusTone.INFO,
+        "Older calls are transcribed only when someone taps Transcribe (saves transcription minutes).")
+
     /** Transcript state of a call. [mine] = the viewer owns the phone that made it. */
     fun of(s: CallStatus, mine: Boolean = true): StatusText = when (s) {
         CallStatus.PENDING_UPLOAD -> StatusText(if (mine) "Waiting to upload" else "Waiting for phone", StatusTone.NEUTRAL,
@@ -37,7 +42,8 @@ object CallStatusText {
      * A list row: a call-log-only call (NO_RECORDING) says what happened instead (Missed, Rejected, Blocked,
      * Voicemail, No answer). Same words as the dashboard's callRowStatusText.
      */
-    fun of(s: CallStatus, logType: String?, direction: Direction?, durationS: Int?): StatusText {
+    fun of(s: CallStatus, logType: String?, direction: Direction?, durationS: Int?, skipReason: String? = null): StatusText {
+        if (skipReason == ON_TAP && s != CallStatus.TRANSCRIBED) return HELD
         if (s != CallStatus.NO_RECORDING) return of(s)
         return result(logType, direction, durationS) ?: of(s)
     }

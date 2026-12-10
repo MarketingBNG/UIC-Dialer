@@ -7,6 +7,7 @@ import { applyPatch, saveGroup, storedGroup, type SettingsGroup } from "../admin
 import { AiSettings, MODEL_CHOICES, TRANSCRIBE_LANGUAGES, getAiSettings } from "../adminSettings/ai.js";
 import { AlertSettings, getAlertSettings, maskAlerts } from "../adminSettings/alerts.js";
 import { CrmSettings, getCrmSettings } from "../adminSettings/crm.js";
+import { holdBacklogTranscribeJobs, releaseHeldBacklog } from "../calls/junk.js";
 import { CallingSettings, CallingSettingsSave, getCallingSettings } from "../adminSettings/calling.js";
 import { SecuritySettings, SecuritySettingsSave, getSecuritySettings, securityInfo } from "../adminSettings/security.js";
 import { DataSettings, getDataSettings } from "../adminSettings/data.js";
@@ -70,9 +71,13 @@ export async function adminSettingsRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/api/settings/ai", admins, async () => aiView(await getAiSettings(deps.db, deps.config, fresh)));
   app.put("/api/settings/ai", admins, async (req) => {
     const patch = readPatch(req.body, AiSettings.shape);
-    const next = check(AiSettings, applyPatch(await getAiSettings(deps.db, deps.config, fresh), patch));
+    const before = await getAiSettings(deps.db, deps.config, fresh);
+    const next = check(AiSettings, applyPatch(before, patch));
     await savePatch(deps, "ai", patch, next);
     await audit(deps, req, "SETTINGS_CHANGE", { ai: patch });
+    // Older calls: switched on, the held ones go back in line; switched off, the waiting ones are held now.
+    if (next.backlogAuto && !before.backlogAuto) req.log.info({ released: await releaseHeldBacklog(deps.db) }, "older calls back in line");
+    if (!next.backlogAuto && before.backlogAuto) req.log.info({ held: await holdBacklogTranscribeJobs(deps.db) }, "older calls held for a tap");
     return aiView(next);
   });
 

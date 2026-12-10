@@ -2,7 +2,7 @@ import type { Db } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { claudeCostUsd } from "../translation/cost.js";
 import { dncExistsSql } from "../activity/dnc.js";
-import { classifyTranscript } from "../calls/junk.js";
+import { ON_TAP, classifyTranscript } from "../calls/junk.js";
 import { getGateSettings } from "../adminSettings/ai.js";
 import { ON_CLICK_PRIORITY } from "../fireflies/waiting.js";
 
@@ -558,7 +558,7 @@ export async function completeScore(db: Db, jobId: string, workerId: string, res
   });
 }
 
-export type AiKind = "summary" | "score";
+export type AiKind = "summary" | "score" | "transcript";
 /**
  * done: already made (nothing paid). working: being made, or the call is being transcribed first.
  * Not possible: `reason` says why in plain words (no talk on the call, no recording, ...).
@@ -584,7 +584,7 @@ export async function requestAi(db: Db, callId: string, kind: AiKind, opts: { tr
       },
     });
     if (!call) return { state: "unavailable", reason: "Call not found." };
-    if (kind === "summary" ? call.transcript?.summary : call.score) return { state: "done" };
+    if (kind === "transcript" ? call.transcript : kind === "summary" ? call.transcript?.summary : call.score) return { state: "done" };
     const jobKind = kind === "summary" ? "summarize" : "score";
     const open = (k: string) => tx.job.findFirst({ where: { callId, kind: k, status: { in: [...OPEN_JOB] } }, orderBy: { createdAt: "desc" }, select: { id: true, status: true } });
     const t = call.transcript;
@@ -592,11 +592,18 @@ export async function requestAi(db: Db, callId: string, kind: AiKind, opts: { tr
       if (t.tag || !(t.textEn ?? t.text ?? "").trim()) return { state: "unavailable", reason: "No conversation on this call (voicemail, ringing or silence)." };
     } else {
       if (call.status === "NO_RECORDING") return { state: "unavailable", reason: "No recording for this call." };
-      if (call.skipReason) return { state: "unavailable", reason: "Too short or didn't connect, so it wasn't transcribed." };
+      // ON_TAP: an older call waiting for exactly this tap (Settings > AI); any other reason is a junk call.
+      if (call.skipReason && call.skipReason !== ON_TAP) return { state: "unavailable", reason: "Too short or didn't connect, so it wasn't transcribed." };
       if (!call.filePath || call.audioDeletedAt) return { state: "unavailable", reason: "The recording isn't on the server." };
     }
     const at = new Date();
-    await tx.call.update({ where: { id: callId }, data: kind === "summary" ? { summaryRequestedAt: at } : { scoreRequestedAt: at } });
+    await tx.call.update({
+      where: { id: callId },
+      data: {
+        ...(kind === "summary" ? { summaryRequestedAt: at } : kind === "score" ? { scoreRequestedAt: at } : {}),
+        ...(call.skipReason === ON_TAP ? { skipReason: null } : {}),
+      },
+    });
     const front = { status: "QUEUED" as const, priority: ON_CLICK_PRIORITY, runAfter: at };
     if (!t) {
       // Transcribe first, at the front of the queue; the summary / score is queued when the transcript is saved.
@@ -612,6 +619,7 @@ export async function requestAi(db: Db, callId: string, kind: AiKind, opts: { tr
       }
       return { state: "working" };
     }
+    if (kind === "transcript") return { state: "done" };
     // An English version on its way: the summary / score reads it, so it is queued after the translation.
     const tr = opts.translate && !t.textEn ? await open("translate") : null;
     if (tr) {

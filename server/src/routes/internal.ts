@@ -10,7 +10,7 @@ import { briefContext } from "../ai/brief.js";
 import { requireWorker } from "../auth/guards.js";
 import { HttpError, type Deps } from "../context.js";
 import { CompressQuery, storeCompressedAudio } from "../calls/compress.js";
-import { skipJunkTranscribeJobs } from "../calls/junk.js";
+import { holdBacklogTranscribeJobs, skipJunkTranscribeJobs } from "../calls/junk.js";
 import { ALLOWED_AUDIO_MIME } from "../storage/local.js";
 import {
   BRIEF_ITEM_KINDS,
@@ -129,7 +129,11 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
     if (kinds.length > 0) {
       // Junk known without audio (missed / too short) is never sent to the transcriber. Checked here, not at upload:
       // the call-log entry (type, duration) often arrives after the recording.
-      if (kinds.includes("transcribe")) await skipJunkTranscribeJobs(deps.db, Math.max(limit * 4, 20));
+      if (kinds.includes("transcribe")) {
+        await skipJunkTranscribeJobs(deps.db, Math.max(limit * 4, 20));
+        // Older calls wait for a tap (Settings > AI): parked here so none reaches Fireflies.
+        if (!(await getAiSettings(deps.db, deps.config)).backlogAuto) await holdBacklogTranscribeJobs(deps.db, Math.max(limit * 4, 20));
+      }
       jobs = await claimJobs(deps.db, workerId, limit, kinds);
     }
     if (jobs.length === 0) return { jobs: [] };

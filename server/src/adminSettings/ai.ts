@@ -37,6 +37,9 @@ export const AiSettings = z.object({
   // AI on click: summaries and coaching scores are made only when someone clicks "Summarise" / "Score this call"
   // (saves Claude credits). Off: made automatically after every call, as before. Next call plans follow them.
   onDemand: z.boolean(),
+  // Older calls (backlog / import, not new calls) are transcribed automatically. Off: only when someone taps
+  // Transcribe on the call; until then they use no Fireflies minutes and no translation (src/calls/junk.ts holdBacklog).
+  backlogAuto: z.boolean(),
   models: AiModels,
   transcribeLanguage: z.enum(TRANSCRIBE_LANGUAGES).nullable(),
   // Transcription gate (src/calls/junk.ts). Recordings shorter than this (with a small file) are not transcribed; 0 = off.
@@ -48,7 +51,7 @@ export const AiSettings = z.object({
 });
 export type AiSettings = z.infer<typeof AiSettings>;
 
-type AiEnv = Pick<Config, "SUMMARIZE_ENABLED" | "SCORE_ENABLED" | "BRIEFS_ENABLED" | "TRANSLATE_ENABLED"> & Partial<Pick<Config, "AI_ON_DEMAND">>;
+type AiEnv = Pick<Config, "SUMMARIZE_ENABLED" | "SCORE_ENABLED" | "BRIEFS_ENABLED" | "TRANSLATE_ENABLED"> & Partial<Pick<Config, "AI_ON_DEMAND" | "AI_BACKLOG_AUTO">>;
 
 /** Today's behaviour: the env switches, the worker's default models, auto-detected language. */
 export const defaultsAi = (env: AiEnv): AiSettings => ({
@@ -57,6 +60,7 @@ export const defaultsAi = (env: AiEnv): AiSettings => ({
   briefs: env.BRIEFS_ENABLED,
   translate: env.TRANSLATE_ENABLED,
   onDemand: env.AI_ON_DEMAND ?? true,
+  backlogAuto: env.AI_BACKLOG_AUTO ?? false,
   models: { ...DEFAULT_MODELS },
   transcribeLanguage: null,
   ...DEFAULT_GATE,

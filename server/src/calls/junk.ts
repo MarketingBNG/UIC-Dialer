@@ -5,6 +5,7 @@
  */
 import type { Db } from "../db.js";
 import { ESTIMATE_BYTES_PER_S } from "../fireflies/budget.js";
+import { ON_CLICK_PRIORITY } from "../fireflies/waiting.js";
 import { DEFAULT_GATE, type GateSettings, getGateSettings } from "../adminSettings/ai.js";
 
 /** Default skip threshold (Settings > AI > Transcription gate wins): calls under 8 s are mostly junk. */
@@ -245,4 +246,56 @@ export async function backfillJunk(
   await db.alertState.createMany({ data: [{ key: JUNK_BACKFILL_KEY, resolvedAt: new Date() }], skipDuplicates: true });
   log(`junk calls backfill: tagged ${JSON.stringify(tagged)}, ${skipped.jobs} transcribe jobs skipped (~${skipped.minutes} min)`);
   return { tagged, skippedJobs: skipped.jobs, minutesSaved: skipped.minutes };
+}
+
+// ---- Older calls only on tap (Settings > AI > backlogAuto off) ------------------------------------------------
+
+/** skip_reason of an older (backlog / import) call waiting for someone to tap Transcribe. */
+export const ON_TAP = "ON_TAP";
+
+/**
+ * Parks open transcribe jobs of older calls (source not LIVE) that nobody tapped (priority below ON_CLICK_PRIORITY):
+ * the job is finished as "skipped: ON_TAP" (kept, so a tap revives it) and the call gets skip_reason ON_TAP. Same
+ * shape as skipJunkTranscribeJobs: no Fireflies minutes, no translation. Never touches a call already sent to Fireflies.
+ * `limit`: only the next `limit` claimable jobs (claim path); without it, all of them (startup).
+ */
+export async function holdBacklogTranscribeJobs(db: Db, limit?: number): Promise<{ jobs: number; minutes: number }> {
+  const rows = await db.$queryRawUnsafe<{ n: bigint; minutes: bigint | null }[]>(
+    `WITH cand AS (
+       SELECT j."id", j."call_id",
+              greatest(1, ceil(coalesce(nullif(c."duration_s", 0), c."file_size" / ${ESTIMATE_BYTES_PER_S}.0) / 60.0))::int AS "minutes"
+       FROM "jobs" j JOIN "calls" c ON c."id" = j."call_id"
+       WHERE j."kind" = 'transcribe' AND j."status" IN ('QUEUED', 'WAITING_BUDGET')
+         AND c."source" <> 'LIVE' AND j."priority" < ${ON_CLICK_PRIORITY}
+         ${limit ? `AND j."run_after" <= now()` : ""}
+         AND NOT EXISTS (SELECT 1 FROM "fireflies_reservations" r WHERE r."call_id" = c."id" AND r."status" <> 'RELEASED')
+       ${limit ? `ORDER BY j."priority" DESC, j."created_at" ASC LIMIT ${Math.floor(limit)}` : ""}
+     ), held AS (
+       UPDATE "jobs" SET "status" = 'FAILED', "last_error" = '${SKIPPED_PREFIX}${ON_TAP}',
+         "locked_at" = NULL, "locked_by" = NULL, "external_ref" = NULL, "finished_at" = now(), "updated_at" = now()
+       FROM cand
+       WHERE "jobs"."id" = cand."id" AND "jobs"."status" IN ('QUEUED', 'WAITING_BUDGET')
+       RETURNING cand."call_id", cand."minutes"
+     ), calls_done AS (
+       UPDATE "calls" SET "skip_reason" = '${ON_TAP}', "status" = 'UPLOADED', "updated_at" = now()
+       FROM held WHERE "calls"."id" = held."call_id"
+       RETURNING 1
+     )
+     SELECT count(*) AS "n", sum("minutes") AS "minutes" FROM held`,
+  );
+  return { jobs: Number(rows[0]?.n ?? 0), minutes: Number(rows[0]?.minutes ?? 0) };
+}
+
+/** Settings > AI > backlogAuto turned on: every held older call goes back in line (normal backlog priority). */
+export async function releaseHeldBacklog(db: Db): Promise<number> {
+  return db.$transaction(async (tx) => {
+    const n = await tx.$executeRaw`
+      UPDATE "jobs" j SET "status" = 'QUEUED', "last_error" = NULL, "attempts" = 0, "run_after" = now(),
+        "finished_at" = NULL, "updated_at" = now()
+      FROM "calls" c
+      WHERE c."id" = j."call_id" AND c."skip_reason" = ${ON_TAP}
+        AND j."kind" = 'transcribe' AND j."status" = 'FAILED' AND j."last_error" = ${SKIPPED_PREFIX + ON_TAP}`;
+    await tx.$executeRaw`UPDATE "calls" SET "skip_reason" = NULL, "updated_at" = now() WHERE "skip_reason" = ${ON_TAP}`;
+    return n;
+  });
 }

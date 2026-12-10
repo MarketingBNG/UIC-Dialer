@@ -411,15 +411,16 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /**
-   * AI on click: "Summarise" / "Score this call" for a call this user may see. Pays only when nothing is made or on
+   * AI on click: "Summarise" / "Score this call" / "Transcribe" (an older call held for a tap) for a call this user may see. Pays only when nothing is made or on
    * its way; a call without a transcript is transcribed first (moved to the front of the queue).
    */
-  for (const [path, kind] of [["summarize", "summary"], ["score", "score"]] as const) {
+  for (const [path, kind] of [["summarize", "summary"], ["score", "score"], ["transcribe", "transcript"]] as const) {
     app.post(`/api/calls/:id/${path}`, anyone, async (req) => {
       const call = await deps.db.call.findFirst({ where: { AND: [{ id: idParam(req) }, callScope(currentUser(req))] }, select: { id: true } });
       if (!call) throw new HttpError(404, "Not found");
       const ai = await getAiSettings(deps.db, deps.config);
-      if (kind === "summary" ? !ai.summarize : !ai.coaching) throw new HttpError(409, kind === "summary" ? "Summaries are off in Settings > AI." : "Coaching is off in Settings > AI.");
+      if (kind === "summary" && !ai.summarize) throw new HttpError(409, "Summaries are off in Settings > AI.");
+      if (kind === "score" && !ai.coaching) throw new HttpError(409, "Coaching is off in Settings > AI.");
       const r = await requestAi(deps.db, call.id, kind, { translate: ai.translate });
       req.log.info({ callId: call.id, kind, state: r.state, by: currentUser(req).id }, "AI on click");
       return r;

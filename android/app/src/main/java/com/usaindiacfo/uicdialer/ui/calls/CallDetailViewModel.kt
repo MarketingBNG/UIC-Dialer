@@ -97,6 +97,34 @@ class CallDetailViewModel(private val c: AppContainer, private val id: String) :
         }
     }
 
+    /** "Transcribe" on an older call held for a tap: starts it ahead of the queue; the screen re-reads until done. */
+    fun transcribe() {
+        if (_state.value.asking != null) return
+        viewModelScope.launch {
+            _state.update { it.copy(asking = false, aiNote = null, aiNoteScore = false) }
+            try {
+                val r = c.apiClient.requestTranscript(id)
+                _state.update { it.copy(asking = null, aiNote = r.reason.takeIf { r.state == "unavailable" }) }
+                reload()
+                watchTranscript()
+            } catch (e: IOException) {
+                _state.update { it.copy(asking = null, aiNote = e.message ?: "Couldn't ask. Try again.") }
+            }
+        }
+    }
+
+    /** Re-reads the call every few seconds until its transcript is there (up to ~10 minutes). */
+    private fun watchTranscript() {
+        if (watching?.isActive == true) return
+        watching = viewModelScope.launch {
+            repeat(AI_POLLS) {
+                kotlinx.coroutines.delay(AI_POLL_MS)
+                reload()
+                if (_state.value.call?.transcript != null && !_state.value.call?.ai.working()) return@launch
+            }
+        }
+    }
+
     private var watching: kotlinx.coroutines.Job? = null
 
     /** While a clicked summary / score is on its way, re-reads the call every few seconds (stops after ~10 minutes). */

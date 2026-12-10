@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { holdBacklogTranscribeJobs } from "../src/calls/junk.js";
 import { setupTestApp, sha256, uniqueEmail } from "./helpers.js";
 
 // AI on click (Settings > AI): summaries and scores are made only when someone asks.
@@ -8,7 +9,7 @@ let userId: string;
 let email: string;
 
 beforeAll(async () => {
-  t = await setupTestApp({ SUMMARIZE_ENABLED: "true", SCORE_ENABLED: "true", BRIEFS_ENABLED: "true", TRANSLATE_ENABLED: "false", AI_ON_DEMAND: "true" });
+  t = await setupTestApp({ SUMMARIZE_ENABLED: "true", SCORE_ENABLED: "true", BRIEFS_ENABLED: "true", TRANSLATE_ENABLED: "false", AI_ON_DEMAND: "true", AI_BACKLOG_AUTO: "false" });
   email = uniqueEmail("click");
   userId = (await t.db.user.create({ data: { email, name: "Click Rep", role: "ADMIN" } })).id;
 });
@@ -25,10 +26,10 @@ const worker = (url: string, payload: object) =>
 const asUser = async (method: "GET" | "POST", url: string) =>
   t.app.inject({ method, url, headers: await t.sessionFor(email), ...(method === "POST" ? { payload: {} } : {}) });
 
-async function newCall(status: "UPLOADED" | "TRANSCRIBED" | "NO_RECORDING" = "UPLOADED") {
+async function newCall(status: "UPLOADED" | "TRANSCRIBED" | "NO_RECORDING" = "UPLOADED", source: "LIVE" | "BACKLOG" = "LIVE") {
   return t.db.call.create({
     data: {
-      id: randomUUID(), userId, startedAt: new Date(), originalSha256: sha256(randomBytes(8)), status, phoneE164: `+9198${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`,
+      id: randomUUID(), userId, source, startedAt: new Date(), originalSha256: sha256(randomBytes(8)), status, phoneE164: `+9198${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`,
       filePath: status === "NO_RECORDING" ? null : "x/y.m4a",
     },
   });
@@ -116,5 +117,39 @@ describe("AI on click", () => {
     const r = await t.app.inject({ method: "GET", url: `/v1/contacts/by-phone?phone=${encodeURIComponent(call.phoneE164!)}`, headers: phone.headers });
     expect(r.json().summarizeCall).toMatchObject({ id: call.id });
     await t.db.contact.delete({ where: { id: contact.id } });
+  });
+
+  it("older calls wait for a tap: held (not sent to Fireflies), a tap revives one, the switch releases the rest", async () => {
+    const old = await newCall("UPLOADED", "BACKLOG");
+    const oldJob = await t.db.job.create({ data: { callId: old.id, status: "WAITING_BUDGET", priority: 0, lastError: "WAITING_BUDGET: IN_FLIGHT x" } });
+    const old2 = await newCall("UPLOADED", "BACKLOG");
+    const old2Job = await t.db.job.create({ data: { callId: old2.id, status: "QUEUED", priority: 0 } });
+    const fresh = await newCall("UPLOADED", "LIVE");
+    const freshJob = await t.db.job.create({ data: { callId: fresh.id, status: "QUEUED", priority: 10 } });
+    const r = await holdBacklogTranscribeJobs(t.db);
+    expect(r.jobs).toBeGreaterThanOrEqual(2);
+    expect(await t.db.job.findUniqueOrThrow({ where: { id: oldJob.id } })).toMatchObject({ status: "FAILED", lastError: "skipped: ON_TAP" });
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: old.id } })).skipReason).toBe("ON_TAP");
+    // New calls are never held.
+    expect((await t.db.job.findUniqueOrThrow({ where: { id: freshJob.id } })).status).toBe("QUEUED");
+    // The worker never gets a held job.
+    const claimed = (await worker("/internal/jobs/claim", { workerId: "w9", kinds: ["transcribe"], limit: 20 })).json().jobs.map((j: { jobId: string }) => j.jobId);
+    expect(claimed).not.toContain(oldJob.id);
+    expect(claimed).not.toContain(old2Job.id);
+
+    // A tap on Transcribe puts that one call at the front.
+    expect((await asUser("POST", `/api/calls/${old.id}/transcribe`)).json()).toEqual({ state: "working" });
+    expect(await t.db.job.findUniqueOrThrow({ where: { id: oldJob.id } })).toMatchObject({ status: "QUEUED", priority: 10, lastError: null });
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: old.id } })).skipReason).toBeNull();
+
+    // Switching automatic transcription of older calls back on releases the rest.
+    const res = await t.app.inject({ method: "PUT", url: "/api/settings/ai", headers: await t.sessionFor(email), payload: { backlogAuto: true } });
+    expect(res.statusCode).toBe(200);
+    expect(await t.db.job.findUniqueOrThrow({ where: { id: old2Job.id } })).toMatchObject({ status: "QUEUED", priority: 0, lastError: null });
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: old2.id } })).skipReason).toBeNull();
+    // And off again holds them.
+    await t.app.inject({ method: "PUT", url: "/api/settings/ai", headers: await t.sessionFor(email), payload: { backlogAuto: false } });
+    expect((await t.db.job.findUniqueOrThrow({ where: { id: old2Job.id } })).status).toBe("FAILED");
+    await t.db.setting.updateMany({ data: { ai: {} } });
   });
 });

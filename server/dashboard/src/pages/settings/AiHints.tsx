@@ -97,7 +97,7 @@ type Draft = Omit<AiGroup, "models" | keyof Gate> & { models: DraftModels };
 /** Only what the admin changed (and only the model choices that changed), so nothing else gets pinned. */
 function changes(start: Draft, v: Draft): GroupTypes["ai"]["patch"] {
   const out: GroupTypes["ai"]["patch"] = {};
-  for (const k of ["summarize", "coaching", "briefs", "translate", "onDemand"] as const) if (v[k] !== start[k]) out[k] = v[k];
+  for (const k of ["summarize", "coaching", "briefs", "translate", "onDemand", "backlogAuto"] as const) if (v[k] !== start[k]) out[k] = v[k];
   if (v.transcribeLanguage !== start.transcribeLanguage) out.transcribeLanguage = v.transcribeLanguage;
   const models: Partial<AiModels> = {};
   for (const [k] of MODEL_FEATURES) {
@@ -118,6 +118,7 @@ function AiForm({ initial }: { initial: AiGroupView }) {
     briefs: initial.briefs,
     translate: initial.translate,
     onDemand: initial.onDemand,
+    backlogAuto: initial.backlogAuto,
     models: startModels,
     transcribeLanguage: initial.transcribeLanguage,
   };
@@ -152,6 +153,16 @@ function AiForm({ initial }: { initial: AiGroupView }) {
           checked={v.onDemand}
           disabled={!v.summarize}
           onChange={(x) => set("onDemand", x)}
+        />
+        <SwitchRow
+          label="Transcribe older calls automatically"
+          hint={
+            v.backlogAuto
+              ? "Older calls (from the phones' history and imports) are transcribed and translated in the background. New calls are always transcribed."
+              : "Off: older calls are transcribed only when someone taps Transcribe on the call, so they use no transcription minutes or translation until then. New calls are always transcribed."
+          }
+          checked={v.backlogAuto}
+          onChange={(x) => set("backlogAuto", x)}
         />
         <SwitchRow
           label="Translate transcripts to English"

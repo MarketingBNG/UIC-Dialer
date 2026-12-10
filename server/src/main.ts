@@ -5,7 +5,8 @@ import { startAlertLoop } from "./alerts/checks.js";
 import { activeCliqUrl, getAlertSettings } from "./adminSettings/alerts.js";
 import { getCallingSettings } from "./adminSettings/calling.js";
 import { getDataSettings } from "./adminSettings/data.js";
-import { seedAiSettings } from "./ai/settings.js";
+import { getAiSettings, seedAiSettings } from "./ai/settings.js";
+import { holdBacklogTranscribeJobs } from "./calls/junk.js";
 import { buildApp } from "./app.js";
 import type { Deps } from "./context.js";
 import { createGoogleVerifier } from "./auth/google.js";
@@ -95,6 +96,15 @@ await seedAiSettings(db, config).then(
   (keys) => keys.length > 0 && app.log.info({ keys }, "AI settings seeded from env"),
   (err: unknown) => app.log.error({ err }, "AI settings seed failed"),
 );
+
+// Older calls wait for a tap (Settings > AI > backlogAuto off): park every waiting one now, not only as the worker
+// reaches them, so the call pages say "Tap Transcribe" straight away. Runs in the background (tens of thousands).
+void getAiSettings(db, config)
+  .then(async (ai) => (ai.backlogAuto ? null : holdBacklogTranscribeJobs(db)))
+  .then(
+    (r) => r && r.jobs > 0 && app.log.info(r, "older calls held for a tap"),
+    (err: unknown) => app.log.error({ err }, "holding older calls failed"),
+  );
 
 // Every 5 minutes: Zoho Cliq alerts + daily reports (when Settings > Alerts has them on and a channel set), then
 // the nightly repairs, which always run. The nightly wrong-recording repair follows Settings > Privacy & data.

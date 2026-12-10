@@ -266,6 +266,9 @@ class ApiClient(
     suspend fun requestAi(callId: String, score: Boolean): AiRequest =
         post("/api/calls/$callId/${if (score) "score" else "summarize"}", JsonObject(emptyMap()))
 
+    /** "Transcribe" on an older call held for a tap (Settings > AI). */
+    suspend fun requestTranscript(callId: String): AiRequest = post("/api/calls/$callId/transcribe", JsonObject(emptyMap()))
+
     /** Asks for a new plan: 404 = plans off, 409 = no summarized calls yet. */
     suspend fun refreshContactBrief(id: String): BriefRefreshResponse =
         post("/v1/contacts/$id/brief/refresh", JsonObject(emptyMap()))

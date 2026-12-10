@@ -224,6 +224,8 @@ data class CallListItem(
     val user: UserRef,
     val transcript: TranscriptLang? = null,
     val via: DialVia? = null,
+    /** ON_TAP: an older call transcribed only when someone taps Transcribe; TOO_SHORT / NOT_CONNECTED: skipped. */
+    val skipReason: String? = null,
 )
 
 @Serializable data class CallPage(val items: List<CallListItem>, val nextCursor: String? = null)

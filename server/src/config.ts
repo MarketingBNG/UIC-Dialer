@@ -83,6 +83,13 @@ const schema = z.object({
     .default("true")
     .transform((v) => v !== "false" && v !== "0"),
 
+  // Default for Settings > AI > "Transcribe older calls automatically" until an admin saves it. Off: backlog / import
+  // calls are transcribed only when someone taps Transcribe (no Fireflies minutes or translation spend until then).
+  AI_BACKLOG_AUTO: z
+    .enum(["true", "false", "1", "0", ""])
+    .default("false")
+    .transform((v) => v === "true" || v === "1"),
+
   // Initial default only, seeded into settings.ai at startup (Settings > AI wins): coaching (a score job) after
   // every summary. Counts toward the Claude cap.
   SCORE_ENABLED: z

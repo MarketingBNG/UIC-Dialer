@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -164,8 +165,15 @@ fun CallDetailScreen(id: String, onBack: () -> Unit) {
                     }
                     when {
                         transcript == null -> item(key = "none") {
-                            val why = CallStatusText.of(call.status, call.logType, call.direction, call.durationS).explanation
+                            val why = CallStatusText.of(call.status, call.logType, call.direction, call.durationS, call.skipReason).explanation
                             Text(if (call.status == CallStatus.NO_RECORDING) why else "No transcript yet. $why", style = MaterialTheme.typography.bodyMedium)
+                            // An older call held for a tap: start it here (ahead of the queue).
+                            if (call.skipReason == CallStatusText.ON_TAP) {
+                                androidx.compose.material3.Button(
+                                    onClick = vm::transcribe, enabled = state.asking == null,
+                                    modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp),
+                                ) { Text("Transcribe") }
+                            }
                         }
                         state.segments.isEmpty() -> item(key = "text") { Text(transcript, style = MaterialTheme.typography.bodyMedium) }
                         else -> itemsIndexed(state.segments, key = { i, _ -> "s$i" }, contentType = { _, _ -> "seg" }) { _, s ->
@@ -194,9 +202,9 @@ private fun Meta(call: CallDetail) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             DirectionIcon(call.direction)
             Text(call.direction.label(), Modifier.padding(start = 8.dp).weight(1f))
-            StatusBadge(call.status, call.logType, call.direction, call.durationS)
+            StatusBadge(call.status, call.logType, call.direction, call.durationS, call.skipReason)
         }
-        Text(CallStatusText.of(call.status, call.logType, call.direction, call.durationS).explanation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(CallStatusText.of(call.status, call.logType, call.direction, call.durationS, call.skipReason).explanation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         val phone = call.phoneE164 ?: call.phoneRaw
         if (!call.contactName.isNullOrBlank() && phone != null) MetaLine("Number", phone)
         MetaLine("When", formatWhen(call.startedAt))

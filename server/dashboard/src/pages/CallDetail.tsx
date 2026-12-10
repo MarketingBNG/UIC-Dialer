@@ -253,6 +253,7 @@ export function CallDetailPage() {
         <Alert role="status" className="mb-4">
           <Info aria-hidden />
           <AlertDescription className="text-foreground">{reason}</AlertDescription>
+          {c.skipReason === "ON_TAP" && <TranscribeButton c={c} />}
         </Alert>
       ) : (
         <ProcessingStatus c={c} />
@@ -703,6 +704,24 @@ function ScoreCard({ score, pending }: { score: ScoreDto | null; pending: boolea
   );
 }
 
+/** An older call held for a tap (Settings > AI): transcribe it now, ahead of the queue. */
+function TranscribeButton({ c }: { c: CallDetail }) {
+  const qc = useQueryClient();
+  const go = useMutation({
+    mutationFn: () => api<AiRequest>(`/api/calls/${c.id}/transcribe`, { method: "POST", body: {} }),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["call", c.id] }),
+  });
+  return (
+    <div className="col-start-2 mt-2">
+      <Button size="sm" disabled={go.isPending} onClick={() => go.mutate()}>
+        {go.isPending ? "Starting…" : "Transcribe"}
+      </Button>
+      {go.data?.state === "unavailable" && <p className="mt-1 text-xs text-muted-foreground">{go.data.reason}</p>}
+      <FormError error={go.isError ? go.error : null} />
+    </div>
+  );
+}
+
 /**
  * AI on click (Settings > AI): "Summarise" / "Score this call". The AI runs only on the click and the result is saved,
  * so the next visit shows it without paying again. Without a transcript the click starts the transcription first.
@@ -716,7 +735,7 @@ function AiAsk({ c, kind }: { c: CallDetail; kind: "summary" | "score" }) {
   const ai = c.ai;
   if (!ai?.onDemand || !(kind === "summary" ? ai.summaries : ai.scoring)) return null;
   // Nothing to run it on: no recording, too short / not connected, or no talk on the call.
-  if (c.status === "NO_RECORDING" || c.skipReason || c.transcript?.tag || (c.audioDeletedAt && !c.transcript)) return null;
+  if (c.status === "NO_RECORDING" || (c.skipReason && c.skipReason !== "ON_TAP") || c.transcript?.tag || (c.audioDeletedAt && !c.transcript)) return null;
   const title = kind === "summary" ? "Summary" : "Coaching";
   const working = (kind === "summary" ? ai.summaryWorking : ai.scoreWorking) || ask.isPending;
   const r = ask.data;

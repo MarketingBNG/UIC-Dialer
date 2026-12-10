@@ -28,6 +28,8 @@ export async function setupTestApp(env: Record<string, string> = {}) {
     MAX_UPLOAD_MB: "1",
     // Most tests check the automatic summary / score chain; ai-on-click.test turns AI on click on.
     AI_ON_DEMAND: "false",
+    // Older tests send backlog calls to the transcriber; ai-on-click.test checks the hold.
+    AI_BACKLOG_AUTO: "true",
     ...env,
   });
   const db = createDb(config.DATABASE_URL);

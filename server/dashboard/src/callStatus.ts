@@ -102,6 +102,7 @@ export function noTranscriptReason(c: ReasonInput): string | null {
     if (j && j.status !== "DONE" && j.status !== "FAILED") return null;
     return "No summary: summaries were turned off when this call was transcribed.";
   }
+  if (c.skipReason === "ON_TAP") return "Not transcribed yet: older calls are transcribed only when someone taps Transcribe (saves transcription minutes).";
   if (c.skipReason === "TOO_SHORT") return "Not transcribed: the call was too short (Settings > AI > Transcription gate).";
   if (c.skipReason === "NOT_CONNECTED") return "Not transcribed: the call didn't connect (missed / rejected).";
   if (c.status === "NO_RECORDING") {
@@ -136,6 +137,7 @@ export function noTranscriptReason(c: ReasonInput): string | null {
 /** Short Calls-list label for a recording that won't get a transcript or summary; null to use the status label. */
 export function junkRowLabel(skipReason?: string | null, tag?: string | null): StatusText | null {
   const st = (label: string, explanation: string): StatusText => ({ label, tone: "gray", explanation });
+  if (skipReason === "ON_TAP") return { label: "Tap to transcribe", tone: "blue", explanation: "Not transcribed yet: older calls are transcribed only when someone taps Transcribe (saves transcription minutes)." };
   if (skipReason === "TOO_SHORT") return st("Too short", "Not transcribed: the call was too short (Settings > AI > Transcription gate).");
   if (skipReason === "NOT_CONNECTED") return st("Not connected", "Not transcribed: the call didn't connect (missed / rejected).");
   if (tag === "VOICEMAIL") return st("Voicemail", "Voicemail: the other side didn't pick up, so no summary was made.");

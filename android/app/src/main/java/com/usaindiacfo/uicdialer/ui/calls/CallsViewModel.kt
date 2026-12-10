@@ -54,6 +54,8 @@ data class CallRow(
     val via: String? = null,
     /** Call-log type when there is no recording (MISSED, REJECTED, ...). */
     val logType: String? = null,
+    /** "ON_TAP": an older call waiting for a tap on Transcribe (server rows only; the offline cache doesn't keep it). */
+    val skipReason: String? = null,
 )
 
 private fun CachedCallEntity.toRow() = CallRow(
@@ -62,7 +64,7 @@ private fun CachedCallEntity.toRow() = CallRow(
     direction, startedAt, durationS, status, userName ?: userEmail, logType = logType,
 )
 
-private fun CallListItem.toRow() = toCached().toRow().copy(via = viaName)
+private fun CallListItem.toRow() = toCached().toRow().copy(via = viaName, skipReason = skipReason)
 
 internal val CallListItem.viaName: String? get() = via?.name
 

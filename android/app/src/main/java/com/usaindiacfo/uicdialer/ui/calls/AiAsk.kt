@@ -25,7 +25,7 @@ internal fun canAskAi(call: CallDetail, score: Boolean): Boolean {
     if (!ai.onDemand || !(if (score) ai.scoring else ai.summaries)) return false
     if (if (score) call.score != null else !call.transcript?.summary.isNullOrBlank()) return false
     // Nothing to run it on: no recording, too short / not connected, no talk, or the audio is gone untranscribed.
-    return call.status != CallStatus.NO_RECORDING && call.skipReason == null && call.transcript?.tag == null &&
+    return call.status != CallStatus.NO_RECORDING && (call.skipReason == null || call.skipReason == CallStatusText.ON_TAP) && call.transcript?.tag == null &&
         !(call.audioDeletedAt != null && call.transcript == null)
 }
 

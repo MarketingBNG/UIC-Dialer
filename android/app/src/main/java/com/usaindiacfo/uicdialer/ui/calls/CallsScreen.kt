@@ -304,7 +304,7 @@ private fun CallRowItem(row: CallRow, showPerson: Boolean, onClick: () -> Unit) 
         },
         trailingContent = {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                StatusBadge(row.status, row.logType, row.direction, row.durationS)
+                StatusBadge(row.status, row.logType, row.direction, row.durationS, row.skipReason)
                 com.usaindiacfo.uicdialer.ui.dialer.ViaChip(row.via)
             }
         },
@@ -323,9 +323,9 @@ internal fun DirectionIcon(d: Direction) {
 }
 
 @Composable
-internal fun StatusBadge(s: CallStatus, logType: String? = null, direction: Direction? = null, durationS: Int? = null) {
+internal fun StatusBadge(s: CallStatus, logType: String? = null, direction: Direction? = null, durationS: Int? = null, skipReason: String? = null) {
     val cs = MaterialTheme.colorScheme
-    val text = CallStatusText.of(s, logType, direction, durationS)
+    val text = CallStatusText.of(s, logType, direction, durationS, skipReason)
     val (bg, fg) = when (text.tone) {
         StatusTone.GOOD -> cs.primaryContainer to cs.onPrimaryContainer
         StatusTone.BAD -> cs.errorContainer to cs.onErrorContainer
