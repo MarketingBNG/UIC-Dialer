@@ -1,3 +1,4 @@
+import { renewHolds } from "../lists/service.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireDevice, requireSession } from "../auth/guards.js";
@@ -95,7 +96,9 @@ export async function followupRoutes(app: FastifyInstance, deps: Deps) {
       await audit(deps, req, "DNC_OVERRIDE", { phone: phoneE164, via: "laptop" });
     }
     try {
-      return intentDto(await deps.db.dialIntent.create({ data: { clientId: body.clientId, userId, phoneE164 } }));
+      const intent = await deps.db.dialIntent.create({ data: { clientId: body.clientId, userId, phoneE164 } });
+      await renewHolds(deps.db, userId, phoneE164).catch(() => undefined);
+      return intentDto(intent);
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
         return own(await deps.db.dialIntent.findUniqueOrThrow({ where: { clientId: body.clientId } }));

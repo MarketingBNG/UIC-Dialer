@@ -2,7 +2,8 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireDevice, requireSession } from "../auth/guards.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
-import type { Prisma, User } from "../generated/prisma/client.js";
+import { Prisma, type User } from "../generated/prisma/client.js";
+import { type Slot, Slots } from "../lists/slots.js";
 import { ContactFilter, dashContactWhere, listOrder } from "../activity/contacts.js";
 import { listableScope } from "../activity/service.js";
 import {
@@ -28,14 +29,32 @@ const ITEM_STATES = ["PENDING", "IN_PROGRESS", "DONE", "SKIPPED", "REMOVED"] as 
 const param = (req: FastifyRequest, name: string) => z.uuid().parse((req.params as Record<string, string>)[name]);
 
 const ListFilter = ContactFilter.omit({ due: true });
+// SDR pool settings: India-time slots (empty = always open), auto-add not-answered calls, tries per number.
+const Pool = {
+  slots: Slots.nullable().optional(),
+  feed: z.enum(["CNR"]).nullable().optional(),
+  maxTries: z.number().int().min(1).max(10).nullable().optional(),
+  retryGapHours: z.number().int().min(1).max(72).nullable().optional(),
+};
+/** Prisma data for the pool fields given; feedSince starts when the feed is switched on. */
+function poolData(b: { slots?: Slot[] | null; feed?: "CNR" | null; maxTries?: number | null; retryGapHours?: number | null }, wasFeed: string | null) {
+  return {
+    ...(b.slots !== undefined ? { slots: b.slots && b.slots.length ? b.slots : Prisma.DbNull } : {}),
+    ...(b.feed !== undefined ? { feed: b.feed, feedSince: b.feed ? (wasFeed ? undefined : new Date()) : null } : {}),
+    ...(b.maxTries !== undefined ? { maxTries: b.maxTries } : {}),
+    ...(b.retryGapHours !== undefined ? { retryGapHours: b.retryGapHours } : {}),
+  };
+}
 const CreateList = z.object({
   name: z.string().trim().min(1).max(120),
   scriptId: z.uuid().nullable().optional(),
   assigneeIds: z.array(z.uuid()).min(1).max(50),
   contactIds: z.array(z.uuid()).max(MAX_LIST_CONTACTS).optional(),
   filter: ListFilter.optional(),
+  ...Pool,
 });
 const PatchList = z.object({
+  ...Pool,
   name: z.string().trim().min(1).max(120).optional(),
   scriptId: z.uuid().nullable().optional(),
   state: z.enum(STATES).optional(),
@@ -117,6 +136,7 @@ export async function listRoutes(app: FastifyInstance, deps: Deps) {
         name: body.name,
         scriptId: body.scriptId ?? null,
         createdById: user.id,
+        ...poolData(body, null),
         assignees: { create: [...new Set(body.assigneeIds)].map((userId) => ({ userId })) },
       },
     });
@@ -169,7 +189,7 @@ export async function listRoutes(app: FastifyInstance, deps: Deps) {
     if (body.assigneeIds) await checkAssignees(deps, user, body.assigneeIds);
     await checkScript(deps, body.scriptId);
     await deps.db.$transaction(async (tx) => {
-      await tx.callList.update({ where: { id: list.id }, data: { name: body.name, scriptId: body.scriptId, state: body.state } });
+      await tx.callList.update({ where: { id: list.id }, data: { name: body.name, scriptId: body.scriptId, state: body.state, ...poolData(body, list.feed) } });
       if (body.assigneeIds) {
         const keep = [...new Set(body.assigneeIds)];
         await tx.callListAssignee.deleteMany({ where: { listId: list.id, userId: { notIn: keep } } });
@@ -241,12 +261,15 @@ export async function listRoutes(app: FastifyInstance, deps: Deps) {
     ["/api/my/call-lists", anyone],
   ] as const) {
     app.get(prefix, guard, async (req) => myLists(currentUser(req).id));
-    app.post(`${prefix}/:id/next`, guard, async (req) => nextItem(deps, currentUser(req).id, param(req, "id")));
+    // The dashboard always knows LIST_CLOSED; a phone says so with ?v=2.
+    const closed = (req: { query: unknown }) => prefix === "/api/my/call-lists" || (req.query as { v?: string })?.v === "2";
+    app.post(`${prefix}/:id/next`, guard, async (req) => nextItem(deps, currentUser(req).id, param(req, "id"), closed(req)));
     app.post(`${prefix}/:id/release`, guard, async (req, reply) => {
       await releaseList(deps, currentUser(req).id, param(req, "id"));
       return reply.code(204).send();
     });
   }
-  app.post("/v1/call-lists/items/:itemId/skip", device, async (req) => skipItem(deps, currentUser(req).id, param(req, "itemId")));
-  app.post("/api/my/call-list-items/:itemId/skip", anyone, async (req) => skipItem(deps, currentUser(req).id, param(req, "itemId")));
+  app.post("/v1/call-lists/items/:itemId/skip", device, async (req) =>
+    skipItem(deps, currentUser(req).id, param(req, "itemId"), (req.query as { v?: string })?.v === "2"));
+  app.post("/api/my/call-list-items/:itemId/skip", anyone, async (req) => skipItem(deps, currentUser(req).id, param(req, "itemId"), true));
 }

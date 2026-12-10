@@ -768,6 +768,14 @@ model CallList {
   createdById String?       @map("created_by_id") @db.Uuid
   createdAt   DateTime      @default(now()) @map("created_at")
   updatedAt   DateTime      @updatedAt @map("updated_at")
+  /// SDR pool: open only in these India-time slots ([{days:[1..7 Mon..Sun], start:"HH:MM", end:"HH:MM"}]); null = always.
+  slots         Json?
+  /// "CNR": not-answered calls are added automatically (lists/cnrFeed.ts), only calls since feedSince.
+  feed          String?
+  feedSince     DateTime? @map("feed_since")
+  /// No answer goes back to the pool until this many tries, retryGapHours apart; null = done after one.
+  maxTries      Int?      @map("max_tries")
+  retryGapHours Int?      @map("retry_gap_hours")
 
   script    CallScript?        @relation(fields: [scriptId], references: [id], onDelete: SetNull)
   createdBy User?              @relation("CallListCreator", fields: [createdById], references: [id], onDelete: SetNull)

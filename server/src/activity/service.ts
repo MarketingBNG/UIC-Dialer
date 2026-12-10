@@ -338,7 +338,17 @@ async function applyListEffects(
     }
   }
   if (!itemId) return;
-  const state = rule === "RETRY" ? "PENDING" : rule === "REMOVE_FROM_LISTS" ? "REMOVED" : "DONE";
+  let state: "PENDING" | "REMOVED" | "DONE" = rule === "RETRY" ? "PENDING" : rule === "REMOVE_FROM_LISTS" ? "REMOVED" : "DONE";
+  let retryAt = rule === "RETRY" ? (a.followUpAt ?? null) : null;
+  // SDR pool list (max tries set): No answer goes back to the pool retryGapHours later until the last try.
+  if (a.outcome === "NO_ANSWER" && state !== "REMOVED") {
+    const it = await tx.callListItem.findUnique({ where: { id: itemId }, select: { attempts: true, list: { select: { maxTries: true, retryGapHours: true } } } });
+    if (it?.list.maxTries) {
+      const more = it.attempts + 1 < it.list.maxTries;
+      state = more ? "PENDING" : "DONE";
+      retryAt = more ? new Date(now.getTime() + (it.list.retryGapHours ?? 2) * 3600_000) : null;
+    }
+  }
   // Only an item that is still this rep's to work moves: open and not held by someone else (their lease ran out
   // or they never had it), and not already worked by a newer activity. A late, offline-synced outcome never
   // reopens a DONE / SKIPPED / REMOVED item or knocks another rep's claim off it.
@@ -364,7 +374,7 @@ async function applyListEffects(
       claimedById: null,
       leaseUntil: null,
       state,
-      retryAt: rule === "RETRY" ? (a.followUpAt ?? null) : null,
+      retryAt,
       doneById: state === "PENDING" ? null : userId,
       doneAt: state === "PENDING" ? null : now,
     },

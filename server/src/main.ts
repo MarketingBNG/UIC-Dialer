@@ -1,3 +1,4 @@
+import { runCnrFeed } from "./lists/cnrFeed.js";
 import { existsSync } from "node:fs";
 import { type AlertSender, cliqSender } from "./alerts/cliq.js";
 import { startAlertLoop } from "./alerts/checks.js";
@@ -156,6 +157,15 @@ const sweepPartials = () =>
 void sweepPartials();
 const partialTimer = setInterval(sweepPartials, 6 * 3600_000);
 partialTimer.unref();
+
+// SDR pool lists (feed = CNR): not-answered calls join the pool every 5 minutes.
+const feedPools = () =>
+  void runCnrFeed(db).then(
+    (r) => (r.added || r.reopened || r.removed) && app.log.info(r, "sdr pool feed"),
+    (err: unknown) => app.log.error({ err }, "sdr pool feed failed"),
+  );
+const poolTimer = setInterval(feedPools, 5 * 60_000);
+poolTimer.unref();
 
 const shutdown = async () => {
   stopAlerts();

@@ -1,5 +1,6 @@
 import { HttpError, type Deps } from "../context.js";
 import { NO_LEAD_STATUS, getCallingSettings } from "../adminSettings/calling.js";
+import { type Slot, opensText, slotState } from "./slots.js";
 import { Prisma, type User } from "../generated/prisma/client.js";
 import { dncExistsSql, dncFor } from "../activity/dnc.js";
 import { contactDto, contactInclude } from "../activity/service.js";
@@ -97,6 +98,11 @@ export async function listSummaries(db: Deps["db"], lists: ListRow[]) {
     script: l.script,
     assignees: l.assignees.map((a) => a.user).sort((a, b) => (a.name ?? a.email).localeCompare(b.name ?? b.email)),
     createdAt: l.createdAt,
+    slots: (l.slots as Slot[] | null) ?? [],
+    feed: l.feed,
+    maxTries: l.maxTries,
+    retryGapHours: l.retryGapHours,
+    opensAt: slotState(l.slots as Slot[] | null).opensAt,
     progress: progress.get(l.id) ?? EMPTY_PROGRESS,
     results: results.get(l.id) ?? [],
   }));
@@ -168,9 +174,15 @@ export async function assignedList(db: Deps["db"], userId: string, listId: strin
  * first runnable item (PENDING or lease expired, retry time reached, number not DNC) by retry time, position, id,
  * locked with FOR UPDATE SKIP LOCKED so two reps never get the same one.
  */
-export async function nextItem(deps: Deps, userId: string, listId: string) {
+export async function nextItem(deps: Deps, userId: string, listId: string, closedCode = false) {
   const list = await assignedList(deps.db, userId, listId);
   if (list.state !== "ACTIVE") throw new HttpError(409, "This list is paused", "LIST_PAUSED");
+  // Pool list outside its time slots. Apps before v2 don't know LIST_CLOSED: they get LIST_PAUSED (same screen).
+  const slot = slotState(list.slots as Slot[] | null);
+  if (!slot.open) {
+    const text = opensText(slot.opensAt);
+    throw new HttpError(409, text, closedCode ? "LIST_CLOSED" : "LIST_PAUSED", { opensAt: slot.opensAt?.toISOString() ?? null });
+  }
   // A number that went on the DNC list after it was added: drop it from the list (own statement, no claim locks).
   await deps.db.$executeRaw`
     UPDATE "call_list_items" i SET "state" = 'REMOVED', "updated_at" = ${new Date()}
@@ -198,6 +210,9 @@ export async function nextItem(deps: Deps, userId: string, listId: string) {
           AND (i."state" = 'PENDING' OR (i."state" = 'IN_PROGRESS' AND i."lease_until" < ${now}))
           AND (i."retry_at" IS NULL OR i."retry_at" <= ${now})
           AND NOT ${dncExistsSql("c")}
+          -- A contact another rep holds on another list is skipped (pool lists overlap reps' own lists).
+          AND NOT EXISTS (SELECT 1 FROM "call_list_items" o WHERE o."contact_id" = i."contact_id" AND o."id" <> i."id"
+            AND o."state" = 'IN_PROGRESS' AND o."lease_until" > ${now} AND o."claimed_by_id" <> ${userId}::uuid)
         ORDER BY coalesce(array_position(${prio}::text[], coalesce(c."lead_status", ${NO_LEAD_STATUS})), 1000),
           i."retry_at" ASC NULLS FIRST, i."position", i."id"
         LIMIT 1 FOR UPDATE OF i SKIP LOCKED)
@@ -216,7 +231,7 @@ async function nextResponse(deps: Deps, listId: string, itemId: string | null) {
 }
 
 /** Skips the item the rep holds, then returns their next one. 409 when they don't hold it. */
-export async function skipItem(deps: Deps, userId: string, itemId: string) {
+export async function skipItem(deps: Deps, userId: string, itemId: string, closedCode = false) {
   const item = await deps.db.callListItem.findUnique({ where: { id: itemId }, select: { listId: true } });
   if (!item) throw new HttpError(404, "Item not found");
   await assignedList(deps.db, userId, item.listId);
@@ -226,7 +241,7 @@ export async function skipItem(deps: Deps, userId: string, itemId: string) {
     data: { state: "SKIPPED", doneById: userId, doneAt: now, claimedById: null, leaseUntil: null },
   });
   if (count === 0) throw new HttpError(409, "This number is not held by you");
-  return nextItem(deps, userId, item.listId);
+  return nextItem(deps, userId, item.listId, closedCode);
 }
 
 /** Pause: the rep's held item goes back to PENDING. */
@@ -304,4 +319,16 @@ async function addItemsLocked(db: Deps["db"], listId: string, contactIds: string
     ).count;
   }
   return { added, excludedDnc, excludedDuplicate };
+}
+
+/**
+ * A rep dialling (or answering) a number keeps their list hold on it: a long call no longer lets the hold run out
+ * and another rep pick the same person up. Best effort; never blocks the dial.
+ */
+export async function renewHolds(db: Deps["db"], userId: string, phoneE164: string) {
+  const lease = new Date(Date.now() + (await getCallingSettings(db)).listHoldMin * 60_000);
+  await db.callListItem.updateMany({
+    where: { claimedById: userId, state: "IN_PROGRESS", contact: { phoneE164 } },
+    data: { leaseUntil: lease },
+  });
 }

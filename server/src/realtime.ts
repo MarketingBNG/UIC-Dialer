@@ -1,3 +1,4 @@
+import { renewHolds } from "./lists/service.js";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import pg from "pg";
@@ -256,6 +257,7 @@ export async function realtimeRoutes(app: FastifyInstance, deps: Deps) {
     const body = RingBody.parse(req.body);
     const phone = (body.phone ? toE164(body.phone, deps.config.DEFAULT_PHONE_REGION) : null) ?? null;
     await rt.publish({ topic: "ringing", userId: currentUser(req).id, ring: { state: body.state, phone } });
+    if (phone && body.state === "answered") await renewHolds(deps.db, currentUser(req).id, phone).catch(() => undefined);
     return { ok: true };
   });
 
