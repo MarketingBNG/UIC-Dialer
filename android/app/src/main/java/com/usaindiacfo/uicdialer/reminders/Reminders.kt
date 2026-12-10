@@ -37,6 +37,8 @@ object Reminders {
 
     /** More missed calls than this in one scan get one summary notification instead of one each. */
     private const val MAX_MISSED_NOTIFICATIONS = 3
+    /** More new leads than this at once get one "N new leads" notice (like missed calls). */
+    private const val MAX_NEW_LEAD_NOTIFICATIONS = 3
 
     /** App start: channels, a refresh, and the morning summary. Cheap; safe to call often. */
     fun init(context: Context) {
@@ -147,7 +149,8 @@ object Reminders {
         val store = ReminderStore(context)
         val notified = store.notifiedLeads
         val fresh = ReminderPlan.newLeads(items, notified)
-        fresh.forEach { Notifications.showNewLead(context, it) }
+        if (fresh.size > MAX_NEW_LEAD_NOTIFICATIONS) Notifications.showNewLeadsSummary(context, fresh.size)
+        else fresh.forEach { Notifications.showNewLead(context, it) }
         store.notifiedLeads = ReminderPlan.liveLeadKeys(items, notified) + fresh.map { it.key }
     }
 

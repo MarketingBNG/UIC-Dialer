@@ -24,6 +24,7 @@ object Notifications {
     const val SUMMARY_ID = 9001
     const val CALLER_ID = 9002
     const val MISSED_SUMMARY_ID = 9003
+    const val NEW_LEADS_SUMMARY_ID = 9007
     const val SIGNED_OUT_ID = 9006
 
     fun createChannels(context: Context) {
@@ -169,6 +170,19 @@ object Notifications {
             .addAction(0, "WhatsApp", action(context, NotificationActionActivity.ACTION_WHATSAPP, item.phoneE164, id, item.key))
             .build()
         notify(context, id, n)
+    }
+
+    /** Many new leads at once (a batch from Sales OS, or the first sync): one notification instead of a flood. */
+    fun showNewLeadsSummary(context: Context, count: Int) {
+        val n = NotificationCompat.Builder(context, CH_MISSED)
+            .setSmallIcon(R.drawable.ic_stat_call)
+            .setContentTitle("$count new leads")
+            .setContentText("Added to Today. Call them first.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(openApp(context, "today", null, "new-leads-summary"))
+            .build()
+        notify(context, NEW_LEADS_SUMMARY_ID, n)
     }
 
     /** Many missed calls at once (e.g. phone was off): one notification instead of a flood. */
