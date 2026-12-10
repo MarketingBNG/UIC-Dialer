@@ -171,6 +171,7 @@ fun ListSessionScreen(listId: String, onBack: () -> Unit, onOpenContact: (phone:
             when (state.phase) {
                 SessionPhase.LOADING -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 SessionPhase.PAUSED -> Message("This list is paused by your admin", "You can come back to it once it is active again.")
+                SessionPhase.CLOSED -> Message("Outside this list's calling hours", state.closedText ?: "Come back when it opens.")
                 SessionPhase.NOT_ASSIGNED -> Message("This list isn't assigned to you", "Ask your manager to add you to it.")
                 SessionPhase.EMPTY -> DoneCard(state)
                 SessionPhase.ERROR -> {

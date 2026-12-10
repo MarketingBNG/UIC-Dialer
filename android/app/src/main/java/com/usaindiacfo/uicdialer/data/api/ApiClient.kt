@@ -214,8 +214,9 @@ class ApiClient(
     suspend fun myCallLists(): MyCallLists = get("/v1/call-lists")
 
     /** Claims (or re-returns) my next contact. Throws ApiException 409 LIST_PAUSED / 403 NOT_ASSIGNED. */
-    suspend fun nextInList(listId: String): NextResponse = post("/v1/call-lists/$listId/next", JsonObject(emptyMap()))
-    suspend fun skipItem(itemId: String): NextResponse = post("/v1/call-lists/items/$itemId/skip", JsonObject(emptyMap()))
+    // v=2: this app knows LIST_CLOSED (outside the list's calling hours; older apps get LIST_PAUSED).
+    suspend fun nextInList(listId: String): NextResponse = post("/v1/call-lists/$listId/next?v=2", JsonObject(emptyMap()))
+    suspend fun skipItem(itemId: String): NextResponse = post("/v1/call-lists/items/$itemId/skip?v=2", JsonObject(emptyMap()))
     suspend fun releaseList(listId: String) = postUnit("/v1/call-lists/$listId/release", JsonObject(emptyMap()))
     suspend fun meToday(): MeToday = get("/v1/me/today")
     suspend fun meReport(): MeReportResponse = get("/v1/me/report")

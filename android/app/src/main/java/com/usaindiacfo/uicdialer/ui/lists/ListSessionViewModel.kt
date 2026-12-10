@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.IOException
 
-enum class SessionPhase { LOADING, READY, WAIT_SHEET, WAIT_SYNC, EMPTY, PAUSED, NOT_ASSIGNED, ERROR }
+enum class SessionPhase { LOADING, READY, WAIT_SHEET, WAIT_SYNC, EMPTY, PAUSED, CLOSED, NOT_ASSIGNED, ERROR }
 
 data class ListSessionState(
     val list: MyCallList? = null,
@@ -35,6 +35,8 @@ data class ListSessionState(
     val offline: Boolean = false,
     /** The next contact came after a saved outcome: the screen counts down 5 s and dials it unless cancelled. */
     val autoDial: Boolean = false,
+    /** CLOSED: outside the list's calling hours, e.g. "Opens at 15:00" (from the server). */
+    val closedText: String? = null,
 )
 
 /** Power-dial session over one call list: claim next, call, wait for the outcome to reach the server, advance. */
@@ -165,7 +167,11 @@ class ListSessionViewModel(private val c: AppContainer, val listId: String) : Vi
             }
         } catch (e: ApiException) {
             when {
-                e.errorCode == "LIST_PAUSED" -> _state.update { it.copy(phase = SessionPhase.PAUSED) }
+                e.errorCode == "LIST_PAUSED" -> _state.update { it.copy(phase = SessionPhase.PAUSED, autoDial = false) }
+                e.errorCode == "LIST_CLOSED" -> {
+                    _state.update { it.copy(phase = SessionPhase.CLOSED, closedText = e.message, autoDial = false, item = null) }
+                    recheckWhenClosed()
+                }
                 e.errorCode == "NOT_ASSIGNED" || e.code == 403 -> _state.update { it.copy(phase = SessionPhase.NOT_ASSIGNED) }
                 else -> _state.update { it.copy(phase = if (it.item == null) SessionPhase.ERROR else SessionPhase.READY, error = friendlyError(e)) }
             }
@@ -174,7 +180,21 @@ class ListSessionViewModel(private val c: AppContainer, val listId: String) : Vi
         }
     }
 
+    private var recheck: kotlinx.coroutines.Job? = null
+
+    /** A closed list is asked again every minute until it opens (the screen shows when). */
+    private fun recheckWhenClosed() {
+        if (recheck?.isActive == true) return
+        recheck = viewModelScope.launch {
+            while (_state.value.phase == SessionPhase.CLOSED) {
+                delay(CLOSED_RECHECK_MS)
+                if (_state.value.phase == SessionPhase.CLOSED) apply { c.apiClient.nextInList(listId) }
+            }
+        }
+    }
+
     private companion object {
+        const val CLOSED_RECHECK_MS = 60_000L
         const val POLL_MS = 1000L
         const val OFFLINE_AFTER_MS = 4000L
     }

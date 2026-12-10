@@ -415,6 +415,7 @@ private fun ListNextUp(vm: ListSessionViewModel, call: Caller, onOpenContact: (S
         when (s.phase) {
             SessionPhase.LOADING -> LinearProgressIndicator(Modifier.fillMaxWidth())
             SessionPhase.PAUSED -> ListMessage("This list is paused by your admin.", "Stop", onStop)
+            SessionPhase.CLOSED -> ListMessage("Outside this list's calling hours. ${s.closedText ?: ""}".trim(), "Stop", onStop)
             SessionPhase.NOT_ASSIGNED -> ListMessage("This list isn't assigned to you.", "Stop", onStop)
             SessionPhase.EMPTY -> ListMessage("All done: " + ListSessionLogic.progressText(s.progress) + ".", "Close list", onStop)
             SessionPhase.ERROR -> ListMessage("Couldn't load the next number.", "Try again") { vm.next() }
