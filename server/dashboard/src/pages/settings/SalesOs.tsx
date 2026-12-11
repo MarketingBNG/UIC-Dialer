@@ -24,6 +24,8 @@ interface SalesOsView {
     baseUrl: string | null;
     apiKey: { set: boolean; hint: string | null };
     importLeads: boolean;
+    /** While importLeads is off: dialer user ids that still get their Sales OS leads. */
+    importOnlyFor: string[];
     pushCalls: boolean;
     syncEveryMin: number;
     leadReminder: boolean;
@@ -203,7 +205,7 @@ function Form({ view }: { view: SalesOsView }) {
         />
         <SwitchRow
           label="Add reps' open Sales OS leads to their Today list"
-          hint="With the research as a note. A number another rep already owns stays with that rep. Off: reps don't see Sales OS leads at all (ones already added are hidden until it is switched on again)."
+          hint="With the research as a note. A number another rep already owns stays with that rep. Off: reps don't see Sales OS leads at all (ones already added are hidden until it is switched on again), except the reps picked under Sync › Reps."
           disabled={save.isPending}
           checked={s.importLeads}
           onChange={(v) => save.mutate({ importLeads: v })}
@@ -284,6 +286,10 @@ function Form({ view }: { view: SalesOsView }) {
 
 function StatusCard({ view }: { view: SalesOsView }) {
   const qc = useQueryClient();
+  const save = useSave();
+  const only = view.settings.importOnlyFor;
+  const pick = (userId: string, on: boolean) =>
+    save.mutate({ importOnlyFor: on ? [...new Set([...only, userId])] : only.filter((id) => id !== userId) });
   const sync = useMutation({
     onError: (e: Error) => toast.error(e.message || "Something went wrong. Reload the page and try again."),
     mutationFn: () => api<SalesOsView>("/api/settings/salesos/sync", { method: "POST" }),
@@ -338,6 +344,7 @@ function StatusCard({ view }: { view: SalesOsView }) {
           <p className="text-xs text-muted-foreground">
             Dialer users Sales OS knows as reps (by their sign-in email). Each sees only their own Sales OS leads.
             {st.lastRun && st.lastRun.notInSalesOs > 0 && ` ${st.lastRun.notInSalesOs} other dialer users are not Sales OS reps.`}
+            {!view.settings.importLeads && " Adding leads is off for everyone: \"Add leads\" turns it on for just that rep (a tester, or one rep first)."}
           </p>
           <ul className="mt-2 divide-y text-sm">
             {st.reps.map((r) => (
@@ -345,7 +352,20 @@ function StatusCard({ view }: { view: SalesOsView }) {
                 <span>
                   {r.name} <span className="text-muted-foreground">{r.email ?? "no email in Sales OS"}</span>
                 </span>
-                <Badge variant="secondary">Sales OS rep</Badge>
+                <span className="flex items-center gap-2">
+                  {!view.settings.importLeads && r.userId && (
+                    <Button
+                      size="sm"
+                      variant={only.includes(r.userId) ? "default" : "outline"}
+                      disabled={save.isPending}
+                      aria-pressed={only.includes(r.userId)}
+                      onClick={() => pick(r.userId!, !only.includes(r.userId!))}
+                    >
+                      {only.includes(r.userId) ? "Adding leads · stop" : "Add leads"}
+                    </Button>
+                  )}
+                  <Badge variant="secondary">Sales OS rep</Badge>
+                </span>
               </li>
             ))}
           </ul>

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { HttpError, type Deps } from "../context.js";
 import { istDay, repContactScope } from "./service.js";
 import { followUpsToday, type FollowUpItem } from "./followups.js";
-import { getSalesOsSettings } from "../adminSettings/salesOs.js";
+import { getSalesOsSettings, salesOsLeadsFor } from "../adminSettings/salesOs.js";
 import { SALES_OS_SOURCE, type SalesOsCallback } from "../salesos/sync.js";
 import type { ZohoCallback } from "../crm/sync.js";
 
@@ -67,7 +67,7 @@ export async function dayPlan(
 
   const sos = await getSalesOsSettings(deps.db);
   // Same switch as Today: "Add reps' open Sales OS leads to their Today list" off hides Sales OS items here too.
-  const on = !!(sos.enabled && sos.importLeads && sos.baseUrl && sos.apiKey);
+  const on = !!(salesOsLeadsFor(sos, userId) && sos.baseUrl && sos.apiKey);
   const state: DayPlan["salesOs"]["state"] = !on ? "off" : !callbacks ? "waiting" : now.getTime() - callbacks.at.getTime() > SALES_OS_STALE_MS ? "stale" : "ok";
 
   const extra: SalesOsCallbackItem[] = [];

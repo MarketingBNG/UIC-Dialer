@@ -27,6 +27,8 @@ export const SalesOsSettings = z.object({
   apiKey: z.string().trim().min(10).max(300).nullable(),
   // Each rep's open Sales OS leads become dialer contacts with a "New lead" task and the research as a note.
   importLeads: z.boolean(),
+  // While importLeads is off: these dialer users (ids) still get their Sales OS leads (a tester, or one rep first).
+  importOnlyFor: z.array(z.string().uuid()).max(100),
   // Dialer calls to Sales OS leads are sent to Sales OS's dialer webhook.
   pushCalls: z.boolean(),
   syncEveryMin: z.number().int().min(1).max(60),
@@ -59,6 +61,7 @@ export const defaultsSalesOs = (): SalesOsSettings => ({
   baseUrl: DEFAULT_SALES_OS_URL,
   apiKey: null,
   importLeads: true,
+  importOnlyFor: [],
   pushCalls: true,
   syncEveryMin: 1,
   leadReminder: true,
@@ -76,6 +79,10 @@ export const getSalesOsSettings = async (db: Tx, opts?: GetOpts): Promise<SalesO
   // A cleared address falls back to the built-in one.
   return s.baseUrl ? s : { ...s, baseUrl: DEFAULT_SALES_OS_URL };
 };
+/** This user's Sales OS leads are added and shown: for everyone, or only for the people picked while it is off. */
+export const salesOsLeadsFor = (s: Pick<SalesOsSettings, "enabled" | "importLeads" | "importOnlyFor">, userId: string) =>
+  s.enabled && (s.importLeads || s.importOnlyFor.includes(userId));
+
 export const saveSalesOsSettings = (db: Tx, s: SalesOsSettings) => saveGroup(db, "salesOs", s);
 
 /** The key is never sent back: only whether it is set, and its last 4 characters. */

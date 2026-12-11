@@ -728,6 +728,43 @@ describe("Sales OS leads switched off", () => {
       await saveSalesOsSettings(t.db, defaultsSalesOs());
     }
   });
+
+  it("off for everyone, a rep picked in Settings still gets (and sees) their own leads; the others' leads are not added", async () => {
+    const [tester, other] = await Promise.all([
+      t.db.user.create({ data: { email: uniqueEmail("sostester"), name: "Tester" } }),
+      t.db.user.create({ data: { email: uniqueEmail("sosother"), name: "Other" } }),
+    ]);
+    const fake = new FakeSalesOs();
+    fake.reps = [
+      { key: "tt", name: "Tester", email: tester.email },
+      { key: "ot", name: "Other", email: other.email },
+    ];
+    const [m1, m2] = [randomMobile(), randomMobile()];
+    const [l1, l2] = [`zl_${randomUUID().slice(0, 8)}`, `zl_${randomUUID().slice(0, 8)}`];
+    fake.leads.set(l1, { lead: { id: l1, firstName: "Test", lastName: "Lead", phone: `+91${m1}` }, research: null });
+    fake.leads.set(l2, { lead: { id: l2, firstName: "Real", lastName: "Lead", phone: `+91${m2}` }, research: null });
+    fake.open = [
+      { leadId: l1, tier: "A", rep: "tt", assignedAt: new Date().toISOString() },
+      { leadId: l2, tier: "A", rep: "ot", assignedAt: new Date().toISOString() },
+    ];
+    const base = { ...defaultsSalesOs(), enabled: true, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234", importLeads: false };
+    try {
+      // Saved through Settings, as an admin does.
+      await saveSalesOsSettings(t.db, base);
+      const put = await t.app.inject({ method: "PUT", url: "/api/settings/salesos", headers: admin, payload: { importOnlyFor: [tester.id] } });
+      expect(put.statusCode).toBe(200);
+      expect(put.json().settings.importOnlyFor).toEqual([tester.id]);
+      await new SalesOsLoop(deps(), { clientFor: () => fake.asClient() }).runOnce();
+      expect((await t.db.contact.findUniqueOrThrow({ where: { phoneE164: `+91${m1}` } })).ownerId).toBe(tester.id);
+      expect(await t.db.contact.findUnique({ where: { phoneE164: `+91${m2}` } })).toBeNull();
+      const names = async (id: string) => (await followUpsToday(deps(), id, new Date(), { v2: true })).items.map((i) => i.name);
+      expect(await names(tester.id)).toContain("Test Lead");
+      expect((await dayPlan(deps(), tester.id, new Date(), null, null)).salesOs.state).not.toBe("off");
+      expect((await dayPlan(deps(), other.id, new Date(), null, null)).salesOs.state).toBe("off");
+    } finally {
+      await saveSalesOsSettings(t.db, defaultsSalesOs());
+    }
+  });
 });
 
 describe("Sales OS research on the phone", () => {

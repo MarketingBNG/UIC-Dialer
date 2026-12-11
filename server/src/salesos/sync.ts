@@ -4,7 +4,7 @@ import type { AlertSender } from "../alerts/cliq.js";
 import { Prisma, type LeadSource } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
 import { assignLead, leadTokenHash } from "../leads/assign.js";
-import { getSalesOsSettings, type SalesOsSettings } from "../adminSettings/salesOs.js";
+import { getSalesOsSettings, salesOsLeadsFor, type SalesOsSettings } from "../adminSettings/salesOs.js";
 import { SalesOsClient, SalesOsError, type SalesOsAssignment, type SalesOsLeadDetail, type SalesOsMine, type SalesOsOutcome } from "./client.js";
 
 /** The dialer lead source that Sales OS leads are filed under (Settings > Lead sources lists it). */
@@ -688,7 +688,9 @@ export class SalesOsLoop {
       }
       this.status.reps = q.reps;
       this.callbacks = { byUser: q.callbacks, at: now };
-      const imp = s.importLeads ? await importLeads(this.deps, client, q.open, q.reps, now, this.limits) : { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
+      // Off for everyone: only the people picked to get their leads anyway (Settings > Sales OS) are added.
+      const importReps = q.reps.filter((r) => salesOsLeadsFor(s, r.userId));
+      const imp = importReps.length > 0 ? await importLeads(this.deps, client, q.open, importReps, now, this.limits) : { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
       await stopLeftOpenClocks(this.deps, q.open, readNow);
       this.status.lastRun = { openLeads: q.open.length, notInSalesOs: q.notInSalesOs, held: held.size, ...imp };
       this.status.lastError = null;
