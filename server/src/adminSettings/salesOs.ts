@@ -36,6 +36,9 @@ export const SalesOsSettings = z.object({
   // minutes before Sales OS takes it away (or at its call-by time when Sales OS sends no reassign time).
   leadManagerAlert: z.boolean(),
   leadAlertMinBefore: z.number().int().min(0).max(240),
+  // A dialer user Sales OS refused (not a Sales OS user, or not a rep) is asked again only after this many hours,
+  // or at once when Sales OS sends an event. 0 = ask on every pass.
+  recheckUnknownHours: z.number().int().min(0).max(24),
   // Token Sales OS sends with its event webhook (sha256 hex + last 4; made by "New token", never by a settings save).
   webhookTokenHash: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
   webhookTokenHint: z.string().max(8).nullable(),
@@ -62,6 +65,7 @@ export const defaultsSalesOs = (): SalesOsSettings => ({
   leadManagerAlert: true,
   // Sales OS itself warns the manager in-app at 80% of the window (12 min before a 60-min move): just before the move.
   leadAlertMinBefore: 5,
+  recheckUnknownHours: 3,
   webhookTokenHash: null,
   webhookTokenHint: null,
   link: null,

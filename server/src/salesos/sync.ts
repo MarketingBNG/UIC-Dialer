@@ -80,6 +80,22 @@ const DEFAULT_RETRY_AFTER_S = 60;
  */
 export class PersonLimits {
   private readonly until = new Map<string, number>();
+  /** Users Sales OS refused (not a Sales OS user / not a rep): not asked again until then. */
+  private readonly unknownUntil = new Map<string, number>();
+
+  /** Sales OS doesn't know this person: skip them for [ms] (0 = ask every pass). */
+  unknown(email: string, now: Date, ms: number) {
+    if (ms > 0) this.unknownUntil.set(email.toLowerCase(), now.getTime() + ms);
+  }
+
+  skipUnknown(email: string, now: Date) {
+    return (this.unknownUntil.get(email.toLowerCase()) ?? 0) > now.getTime();
+  }
+
+  /** Sales OS sent an event (maybe a new rep): ask everyone again on the next pass. */
+  forgetUnknown() {
+    this.unknownUntil.clear();
+  }
   private keyUntil = 0;
   private streak = 0;
 
@@ -114,7 +130,7 @@ export class PersonLimits {
  * are not reps (rep null) are skipped. A rep Sales OS couldn't answer for right now (their own 429, or 503) is "held":
  * the caller keeps what it last had for them. A wrong key (401) or the key's ceiling (several 429s) stops the pass.
  */
-export async function readQueues(deps: Deps, client: SalesOsClient, limits = new PersonLimits(), now = new Date()) {
+export async function readQueues(deps: Deps, client: SalesOsClient, limits = new PersonLimits(), now = new Date(), recheckUnknownMs = 0) {
   const users = await deps.db.user.findMany({ where: { active: true }, select: { id: true, email: true, name: true }, orderBy: { email: "asc" } });
   const reps: RepMatch[] = [];
   const open: SalesOsAssignment[] = [];
@@ -125,7 +141,13 @@ export async function readQueues(deps: Deps, client: SalesOsClient, limits = new
   let notInSalesOs = 0;
   const HELD = Symbol("held");
   for (let i = 0; i < users.length; i += QUEUE_CONCURRENCY) {
-    const batch = users.slice(i, i + QUEUE_CONCURRENCY);
+    // Users Sales OS refused recently are not asked again yet (an admin with no Sales OS account was asked ~1,400
+    // times a day, every one refused).
+    const batch = users.slice(i, i + QUEUE_CONCURRENCY).filter((u) => {
+      if (!limits.skipUnknown(u.email, now)) return true;
+      notInSalesOs++;
+      return false;
+    });
     const answers = await Promise.all(
       batch.map((u) =>
         limits.blocked(u.email, now)
@@ -150,6 +172,7 @@ export async function readQueues(deps: Deps, client: SalesOsClient, limits = new
       }
       if (m instanceof SalesOsError && (m.status === 403 || m.status === 404 || m.status === 400)) {
         notInSalesOs++;
+        limits.unknown(u.email, now, recheckUnknownMs);
         return;
       }
       if (m instanceof Error || m === null || typeof m !== "object") throw m;
@@ -157,6 +180,7 @@ export async function readQueues(deps: Deps, client: SalesOsClient, limits = new
       limits.ok();
       if (!r.rep) {
         notInSalesOs++;
+        limits.unknown(u.email, now, recheckUnknownMs);
         return;
       }
       const rep = r.rep;
@@ -650,7 +674,7 @@ export class SalesOsLoop {
     this.status.lastRunAt = now;
     try {
       const client = this.client(s);
-      const q = await readQueues(this.deps, client, this.limits, now);
+      const q = await readQueues(this.deps, client, this.limits, now, s.recheckUnknownHours * 3600_000);
       // Reps not read this pass (their own rate limit, or Sales OS busy) keep what the last pass had for them.
       const held = new Set(q.held);
       const readNow = q.reps.map((r) => r.userId);
@@ -700,6 +724,8 @@ export class SalesOsLoop {
    * next tick. Events within 100 ms share one check.
    */
   notify() {
+    // A new rep may just have been given a lead: ask every user again, not only the known reps.
+    this.limits.forgetUnknown();
     if (this.notifyTimer) return;
     this.notifyTimer = setTimeout(() => {
       this.notifyTimer = null;

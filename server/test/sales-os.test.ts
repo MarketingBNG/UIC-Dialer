@@ -363,6 +363,37 @@ describe("Sales OS sync", () => {
 describe("Sales OS rate limits and refusals", () => {
   const on = () => saveSalesOsSettings(t.db, { ...defaultsSalesOs(), enabled: true, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234" });
 
+  it("a user Sales OS refused is asked again only after recheckUnknownHours, or at once after a Sales OS event", async () => {
+    await on();
+    const [rep, office] = await Promise.all([
+      t.db.user.create({ data: { email: uniqueEmail("sosrep") } }),
+      t.db.user.create({ data: { email: uniqueEmail("sosoffice") } }),
+    ]);
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "kr", name: "Rep", email: rep.email }];
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    const asked = (u: { email: string }) => fake.mineCalls.get(u.email.toLowerCase()) ?? 0;
+    await loop.runOnce();
+    expect(asked(office)).toBe(1);
+    expect(asked(rep)).toBe(1);
+    // Next pass: the rep is asked again, the user Sales OS refused is not (still counted as not in Sales OS).
+    const s = await loop.runOnce();
+    expect(asked(rep)).toBe(2);
+    expect(asked(office)).toBe(1);
+    expect(s.lastRun?.notInSalesOs).toBeGreaterThanOrEqual(1);
+    // A Sales OS event (maybe this person just became a rep) asks everyone again.
+    loop.notify();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(asked(office)).toBe(2);
+    // 0 hours: asked on every pass.
+    await saveSalesOsSettings(t.db, { ...defaultsSalesOs(), enabled: true, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234", recheckUnknownHours: 0 });
+    const every = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    await every.runOnce();
+    await every.runOnce();
+    expect(asked(office)).toBe(4);
+    await on();
+  });
+
   it("a rep over their own limit is skipped until Retry-After and keeps their list; the other reps go on", async () => {
     await on();
     const [a, b] = await Promise.all([

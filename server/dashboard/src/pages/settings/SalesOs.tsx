@@ -29,6 +29,7 @@ interface SalesOsView {
     leadReminder: boolean;
     leadManagerAlert: boolean;
     leadAlertMinBefore: number;
+    recheckUnknownHours: number;
     webhookToken: { set: boolean; hint: string | null };
     /** The dialer's last try at setting itself as Sales OS's Dialer link (instant updates). */
     link: { at: string; ok: boolean; status: number; message: string } | null;
@@ -99,6 +100,8 @@ function Form({ view }: { view: SalesOsView }) {
   const [key, setKey] = useState("");
   const [every, setEvery] = useState(s.syncEveryMin);
   const [before, setBefore] = useState(s.leadAlertMinBefore);
+  const [recheck, setRecheck] = useState(s.recheckUnknownHours);
+  useEffect(() => setRecheck(s.recheckUnknownHours), [s.recheckUnknownHours]);
   useEffect(() => setUrl(s.baseUrl ?? ""), [s.baseUrl]);
   useEffect(() => setEvery(s.syncEveryMin), [s.syncEveryMin]);
   useEffect(() => setBefore(s.leadAlertMinBefore), [s.leadAlertMinBefore]);
@@ -248,6 +251,27 @@ function Form({ view }: { view: SalesOsView }) {
           <NumberField label="Alert this long before Sales OS takes the lead away" hint="Sales OS already warns the manager in its own app earlier (at 80% of the time). Recommended: 5." suffix="minutes" min={0} max={240} value={before} onChange={setBefore} />
           {before !== s.leadAlertMinBefore && (
             <Button type="submit" size="sm" className="mb-3" disabled={save.isPending || before < 0 || before > 240}>
+              Save
+            </Button>
+          )}
+        </form>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (recheck !== s.recheckUnknownHours && recheck >= 0 && recheck <= 24) save.mutate({ recheckUnknownHours: recheck });
+          }}
+        >
+          <NumberField
+            label="Ask again about people Sales OS doesn't know after"
+            hint="Dialer users who aren't Sales OS reps (admins, office staff) are checked again only after this long, or at once when Sales OS sends an update. 0 = check them every minute. Recommended: 3."
+            suffix="hours"
+            min={0}
+            max={24}
+            value={recheck}
+            onChange={setRecheck}
+          />
+          {recheck !== s.recheckUnknownHours && (
+            <Button type="submit" size="sm" className="mb-3" disabled={save.isPending || recheck < 0 || recheck > 24}>
               Save
             </Button>
           )}
