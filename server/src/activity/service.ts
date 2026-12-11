@@ -20,7 +20,7 @@ import { managedUsers } from "../auth/guards.js";
 /** A CALL activity and a recorded Call belong together when same rep, same number, start within this window. */
 export const LINK_WINDOW_MS = 10 * 60 * 1000;
 
-const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+export const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
 const DAY_MS = 24 * 3600 * 1000;
 const HOUR_MS = 3600 * 1000;
 

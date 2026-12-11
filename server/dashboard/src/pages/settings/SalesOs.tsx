@@ -26,6 +26,10 @@ interface SalesOsView {
     importLeads: boolean;
     /** While importLeads is off: dialer user ids that still get their Sales OS leads. */
     importOnlyFor: string[];
+    /** Today's default for new Sales OS leads, by when the lead was created in Zoho. */
+    todayLeadAge: "month" | "3months" | "all";
+    /** Only Zoho "Untouched" leads show as new leads on Today. */
+    onlyUntouched: boolean;
     pushCalls: boolean;
     syncEveryMin: number;
     leadReminder: boolean;
@@ -209,6 +213,40 @@ function Form({ view }: { view: SalesOsView }) {
           disabled={save.isPending}
           checked={s.importLeads}
           onChange={(v) => save.mutate({ importLeads: v })}
+        />
+        <div className="py-3">
+          <p className="text-sm font-medium">New leads on Today: created</p>
+          <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="New leads on Today: created">
+            {(
+              [
+                ["month", "This month"],
+                ["3months", "Last 3 months"],
+                ["all", "Any time"],
+              ] as const
+            ).map(([v, label]) => (
+              <Button
+                key={v}
+                size="sm"
+                variant={s.todayLeadAge === v ? "default" : "outline"}
+                aria-pressed={s.todayLeadAge === v}
+                disabled={save.isPending}
+                onClick={() => s.todayLeadAge !== v && save.mutate({ todayLeadAge: v })}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+          <Hint>
+            By when the lead was created in Zoho (India time). Older open leads are still added; they wait behind the rep's "New leads created" filter on
+            Today. Recommended: This month.
+          </Hint>
+        </div>
+        <SwitchRow
+          label="Only Untouched leads count as new"
+          hint="Today's new-lead list shows only Sales OS leads still Untouched in Zoho. Not Reachable, Follow-up and other leads Sales OS lists as open are still added (contact and research note) but don't show as new leads."
+          disabled={save.isPending}
+          checked={s.onlyUntouched}
+          onChange={(v) => save.mutate({ onlyUntouched: v })}
         />
         <SwitchRow
           label="Send calls and outcomes to Sales OS"

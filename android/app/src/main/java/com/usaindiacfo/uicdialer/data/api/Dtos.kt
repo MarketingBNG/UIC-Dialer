@@ -780,6 +780,12 @@ data class FollowUpsToday(
     val items: List<FollowUpItem> = emptyList(),
     val upcoming: List<FollowUpItem> = emptyList(),
     val counts: FollowUpCounts = FollowUpCounts(),
+    /** New Sales OS leads shown, by when created in Zoho: "month", "3months" or "all" (null: an older server). */
+    val leadAge: String? = null,
+    /** Open new Sales OS leads created before that period (left out). */
+    val olderLeads: Int = 0,
+    /** Open Sales OS leads no longer Untouched in Zoho (Not Reachable, Follow-up, …), left out. */
+    val notNewLeads: Int = 0,
 )
 
 @Serializable data class MissedCallItem(val clientId: String, val phone: String, val occurredAt: String, val callerName: String? = null)

@@ -60,6 +60,13 @@ object TodayView {
     private const val KEY = "day"
     fun isDay(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false)
     fun setDay(context: Context, day: Boolean) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY, day).apply()
+
+    /** The rep's pick for new Sales OS leads by when they were created ("month", "3months", "all"); null = admin's default. */
+    private const val LEAD_AGE = "lead_age"
+    val LEAD_AGES = listOf("month" to "This month", "3months" to "Last 3 months", "all" to "All")
+    fun leadAge(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(LEAD_AGE, null)?.takeIf { v -> LEAD_AGES.any { it.first == v } }
+    fun setLeadAge(context: Context, age: String) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(LEAD_AGE, age).apply()
 }
 
 /** The day laid out like a calendar (pure; DayLayoutTest). Hours are India time, like the server's day. */

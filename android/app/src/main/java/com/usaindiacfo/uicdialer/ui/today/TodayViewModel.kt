@@ -69,6 +69,10 @@ data class TodayState(
     val lists: List<MyCallList> = emptyList(),
     /** Keys called or snoozed from the queue this session; they move to the end. */
     val called: Set<String> = emptySet(),
+    /** New Sales OS leads shown ("month" / "3months" / "all"; null: older server) and how many older ones are left out. */
+    val leadAge: String? = null,
+    val olderLeads: Int = 0,
+    val notNewLeads: Int = 0,
 ) {
     val queue: List<TodayRow> get() = TodayQueue.order(TodayQueue.merge(overdue + today), called)
 }
@@ -125,7 +129,15 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
     private suspend fun fetchRows(): List<TodayRow> {
         val today = Reminders.fetchToday(c)
         runCatching { ReminderScheduler.reschedule(c.appContext, today) }
+        _state.update { it.copy(leadAge = today.leadAge, olderLeads = today.olderLeads, notNewLeads = today.notNewLeads) }
         return today.items.mapNotNull { it.toTodayRow() }
+    }
+
+    /** The rep picked which new Sales OS leads to see: remembered, and the list reloads. */
+    fun setLeadAge(age: String) {
+        TodayView.setLeadAge(c.appContext, age)
+        _state.update { it.copy(leadAge = age) }
+        refresh()
     }
 
     /** Rows to show when offline. */
@@ -163,7 +175,7 @@ class TodayViewModel(private val c: AppContainer) : ViewModel() {
         // What this phone shows goes to the Health page with the next heartbeat.
         me?.let { com.usaindiacfo.uicdialer.sync.Diag.noteShown(c.appContext, it.calls, it.talkTimeS) }
         val lists = listsAsync.await() ?: _state.value.lists
-        _state.update { TodayState(overdue = overdue, today = today, loading = false, error = error, me = me ?: it.me, lists = lists, called = it.called) }
+        _state.update { TodayState(overdue = overdue, today = today, loading = false, error = error, me = me ?: it.me, lists = lists, called = it.called, leadAge = it.leadAge, olderLeads = it.olderLeads, notNewLeads = it.notNewLeads) }
     }
 
     /**

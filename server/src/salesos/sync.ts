@@ -265,7 +265,7 @@ async function importLeads(
   const source = await salesOsSource(deps);
   const prior = await deps.db.leadEvent.findMany({
     where: { sourceId: source.id, externalId: { in: mine.map((a) => a.leadId) } },
-    select: { id: true, externalId: true, status: true, createdAt: true, assignedToId: true, contactId: true, assignedAt: true, slaDueAt: true, reassignAt: true, payload: true },
+    select: { id: true, externalId: true, status: true, createdAt: true, assignedToId: true, contactId: true, assignedAt: true, slaDueAt: true, reassignAt: true, payload: true, leadCreatedAt: true, zohoStatus: true },
   });
   const seen = new Map(prior.map((p) => [p.externalId!, p]));
   let fetched = 0;
@@ -274,7 +274,19 @@ async function importLeads(
     // Sales OS's clock for this lead (a moved lead gets new times): kept current on the filed event. Timers paused in
     // Sales OS: no call-by / move times, so no countdown, phone reminder or manager alert until they run again.
     const times = timersPaused ? { ...deadlines(a), slaDueAt: null, reassignAt: null } : deadlines(a);
-    if (p && p.status !== "INVALID" && !sameTimes(p, times)) await deps.db.leadEvent.update({ where: { id: p.id }, data: times });
+    // When the lead was created in Zoho (Today hides older ones by default); filled in for leads filed before.
+    const created = when(a.createdAt);
+    const newCreated = !!p && !!created && p.leadCreatedAt?.getTime() !== created.getTime();
+    if (p && p.status !== "INVALID" && (!sameTimes(p, times) || newCreated)) {
+      await deps.db.leadEvent.update({ where: { id: p.id }, data: { ...times, ...(newCreated ? { leadCreatedAt: created } : {}) } });
+    }
+    // Filed before the Zoho status was kept: read it once (within this pass's lead reads).
+    if (p && p.status !== "INVALID" && p.zohoStatus === null && fetched < LEADS_PER_PASS && !limits.blocked(repEmail.get(a.rep!)!, now)) {
+      fetched++;
+      const d = await client.lead(a.leadId, repEmail.get(a.rep!)!).catch(() => null);
+      // "" = read, Sales OS gave no status (not read again).
+      if (d) await deps.db.leadEvent.update({ where: { id: p.id }, data: { zohoStatus: zohoStatusOf(d) ?? "" } });
+    }
     if (p && p.status !== "INVALID") {
       // Sales OS gave the (still uncalled) lead to another rep: follow it, unless the number belongs to someone else.
       const to = repUser.get(a.rep!)!;
@@ -337,7 +349,7 @@ async function importLeads(
         payload,
         repUser.get(a.rep!)!,
       );
-      await deps.db.leadEvent.update({ where: { id: r.leadId }, data: times });
+      await deps.db.leadEvent.update({ where: { id: r.leadId }, data: { ...times, leadCreatedAt: created, zohoStatus: zohoStatusOf(d) ?? "" } });
       out.imported++;
       // The number is another dialer rep's (EXISTING_OWNER): the lead stays with them here, so Sales OS hands it to
       // them too. Otherwise its timer for its own rep runs out and it moves a lead that rep can't see.
@@ -352,6 +364,11 @@ async function importLeads(
     }
   }
   return out;
+}
+
+/** The lead's Zoho Lead Status as Sales OS gives it (null: not given). */
+function zohoStatusOf(d: SalesOsLeadDetail): string | null {
+  return (d.lead.rawStatus || d.lead.legacyStatus || "").trim().slice(0, 100) || null;
 }
 
 /** A hand-over to the number's owner was sent and answered (accepted or refused for good): not sent again. */

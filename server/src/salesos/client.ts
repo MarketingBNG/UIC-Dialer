@@ -42,6 +42,8 @@ export interface SalesOsAssignment {
   assignedAt: string;
   slaDueAt?: string;
   reassignAt?: string;
+  /** When the lead was created in Zoho. */
+  createdAt?: string;
 }
 
 export interface SalesOsMine {
@@ -64,6 +66,9 @@ export interface SalesOsLead {
   linkedinUrl?: string;
   industry?: string;
   country?: string;
+  /** The Zoho Lead Status ("Untouched Lead", "Not Reachable", "Follow-up", …); rawStatus is Zoho's own value. */
+  rawStatus?: string;
+  legacyStatus?: string;
 }
 
 /** The parts of a Sales OS research record the dialer shows (schemas/research.ts there). */

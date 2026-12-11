@@ -575,10 +575,17 @@ export interface FollowUpItem {
   slaDueAt?: string | null;
   reassignAt?: string | null;
 }
+export type LeadAge = "month" | "3months" | "all";
 export interface FollowUpsToday {
   items: FollowUpItem[];
   upcoming: FollowUpItem[];
   counts: { overdue: number; today: number };
+  /** New Sales OS leads shown: created this month / in the last 3 months / all (older servers: missing). */
+  leadAge?: LeadAge;
+  /** Open new Sales OS leads created before that period (left out). */
+  olderLeads?: number;
+  /** Open Sales OS leads no longer Untouched in Zoho (Not Reachable, Follow-up, …), left out. */
+  notNewLeads?: number;
 }
 /** A callback the rep set in Sales OS that the dialer has no follow-up for (day view). */
 export interface SalesOsCallbackItem {

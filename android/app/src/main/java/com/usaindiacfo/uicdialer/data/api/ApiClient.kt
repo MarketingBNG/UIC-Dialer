@@ -200,7 +200,8 @@ class ApiClient(
 
     /** Today's follow-ups and missed-call tasks, plus the next 24 h of follow-ups (for reminders). 404 on older servers. */
     /** v=2 also returns NEW_LEAD items (this app version understands them). */
-    suspend fun followupsToday(): FollowUpsToday = get("/v1/followups/today", mapOf("v" to "2"))
+    /** [leads]: which new Sales OS leads ("month", "3months", "all"); null = the admin's default. */
+    suspend fun followupsToday(leads: String? = null): FollowUpsToday = get("/v1/followups/today", mapOf("v" to "2", "leads" to leads))
     /** The day view: today's follow-ups, missed calls, new leads and Sales OS callbacks. */
     suspend fun myDay(): DayPlan = get("/v1/my/day")
     /** Done / Snooze on a Sales OS callback (kept in the dialer; Sales OS is not changed). */

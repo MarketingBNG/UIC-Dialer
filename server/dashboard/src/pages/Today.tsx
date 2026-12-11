@@ -5,7 +5,7 @@ import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { BASE } from "@/lib/motion";
 import { Link, useSearchParams } from "react-router";
-import { ApiError, api, qs, type ContactPage, type FollowUpItem, type FollowUpsToday, type MeToday, type MyList, type NextResponse } from "../api";
+import { ApiError, api, qs, type ContactPage, type FollowUpItem, type FollowUpsToday, type LeadAge, type MeToday, type MyList, type NextResponse } from "../api";
 import { useMe } from "../App";
 import { CallButton, cleanNumber, isDesktopApp, useDialer } from "../dialer";
 import { formatDuration, formatShortWhen, whatsAppUrl } from "../format";
@@ -131,10 +131,11 @@ function dueText(item: FollowUpItem) {
 export function TodayPage() {
   const me = useMe();
   const dialer = useDialer();
+  const [leadAge, setLeadAge] = useLeadAge();
   const fu = useQuery({
-    queryKey: ["followups-today"],
-    // v=2: also new-lead items (old phone apps don't get them).
-    queryFn: () => api<FollowUpsToday>("/api/followups/today?v=2"),
+    queryKey: ["followups-today", leadAge],
+    // v=2: also new-lead items (old phone apps don't get them). leads: which new Sales OS leads, by when created.
+    queryFn: () => api<FollowUpsToday>(`/api/followups/today?v=2${leadAge ? `&leads=${leadAge}` : ""}`),
     refetchInterval: 60_000,
   });
   const lists = useQuery({ queryKey: ["my-lists"], queryFn: () => api<{ items: MyList[] }>("/api/my/call-lists") });
@@ -187,6 +188,20 @@ export function TodayPage() {
             Day view
           </ToggleGroupItem>
         </ToggleGroup>
+        {view === "queue" && fu.data?.leadAge && (leadAge || (fu.data.olderLeads ?? 0) > 0 || (fu.data.notNewLeads ?? 0) > 0 || fu.data.leadAge !== "month") && (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-muted-foreground">New leads created</span>
+            <ToggleGroup type="single" className="gap-1" aria-label="New leads created" value={fu.data.leadAge} onValueChange={(v) => v && setLeadAge(v as LeadAge)}>
+              {LEAD_AGE_LABELS.map(([v, label]) => (
+                <ToggleGroupItem key={v} value={v} className="min-h-11 rounded-full px-3 sm:min-h-8">
+                  {label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            {(fu.data.olderLeads ?? 0) > 0 && <span className="text-muted-foreground">· {fu.data.olderLeads} older not shown</span>}
+            {(fu.data.notNewLeads ?? 0) > 0 && <span className="text-muted-foreground">· {fu.data.notNewLeads} Not Reachable / Follow-up not shown</span>}
+          </div>
+        )}
         {view === "day" ? (
           <DayView />
         ) : fu.isPending || lists.isPending ? (
@@ -216,6 +231,35 @@ export function TodayPage() {
       </div>
     </div>
   );
+}
+
+const LEAD_AGE_LABELS: [LeadAge, string][] = [
+  ["month", "This month"],
+  ["3months", "Last 3 months"],
+  ["all", "All"],
+];
+const LEAD_AGE_KEY = "uic.todayLeadAge";
+/** The rep's pick for new Sales OS leads (null: the admin's default); remembered on this computer. */
+function useLeadAge(): [LeadAge | null, (v: LeadAge) => void] {
+  const [age, setAge] = useState<LeadAge | null>(() => {
+    try {
+      const v = localStorage.getItem(LEAD_AGE_KEY);
+      return v === "month" || v === "3months" || v === "all" ? v : null;
+    } catch {
+      return null;
+    }
+  });
+  return [
+    age,
+    (v) => {
+      setAge(v);
+      try {
+        localStorage.setItem(LEAD_AGE_KEY, v);
+      } catch {
+        /* private mode: just not remembered */
+      }
+    },
+  ];
 }
 
 type TodayView = "queue" | "day";

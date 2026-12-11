@@ -29,6 +29,12 @@ export const SalesOsSettings = z.object({
   importLeads: z.boolean(),
   // While importLeads is off: these dialer users (ids) still get their Sales OS leads (a tester, or one rep first).
   importOnlyFor: z.array(z.string().uuid()).max(100),
+  // Today shows a rep's new Sales OS leads created in this period (Zoho created time, India time) unless the rep picks
+  // another: month = this calendar month, 3months = this and the 2 before, all = every open lead.
+  todayLeadAge: z.enum(["month", "3months", "all"]),
+  // Only leads whose Zoho Lead Status is still "Untouched" show as new leads on Today; Not Reachable / Follow-up ones
+  // Sales OS lists as open are filed (contact, note) but left off the new-lead list.
+  onlyUntouched: z.boolean(),
   // Dialer calls to Sales OS leads are sent to Sales OS's dialer webhook.
   pushCalls: z.boolean(),
   syncEveryMin: z.number().int().min(1).max(60),
@@ -62,6 +68,8 @@ export const defaultsSalesOs = (): SalesOsSettings => ({
   apiKey: null,
   importLeads: true,
   importOnlyFor: [],
+  todayLeadAge: "month",
+  onlyUntouched: true,
   pushCalls: true,
   syncEveryMin: 1,
   leadReminder: true,

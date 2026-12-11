@@ -497,6 +497,58 @@ describe("Sales OS rate limits and refusals", () => {
     expect((await t.db.leadEvent.findFirstOrThrow({ where: { externalId: leadId } })).slaDueAt?.toISOString()).toBe(due);
   });
 
+  it("Today shows new Sales OS leads created this month by default; older ones wait behind the filter", async () => {
+    await on();
+    const rep = await t.db.user.create({ data: { email: uniqueEmail("sosage") } });
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "ag", name: "Age", email: rep.email }];
+    const mk = (name: string, createdAt: string | undefined) => {
+      const leadId = `zl_${randomUUID().slice(0, 8)}`;
+      fake.leads.set(leadId, { lead: { id: leadId, lastName: name, phone: `+91${randomMobile()}` }, research: null });
+      fake.open.push({ leadId, tier: "A", rep: "ag", assignedAt: new Date().toISOString(), ...(createdAt ? { createdAt } : {}) });
+    };
+    const now = new Date();
+    const old = new Date(now.getTime() - 400 * 24 * 3600_000).toISOString();
+    mk("Fresh", now.toISOString());
+    mk("Last year", old);
+    mk("No date", undefined);
+    await new SalesOsLoop(deps(), { clientFor: () => fake.asClient() }).runOnce();
+    const today = (leads?: "month" | "3months" | "all") => followUpsToday(deps(), rep.id, now, { v2: true, leads });
+    const def = await today();
+    expect(def.leadAge).toBe("month");
+    expect(def.items.map((i) => i.name).sort()).toEqual(["Fresh", "No date"]);
+    expect(def.olderLeads).toBe(1);
+    expect((await today("all")).items.map((i) => i.name).sort()).toEqual(["Fresh", "Last year", "No date"]);
+    // Through the phone route, and the admin's default from Settings.
+    await saveSalesOsSettings(t.db, { ...(await getSalesOsSettings(t.db, { fresh: true })), todayLeadAge: "all" });
+    expect((await today()).olderLeads).toBe(0);
+    await on();
+  });
+
+  it("only leads still Untouched in Zoho show as new leads; Not Reachable / Follow-up ones are filed but left off", async () => {
+    await on();
+    const rep = await t.db.user.create({ data: { email: uniqueEmail("sosuntouched") } });
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "ut", name: "U", email: rep.email }];
+    const mk = (name: string, rawStatus?: string) => {
+      const leadId = `zl_${randomUUID().slice(0, 8)}`;
+      fake.leads.set(leadId, { lead: { id: leadId, lastName: name, phone: `+91${randomMobile()}`, ...(rawStatus ? { rawStatus } : {}) }, research: null });
+      fake.open.push({ leadId, tier: "A", rep: "ut", assignedAt: new Date().toISOString(), createdAt: new Date().toISOString() });
+    };
+    mk("Fresh", "Untouched Lead");
+    mk("CNR", "Not Reachable");
+    mk("Chasing", "Follow-up");
+    mk("Unknown");
+    await new SalesOsLoop(deps(), { clientFor: () => fake.asClient() }).runOnce();
+    const r = await followUpsToday(deps(), rep.id, new Date(), { v2: true });
+    expect(r.items.map((i) => i.name).sort()).toEqual(["Fresh", "Unknown"]);
+    expect(r.notNewLeads).toBe(2);
+    expect(await t.db.leadEvent.count({ where: { externalId: { in: fake.open.map((a) => a.leadId) } } })).toBe(4);
+    await saveSalesOsSettings(t.db, { ...(await getSalesOsSettings(t.db, { fresh: true })), onlyUntouched: false });
+    expect((await followUpsToday(deps(), rep.id, new Date(), { v2: true })).items).toHaveLength(4);
+    await on();
+  });
+
   it("a rep over their own limit is skipped until Retry-After and keeps their list; the other reps go on", async () => {
     await on();
     const [a, b] = await Promise.all([

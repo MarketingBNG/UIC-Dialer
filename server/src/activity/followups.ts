@@ -2,7 +2,7 @@ import { z } from "zod";
 import { HttpError, type Deps } from "../context.js";
 import { Prisma, type ContactStatus } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
-import { istDay, repContactScope } from "./service.js";
+import { IST_OFFSET_MS, istDay, repContactScope } from "./service.js";
 import { getAiSettings } from "../adminSettings/ai.js";
 import { sourcesVisible } from "../ai/brief.js";
 import { headsUpBrief, salesOsResearch } from "../salesos/research.js";
@@ -13,6 +13,18 @@ import { SALES_OS_SOURCE } from "../salesos/sync.js";
 export const PHONE_ONLINE_MS = 75 * 60 * 1000;
 const TODAY_MAX = 500;
 const HOUR_MS = 3600 * 1000;
+
+/** Which new Sales OS leads Today shows, by when the lead was created in Zoho (India time). */
+export const LEAD_AGES = ["month", "3months", "all"] as const;
+export type LeadAge = (typeof LEAD_AGES)[number];
+export const LeadAgeQuery = z.object({ leads: z.enum(LEAD_AGES).optional() });
+
+/** Start of the period: this calendar month, or this and the 2 before (India time); null = no limit. */
+export function leadAgeCutoff(age: LeadAge, now = new Date()): Date | null {
+  if (age === "all") return null;
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
+  return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth() - (age === "3months" ? 2 : 0), 1) - IST_OFFSET_MS);
+}
 
 export const MissedItem = z.object({
   clientId: z.string().min(1).max(120),
@@ -172,7 +184,7 @@ async function briefsFor(deps: Deps, userId: string, contacts: { id: string; pho
  * The rep's own follow-ups due by the end of today (IST), missed-call / new-lead tasks, and the next 24 h of contact
  * follow-ups. NEW_LEAD tasks only with `v2` (old apps' Kotlin enum would reject the unknown kind).
  */
-export async function followUpsToday(deps: Deps, userId: string, now = new Date(), opts: { v2?: boolean } = {}) {
+export async function followUpsToday(deps: Deps, userId: string, now = new Date(), opts: { v2?: boolean; leads?: LeadAge } = {}) {
   const { start, end } = istDay(now);
   const horizon = new Date(Math.max(end.getTime(), now.getTime() + 24 * HOUR_MS));
   // Settings > Sales OS "Add reps' open Sales OS leads to their Today list" off and nobody picked to get them anyway:
@@ -180,6 +192,37 @@ export async function followUpsToday(deps: Deps, userId: string, now = new Date(
   // reps picked, a lead filed to another rep (it owns the number) shows for that rep too.
   const sos = await getSalesOsSettings(deps.db);
   const hideSalesOs = !(sos.enabled && (sos.importLeads || sos.importOnlyFor.length > 0));
+  // New Sales OS leads created before the period (the rep's pick, else Settings > Sales OS) wait behind the filter.
+  const leadAge = opts.leads ?? sos.todayLeadAge;
+  const cutoff = leadAgeCutoff(leadAge, now);
+  const taskBase: Prisma.FollowUpTaskWhereInput = {
+    userId,
+    state: "OPEN",
+    dueAt: { lt: end },
+    ...(opts.v2 ? {} : { kind: "MISSED_CALL" as const }),
+    ...(hideSalesOs ? { NOT: { leadEvent: { is: { source: { is: { name: SALES_OS_SOURCE } } } } } } : {}),
+  };
+  // Listed positively (a NOT around the lead's date would also drop leads with no date: NULL in SQL). Older than the
+  // period, or (Settings > Sales OS) no longer Untouched in Zoho: Not Reachable / Follow-up leads aren't new leads.
+  // A status is known ("" = Sales OS gave none: shown) and isn't Untouched.
+  const pipeline: Prisma.LeadEventWhereInput = {
+    AND: [{ zohoStatus: { not: null } }, { zohoStatus: { not: "" } }],
+    NOT: { zohoStatus: { contains: "untouched", mode: "insensitive" } },
+  };
+  const salesOsNew = (extra: Prisma.LeadEventWhereInput) =>
+    deps.db.followUpTask.findMany({
+      where: { ...taskBase, kind: "NEW_LEAD", leadEvent: { is: { source: { is: { name: SALES_OS_SOURCE } }, ...extra } } },
+      select: { id: true },
+    });
+  const [older, notNew] =
+    opts.v2 && !hideSalesOs
+      ? await Promise.all([
+          cutoff ? salesOsNew({ leadCreatedAt: { lt: cutoff } }) : Promise.resolve([]),
+          sos.onlyUntouched ? salesOsNew(pipeline) : Promise.resolve([]),
+        ])
+      : [[], []];
+  const olderLeads = older.length;
+  const hidden = [...new Set([...older, ...notNew].map((t) => t.id))];
   const [contacts, upcoming, tasks] = await Promise.all([
     deps.db.contact.findMany({
       where: { AND: [repContactScope(userId), { nextFollowUpAt: { lt: end } }] },
@@ -194,13 +237,7 @@ export async function followUpsToday(deps: Deps, userId: string, now = new Date(
       select: contactSelect,
     }),
     deps.db.followUpTask.findMany({
-      where: {
-        userId,
-        state: "OPEN",
-        dueAt: { lt: end },
-        ...(opts.v2 ? {} : { kind: "MISSED_CALL" as const }),
-        ...(hideSalesOs ? { NOT: { leadEvent: { is: { source: { is: { name: SALES_OS_SOURCE } } } } } } : {}),
-      },
+      where: hidden.length > 0 ? { AND: [taskBase, { id: { notIn: hidden } }] } : taskBase,
       orderBy: [{ dueAt: "asc" }, { id: "asc" }],
       take: TODAY_MAX,
       include: taskInclude,
@@ -219,6 +256,11 @@ export async function followUpsToday(deps: Deps, userId: string, now = new Date(
     items,
     upcoming: upcomingItems,
     counts: countItems(items),
+    /** The period shown for new Sales OS leads, and how many older open ones it leaves out. */
+    leadAge,
+    olderLeads,
+    /** Open Sales OS leads left off because Zoho no longer has them as Untouched (Not Reachable, Follow-up, …). */
+    notNewLeads: notNew.length,
   };
 }
 

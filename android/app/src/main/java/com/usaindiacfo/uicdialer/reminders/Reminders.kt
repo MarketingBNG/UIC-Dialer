@@ -110,7 +110,7 @@ object Reminders {
      */
     suspend fun fetchToday(c: AppContainer): FollowUpsToday {
         val today = try {
-            c.apiClient.followupsToday()
+            c.apiClient.followupsToday(com.usaindiacfo.uicdialer.ui.today.TodayView.leadAge(c.appContext))
         } catch (e: ApiException) {
             if (e.code != 404 || !e.fromServer) throw e
             val list = c.apiClient.followups().items

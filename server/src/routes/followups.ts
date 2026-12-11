@@ -7,7 +7,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
 import { isDnc } from "../activity/dnc.js";
 import { audit } from "../audit.js";
-import { FollowUpPatch, MissedItem, followUpsToday, patchTask, phoneStatus, saveMissed } from "../activity/followups.js";
+import { FollowUpPatch, LeadAgeQuery, MissedItem, followUpsToday, patchTask, phoneStatus, saveMissed } from "../activity/followups.js";
 
 const DialIntentBody = z.object({
   clientId: z.uuid(),
@@ -55,7 +55,7 @@ export async function followupRoutes(app: FastifyInstance, deps: Deps) {
     return { results };
   });
 
-  app.get("/v1/followups/today", device, async (req) => followUpsToday(deps, currentUser(req).id, new Date(), { v2: isV2(req) }));
+  app.get("/v1/followups/today", device, async (req) => followUpsToday(deps, currentUser(req).id, new Date(), { v2: isV2(req), leads: LeadAgeQuery.parse(req.query ?? {}).leads }));
 
   app.patch("/v1/followups/:taskId", device, async (req) =>
     patchTask(deps, currentUser(req).id, taskParam(req), FollowUpPatch.parse(req.body)),
@@ -73,7 +73,7 @@ export async function followupRoutes(app: FastifyInstance, deps: Deps) {
 
   // ---- Dashboard / desktop ----
 
-  app.get("/api/followups/today", anyone, async (req) => followUpsToday(deps, currentUser(req).id, new Date(), { v2: isV2(req) }));
+  app.get("/api/followups/today", anyone, async (req) => followUpsToday(deps, currentUser(req).id, new Date(), { v2: isV2(req), leads: LeadAgeQuery.parse(req.query ?? {}).leads }));
 
   app.patch("/api/followups/:taskId", anyone, async (req) =>
     patchTask(deps, currentUser(req).id, taskParam(req), FollowUpPatch.parse(req.body)),

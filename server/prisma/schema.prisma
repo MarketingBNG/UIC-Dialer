@@ -890,6 +890,10 @@ model LeadEvent {
   slaDueAt     DateTime? @map("sla_due_at")
   reassignAt   DateTime? @map("reassign_at")
   slaAlertedAt DateTime? @map("sla_alerted_at")
+  // Sales OS leads: when the lead was created in Zoho (Today shows only leads created in the chosen period).
+  leadCreatedAt DateTime? @map("lead_created_at")
+  // Sales OS leads: the Zoho Lead Status when filed ("Untouched Lead", "Not Reachable", …).
+  zohoStatus    String?   @map("zoho_status")
 
   source     LeadSource?   @relation(fields: [sourceId], references: [id], onDelete: SetNull)
   contact    Contact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)

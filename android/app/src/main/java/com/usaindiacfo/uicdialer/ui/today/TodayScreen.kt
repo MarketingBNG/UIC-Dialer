@@ -215,6 +215,28 @@ fun TodayScreen(
             state.error?.let { item(key = "error") { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) } }
 
             item(key = "view") { TodayViewSwitch(dayView) { dayView = it; TodayView.setDay(context, it) } }
+            // New Sales OS leads by when they were created: shown once older ones are left out or the rep changed it.
+            val age = state.leadAge
+            if (!dayView && age != null && (state.olderLeads > 0 || state.notNewLeads > 0 || age != "month" || TodayView.leadAge(context) != null)) item(key = "lead-age") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "New leads created" + (if (state.olderLeads > 0) " · ${state.olderLeads} older not shown" else "") +
+                            (if (state.notNewLeads > 0) " · ${state.notNewLeads} Not Reachable / Follow-up not shown" else ""),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TodayView.LEAD_AGES.forEach { (v, label) ->
+                            androidx.compose.material3.FilterChip(
+                                selected = age == v,
+                                onClick = { if (age != v) vm.setLeadAge(v) },
+                                label = { Text(label) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            )
+                        }
+                    }
+                }
+            }
             if (dayView) {
                 if (dayState.loading && dayState.plan == null) item(key = "day-loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 dayItems(dayState, nowMs, dayVm, call, onOpenContact)
