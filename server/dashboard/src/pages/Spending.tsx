@@ -22,6 +22,12 @@ interface SpendView {
   lines: SpendLine[];
   totalUsd: number;
   firefliesBudgetMinutes: number;
+  /** New calls vs older (backlog / import) calls: Claude cost, calls it was spent on, Fireflies minutes. */
+  byCallType?: Record<"new" | "old", { usd: number; calls: number; minutes: number }>;
+  /** Claude cost by the rep whose calls it was spent on (biggest first). */
+  byRep?: { userId: string; name: string; usd: number; calls: number }[];
+  /** Claude cost paid for jobs that ended without a result. */
+  wasted?: { usd: number; jobs: number };
 }
 
 const VENDOR: Record<string, string> = { anthropic: "Anthropic (Claude)", fireflies: "Fireflies" };
@@ -114,6 +120,81 @@ export function SpendingPage() {
           </p>
         </Card>
       )}
+      {d && d.lines.length > 0 && <WhereItWent d={d} />}
     </>
+  );
+}
+
+const pct = (part: number, whole: number) => (whole > 0 ? `${Math.round((part / whole) * 100)}%` : "–");
+
+/** Where the money went: new vs older calls, by rep, and what was paid for no result. */
+function WhereItWent({ d }: { d: SpendView }) {
+  const t = d.byCallType;
+  const reps = d.byRep ?? [];
+  const claude = t ? t.new.usd + t.old.usd : 0;
+  const minutes = t ? t.new.minutes + t.old.minutes : 0;
+  return (
+    <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      {t && (
+        <Card className="p-0">
+          <h2 className="px-4 pt-4 font-semibold">New calls vs older calls</h2>
+          <p className="px-4 pb-2 text-xs text-muted-foreground">Older calls come from the phones' history and imports. They are transcribed only when someone taps Transcribe (Settings › AI).</p>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Calls</TableHead>
+                <TableHead className="text-right">Claude</TableHead>
+                <TableHead className="text-right">Fireflies minutes</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {(["new", "old"] as const).map((k) => (
+                <TableRow key={k}>
+                  <TableCell>
+                    {k === "new" ? "New calls" : "Older calls"}
+                    <span className="block text-xs text-muted-foreground">{t[k].calls.toLocaleString()} calls</span>
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {usd(t[k].usd)} <span className="text-xs text-muted-foreground">({pct(t[k].usd, claude)})</span>
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {t[k].minutes.toLocaleString()} <span className="text-xs text-muted-foreground">({pct(t[k].minutes, minutes)})</span>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          {d.wasted && d.wasted.usd > 0 && (
+            <p className="px-4 py-2 text-xs text-muted-foreground">
+              Paid for no result: {usd(d.wasted.usd)} on {d.wasted.jobs.toLocaleString()} jobs that failed after their tries.
+            </p>
+          )}
+        </Card>
+      )}
+      {reps.length > 0 && (
+        <Card className="p-0">
+          <h2 className="px-4 pt-4 font-semibold">By rep</h2>
+          <p className="px-4 pb-2 text-xs text-muted-foreground">Claude cost on each rep's calls (translation, summaries, scores, plans).</p>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Rep</TableHead>
+                <TableHead className="text-right">Calls</TableHead>
+                <TableHead className="text-right">Claude</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {reps.map((r) => (
+                <TableRow key={r.userId}>
+                  <TableCell>{r.name}</TableCell>
+                  <TableCell className="text-right tabular-nums">{r.calls.toLocaleString()}</TableCell>
+                  <TableCell className="text-right tabular-nums">{usd(r.usd)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </Card>
+      )}
+    </div>
   );
 }

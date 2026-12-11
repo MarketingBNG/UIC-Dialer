@@ -80,9 +80,48 @@ export async function spendReport(db: Db, month: string, now = new Date()): Prom
   return { app: "uic", month, updatedAt: now.toISOString(), lines };
 }
 
-/** Our own Spending page: the report plus the Fireflies plan size, for context. */
+/**
+ * Our own Spending page: the report, the Fireflies plan size, and where the money went: new calls vs older
+ * (backlog / import) calls, by rep (the rep whose call it was), and Claude cost paid for jobs that gave no result.
+ */
 export async function spendView(db: Db, month: string) {
-  const [report, ff] = await Promise.all([spendReport(db, month), getFirefliesState(db)]);
+  const { start, end } = monthRange(month);
+  const [report, ff, byType, ffByType, byRep, wasted] = await Promise.all([
+    spendReport(db, month),
+    getFirefliesState(db),
+    db.$queryRaw<{ isNew: boolean; usd: number | null; calls: bigint }[]>`
+      SELECT (c."source" = 'LIVE') AS "isNew", sum(j."cost_usd") AS "usd", count(DISTINCT c."id") AS "calls"
+      FROM "jobs" j JOIN "calls" c ON c."id" = j."call_id"
+      WHERE j."cost_at" >= ${start} AND j."cost_at" < ${end} AND j."cost_usd" IS NOT NULL
+      GROUP BY 1`,
+    db.$queryRaw<{ live: boolean; minutes: bigint | null }[]>`
+      SELECT "live", sum(coalesce("actual_minutes", "minutes")) AS "minutes"
+      FROM "fireflies_reservations"
+      WHERE "month" = ${month} AND "status" IN ('COMMITTED', 'RESERVED')
+      GROUP BY 1`,
+    db.$queryRaw<{ userId: string; name: string; usd: number | null; calls: bigint }[]>`
+      SELECT u."id" AS "userId", coalesce(u."name", u."email") AS "name", sum(j."cost_usd") AS "usd", count(DISTINCT c."id") AS "calls"
+      FROM "jobs" j JOIN "calls" c ON c."id" = j."call_id" JOIN "users" u ON u."id" = c."user_id"
+      WHERE j."cost_at" >= ${start} AND j."cost_at" < ${end} AND j."cost_usd" IS NOT NULL
+      GROUP BY 1, 2
+      ORDER BY 3 DESC NULLS LAST`,
+    // Paid, but the job ended without a result (gave up after retries, or its result was thrown away).
+    db.$queryRaw<{ jobs: bigint; usd: number | null }[]>`
+      SELECT count(*) AS "jobs", sum("cost_usd") AS "usd"
+      FROM "jobs"
+      WHERE "cost_at" >= ${start} AND "cost_at" < ${end} AND "cost_usd" IS NOT NULL AND "status" = 'FAILED'`,
+  ]);
   const total = report.lines.reduce((s, l) => s + (l.usd ?? 0), 0);
-  return { ...report, totalUsd: round(total), firefliesBudgetMinutes: ff.budgetMinutes };
+  const side = (isNew: boolean) => {
+    const c = byType.find((r) => r.isNew === isNew);
+    return { usd: round(Number(c?.usd ?? 0)), calls: Number(c?.calls ?? 0), minutes: Number(ffByType.find((r) => r.live === isNew)?.minutes ?? 0) };
+  };
+  return {
+    ...report,
+    totalUsd: round(total),
+    firefliesBudgetMinutes: ff.budgetMinutes,
+    byCallType: { new: side(true), old: side(false) },
+    byRep: byRep.map((r) => ({ userId: r.userId, name: r.name, usd: round(Number(r.usd ?? 0)), calls: Number(r.calls) })),
+    wasted: { usd: round(Number(wasted[0]?.usd ?? 0)), jobs: Number(wasted[0]?.jobs ?? 0) },
+  };
 }

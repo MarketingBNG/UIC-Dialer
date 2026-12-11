@@ -67,6 +67,10 @@ describe("spend", () => {
     const page = await t.app.inject({ method: "GET", url: `/api/spend?month=${MONTH}`, headers: await t.sessionFor(adminEmail) });
     expect(page.json()).toMatchObject({ month: MONTH, totalUsd: 0.024 });
     expect(page.json().firefliesBudgetMinutes).toEqual(expect.any(Number));
+    // Where it went: new vs older calls (Claude and Fireflies minutes), by rep, and paid for no result.
+    expect(page.json().byCallType).toEqual({ new: { usd: 0.024, calls: 1, minutes: 2 }, old: { usd: 0, calls: 0, minutes: 4 } });
+    expect(page.json().byRep).toEqual([{ userId, name: adminEmail, usd: 0.024, calls: 1 }]);
+    expect(page.json().wasted).toEqual({ usd: 0.005, jobs: 1 });
     const rep = uniqueEmail("spendrep");
     await t.db.user.create({ data: { email: rep } });
     expect((await t.app.inject({ method: "GET", url: `/api/spend?month=${MONTH}`, headers: await t.sessionFor(rep) })).statusCode).toBe(403);
