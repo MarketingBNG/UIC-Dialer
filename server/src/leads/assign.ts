@@ -37,7 +37,9 @@ export function nextInPool(pool: string[], cursor: string | null): string | null
 }
 
 /**
- * Picks the next rep round-robin with the cursor row locked (FOR UPDATE), so concurrent leads take turns.
+ * Picks the next rep round-robin with the cursor row locked, so concurrent leads take turns. FOR NO KEY UPDATE, not FOR
+ * UPDATE: only the cursor changes, and FOR UPDATE also blocked the key-share lock another request's lead event takes
+ * on this row (its foreign key). Two leads for the same new number then deadlocked (P2034) and one answered 500.
  * Source leads use lead_sources.rr_cursor over its pool (empty = all active AGENT/MANAGER users);
  * manual leads use the alert_states row "lead-rr:manual" (last id in `message`) over all active reps.
  */
@@ -46,13 +48,13 @@ async function pickRep(tx: Tx, source: LeadSource | null): Promise<string | null
   let poolIds: string[] = [];
   if (source) {
     const [row] = await tx.$queryRaw<{ rr_cursor: string | null; rep_pool: string[] | null }[]>`
-      SELECT "rr_cursor", "rep_pool" FROM "lead_sources" WHERE "id" = ${source.id}::uuid FOR UPDATE`;
+      SELECT "rr_cursor", "rep_pool" FROM "lead_sources" WHERE "id" = ${source.id}::uuid FOR NO KEY UPDATE`;
     cursor = row?.rr_cursor ?? null;
     poolIds = row?.rep_pool ?? [];
   } else {
     await tx.alertState.createMany({ data: [{ key: MANUAL_RR_KEY }], skipDuplicates: true });
     const [row] = await tx.$queryRaw<{ message: string | null }[]>`
-      SELECT "message" FROM "alert_states" WHERE "key" = ${MANUAL_RR_KEY} FOR UPDATE`;
+      SELECT "message" FROM "alert_states" WHERE "key" = ${MANUAL_RR_KEY} FOR NO KEY UPDATE`;
     cursor = row?.message ?? null;
   }
   let pool: string[] = [];

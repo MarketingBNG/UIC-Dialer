@@ -204,21 +204,23 @@ export async function leadRoutes(app: FastifyInstance, deps: Deps) {
         }
         return reply.code(400).send({ error: "No valid phone number in the lead" });
       }
-      try {
-        const r = await assignLead(deps, source, { ...f, phoneE164 }, body);
-        return { ok: true, ...r };
-      } catch (e) {
-        // The same lead posted twice at once: the first one's event answers.
-        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
-          if (f.externalId) {
+      // A few tries: the same lead or number posted several times at once collides with the other requests.
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const r = await assignLead(deps, source, { ...f, phoneE164 }, body);
+          return { ok: true, ...r };
+        } catch (e) {
+          const code = e instanceof Prisma.PrismaClientKnownRequestError ? e.code : null;
+          // The same lead posted twice at once: the first one's event answers.
+          if (code === "P2002" && f.externalId) {
             const prior = await deps.db.leadEvent.findUnique({ where: { sourceId_externalId: { sourceId: source.id, externalId: f.externalId } } });
             if (prior) return { ok: true, ...(await leadResultOf(deps, prior.id)) };
           }
-          // The same new number posted twice at once (no external id): the other request created the contact,
-          // so a retry takes the existing-contact path.
-          return { ok: true, ...(await assignLead(deps, source, { ...f, phoneE164 }, body)) };
+          // P2002: the same new number posted at once (no external id): another request created the contact, so a
+          // retry takes the existing-contact path. P2034: a write conflict or deadlock with such a request.
+          if ((code === "P2002" || code === "P2034") && attempt < 3) continue;
+          throw e;
         }
-        throw e;
       }
     },
   );
