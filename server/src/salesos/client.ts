@@ -48,6 +48,8 @@ export interface SalesOsMine {
   rep: string | null;
   open: SalesOsAssignment[];
   callbacks: (SalesOsAssignment & { callbackAt?: string })[];
+  /** Sales OS paused every call timer (no reminders, no moves): the dialer shows no call-by countdown meanwhile. */
+  timersPaused?: boolean;
 }
 
 export interface SalesOsLead {
@@ -148,7 +150,16 @@ export class SalesOsClient {
   /** One rep's queue. rep = their Sales OS rep key (null: not a Sales OS rep). */
   async mine(actAs: string): Promise<SalesOsMine> {
     const r = await this.call<Partial<SalesOsMine> | null>("GET", "/api/allocation/mine", this.as(actAs));
-    return { rep: r?.rep ?? null, open: r?.open ?? [], callbacks: r?.callbacks ?? [] };
+    return { rep: r?.rep ?? null, open: r?.open ?? [], callbacks: r?.callbacks ?? [], timersPaused: r?.timersPaused === true };
+  }
+
+  /**
+   * Hands an allocated lead to another rep (rep key or email), acting as the rep who holds it now; Sales OS restarts
+   * its timers for the new rep and logs the override. 200 also when it is already that rep's. 400 reason_required /
+   * unknown_rep, 403 not_your_lead, 404 not_assigned, 409 closed.
+   */
+  async handover(leadId: string, rep: string, reason: string, actAs: string): Promise<void> {
+    await this.call("POST", `/api/allocation/lead/${encodeURIComponent(leadId)}/handover`, this.as(actAs), { rep, reason });
   }
 
   lead(id: string, actAs: string) {

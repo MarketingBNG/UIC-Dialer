@@ -136,6 +136,20 @@ object OutcomeLogic {
         return defs.firstOrNull { it.key == "no_answer" } ?: defs.firstOrNull { it.baseOutcome == base && it.ruleEnum == OutcomeRule.NONE }
     }
 
+    /**
+     * The outcomes offered for this call. One the phone logged as 0 s had no conversation (never answered, or picked
+     * up and cut at once): only outcomes that don't claim one (No answer, Call back, a remove / wrong number). So the
+     * dialer, Zoho and Sales OS never show "Interested" on a call nobody talked on. All of them when the duration is
+     * unknown (no call-log permission) or none would fit (an admin list without those).
+     */
+    fun forDuration(durationS: Int?, defs: List<OutcomeDto>): List<OutcomeDto> {
+        if (durationS != 0) return defs
+        val fit = defs.filter {
+            it.baseOutcome == CallOutcome.NO_ANSWER || it.baseOutcome == CallOutcome.CALL_BACK || it.ruleEnum == OutcomeRule.REMOVE_FROM_LISTS
+        }
+        return fit.ifEmpty { defs }
+    }
+
     /** "#16A34A" to ARGB; null when malformed. */
     fun parseColor(hex: String?): Long? {
         val h = hex?.removePrefix("#") ?: return null

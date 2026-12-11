@@ -38,7 +38,19 @@ export interface SalesOsStatus {
   reps: RepMatch[];
   /** notInSalesOs: active dialer users Sales OS doesn't know as reps (skipped). */
   /** held: reps not read this pass (their own Sales OS rate limit, or Sales OS busy); their last queue is kept. */
-  lastRun: { openLeads: number; notInSalesOs: number; held?: number; imported: number; skipped: number; noPhone: number; failed: number; moved: number } | null;
+  /** handedOver: leads Sales OS handed to the dialer rep who owns the number. timersPaused: Sales OS paused its call timers. */
+  lastRun: {
+    openLeads: number;
+    notInSalesOs: number;
+    held?: number;
+    imported: number;
+    skipped: number;
+    noPhone: number;
+    failed: number;
+    moved: number;
+    handedOver?: number;
+    timersPaused?: boolean;
+  } | null;
   /** Calls and outcomes sent back (every 20 s). */
   lastSend: { at: Date; pushed: number; notMatched: number; pushErrors: number; outcomes: number; outcomeErrors: number } | null;
   lastSendError: string | null;
@@ -139,6 +151,8 @@ export async function readQueues(deps: Deps, client: SalesOsClient, limits = new
   /** Dialer user ids not read this pass (rate limited or Sales OS busy): keep their last reps / callbacks. */
   const held: string[] = [];
   let notInSalesOs = 0;
+  /** Sales OS paused every call timer (any rep's answer says so: it is one switch for all). */
+  let timersPaused = false;
   const HELD = Symbol("held");
   for (let i = 0; i < users.length; i += QUEUE_CONCURRENCY) {
     // Users Sales OS refused recently are not asked again yet (an admin with no Sales OS account was asked ~1,400
@@ -180,6 +194,7 @@ export async function readQueues(deps: Deps, client: SalesOsClient, limits = new
       if (m instanceof Error || m === null || typeof m !== "object") throw m;
       const r = m as SalesOsMine;
       limits.ok();
+      if (r.timersPaused) timersPaused = true;
       if (!r.rep) {
         notInSalesOs++;
         limits.unknown(u.email, now, recheckUnknownMs);
@@ -198,7 +213,7 @@ export async function readQueues(deps: Deps, client: SalesOsClient, limits = new
       );
     });
   }
-  return { reps, open, notInSalesOs, callbacks, held };
+  return { reps, open, notInSalesOs, callbacks, held, timersPaused };
 }
 
 /** The "Sales OS" lead source, created (inactive: it never takes webhook posts) on first use. */
@@ -233,8 +248,16 @@ const sameTimes = (p: Times, t: Times) =>
   (["assignedAt", "slaDueAt", "reassignAt"] as const).every((k) => (p[k]?.getTime() ?? null) === (t[k]?.getTime() ?? null));
 
 /** Open Sales OS leads of matched reps become dialer contacts + a "New lead" task + the research note. */
-async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssignment[], reps: RepMatch[], now: Date, limits = new PersonLimits()) {
-  const out = { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
+async function importLeads(
+  deps: Deps,
+  client: SalesOsClient,
+  open: SalesOsAssignment[],
+  reps: RepMatch[],
+  now: Date,
+  limits = new PersonLimits(),
+  timersPaused = false,
+) {
+  const out = { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0, handedOver: 0 };
   const repUser = new Map(reps.map((r) => [r.key, r.userId]));
   const repEmail = new Map(reps.map((r) => [r.key, r.email]));
   const mine = open.filter((a) => a.rep && repUser.has(a.rep));
@@ -242,21 +265,26 @@ async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssig
   const source = await salesOsSource(deps);
   const prior = await deps.db.leadEvent.findMany({
     where: { sourceId: source.id, externalId: { in: mine.map((a) => a.leadId) } },
-    select: { id: true, externalId: true, status: true, createdAt: true, assignedToId: true, contactId: true, assignedAt: true, slaDueAt: true, reassignAt: true },
+    select: { id: true, externalId: true, status: true, createdAt: true, assignedToId: true, contactId: true, assignedAt: true, slaDueAt: true, reassignAt: true, payload: true },
   });
   const seen = new Map(prior.map((p) => [p.externalId!, p]));
   let fetched = 0;
   for (const a of mine) {
     const p = seen.get(a.leadId);
-    // Sales OS's clock for this lead (a moved lead gets new times): kept current on the filed event.
-    const times = deadlines(a);
+    // Sales OS's clock for this lead (a moved lead gets new times): kept current on the filed event. Timers paused in
+    // Sales OS: no call-by / move times, so no countdown, phone reminder or manager alert until they run again.
+    const times = timersPaused ? { ...deadlines(a), slaDueAt: null, reassignAt: null } : deadlines(a);
     if (p && p.status !== "INVALID" && !sameTimes(p, times)) await deps.db.leadEvent.update({ where: { id: p.id }, data: times });
     if (p && p.status !== "INVALID") {
       // Sales OS gave the (still uncalled) lead to another rep: follow it, unless the number belongs to someone else.
       const to = repUser.get(a.rep!)!;
       // Only a lead we actually gave to a rep follows: an EXISTING_OWNER lead stays with that owner, a DNC one with nobody.
       if (p.status === "ASSIGNED" && p.assignedToId !== to && p.contactId && (await moveLead(deps, p.id, p.contactId, p.assignedToId, to))) out.moved++;
-      else out.skipped++;
+      else if (p.status === "EXISTING_OWNER" && p.assignedToId && p.assignedToId !== to && !handoverTried(p.payload)) {
+        // Filed to the rep who owns the number, but Sales OS still has it with its own rep: hand it over (again).
+        if (await handOver(deps, client, a.leadId, p.id, p.payload, p.assignedToId, repEmail.get(a.rep!)!, limits, now)) out.handedOver++;
+        else out.skipped++;
+      } else out.skipped++;
       continue;
     }
     if (p && now.getTime() - p.createdAt.getTime() <= NO_PHONE_RETRY_MS) {
@@ -311,6 +339,12 @@ async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssig
       );
       await deps.db.leadEvent.update({ where: { id: r.leadId }, data: times });
       out.imported++;
+      // The number is another dialer rep's (EXISTING_OWNER): the lead stays with them here, so Sales OS hands it to
+      // them too. Otherwise its timer for its own rep runs out and it moves a lead that rep can't see.
+      const to = repUser.get(a.rep!)!;
+      if (r.status === "EXISTING_OWNER" && r.assignedTo && r.assignedTo.id !== to) {
+        if (await handOver(deps, client, a.leadId, r.leadId, payload, r.assignedTo.id, actAs, limits, now)) out.handedOver++;
+      }
     } catch (e) {
       // Another pass (or server) filed it at the same moment.
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") out.skipped++;
@@ -318,6 +352,49 @@ async function importLeads(deps: Deps, client: SalesOsClient, open: SalesOsAssig
     }
   }
   return out;
+}
+
+/** A hand-over to the number's owner was sent and answered (accepted or refused for good): not sent again. */
+function handoverTried(payload: unknown): boolean {
+  return !!payload && typeof payload === "object" && "handover" in payload;
+}
+
+/**
+ * Asks Sales OS to hand a lead to the dialer rep who owns its number, acting as the rep Sales OS gave it to (holder).
+ * The answer is kept on the lead event (payload.handover). Sales OS busy or unreachable: nothing kept, tried next pass.
+ */
+async function handOver(
+  deps: Deps,
+  client: SalesOsClient,
+  leadId: string,
+  eventId: string,
+  payload: unknown,
+  ownerId: string,
+  holder: string,
+  limits: PersonLimits,
+  now: Date,
+): Promise<boolean> {
+  const owner = await deps.db.user.findUnique({ where: { id: ownerId }, select: { email: true } });
+  if (!owner || limits.blocked(holder, now)) return false;
+  let handover: { to: string; at: string; ok: boolean; error?: string };
+  try {
+    await client.handover(leadId, owner.email, `Number owned by another dialer rep: ${owner.email}`, holder);
+    limits.ok();
+    handover = { to: owner.email, at: now.toISOString(), ok: true };
+  } catch (e) {
+    if (e instanceof SalesOsError && e.status === 429) {
+      limits.limited(holder, e, now);
+      return false;
+    }
+    if (!(e instanceof SalesOsError) || e.status === 401) throw e;
+    // Down / restarting: try again on a later pass.
+    if (e.status === 0 || e.status >= 500 || !e.fromSalesOs) return false;
+    // 400 unknown_rep (the owner isn't a Sales OS rep), 403 / 404 / 409 (moved, not assigned, closed): kept, not resent.
+    handover = { to: owner.email, at: now.toISOString(), ok: false, error: `${e.status} ${e.code ?? e.message}`.slice(0, 200) };
+  }
+  const base = payload && typeof payload === "object" && !Array.isArray(payload) ? (payload as Record<string, unknown>) : {};
+  await deps.db.leadEvent.update({ where: { id: eventId }, data: { payload: { ...base, handover } as Prisma.InputJsonValue } });
+  return handover.ok;
 }
 
 /**
@@ -694,9 +771,12 @@ export class SalesOsLoop {
       this.callbacks = { byUser: q.callbacks, at: now };
       // Off for everyone: only the people picked to get their leads anyway (Settings > Sales OS) are added.
       const importReps = q.reps.filter((r) => salesOsLeadsFor(s, r.userId));
-      const imp = importReps.length > 0 ? await importLeads(this.deps, client, q.open, importReps, now, this.limits) : { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0 };
+      const imp =
+        importReps.length > 0
+          ? await importLeads(this.deps, client, q.open, importReps, now, this.limits, q.timersPaused)
+          : { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0, handedOver: 0 };
       await stopLeftOpenClocks(this.deps, q.open, readNow);
-      this.status.lastRun = { openLeads: q.open.length, notInSalesOs: q.notInSalesOs, held: held.size, ...imp };
+      this.status.lastRun = { openLeads: q.open.length, notInSalesOs: q.notInSalesOs, held: held.size, ...imp, timersPaused: q.timersPaused };
       this.status.lastError = null;
       this.status.lastOkAt = now;
     } catch (e) {

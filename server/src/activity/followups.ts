@@ -6,7 +6,7 @@ import { istDay, repContactScope } from "./service.js";
 import { getAiSettings } from "../adminSettings/ai.js";
 import { sourcesVisible } from "../ai/brief.js";
 import { headsUpBrief, salesOsResearch } from "../salesos/research.js";
-import { getSalesOsSettings, salesOsLeadsFor } from "../adminSettings/salesOs.js";
+import { getSalesOsSettings } from "../adminSettings/salesOs.js";
 import { SALES_OS_SOURCE } from "../salesos/sync.js";
 
 /** The dashboard calls the phone "online" when its last heartbeat is newer than this. */
@@ -175,10 +175,11 @@ async function briefsFor(deps: Deps, userId: string, contacts: { id: string; pho
 export async function followUpsToday(deps: Deps, userId: string, now = new Date(), opts: { v2?: boolean } = {}) {
   const { start, end } = istDay(now);
   const horizon = new Date(Math.max(end.getTime(), now.getTime() + 24 * HOUR_MS));
-  // Settings > Sales OS "Add reps' open Sales OS leads to their Today list" off (and this user not one picked to get them
-  // anyway): Sales OS leads already filed are hidden too (not dismissed: they come back when it is switched on again).
+  // Settings > Sales OS "Add reps' open Sales OS leads to their Today list" off and nobody picked to get them anyway:
+  // Sales OS leads already filed are hidden too (not dismissed: they come back when it is switched on again). With some
+  // reps picked, a lead filed to another rep (it owns the number) shows for that rep too.
   const sos = await getSalesOsSettings(deps.db);
-  const hideSalesOs = !salesOsLeadsFor(sos, userId);
+  const hideSalesOs = !(sos.enabled && (sos.importLeads || sos.importOnlyFor.length > 0));
   const [contacts, upcoming, tasks] = await Promise.all([
     deps.db.contact.findMany({
       where: { AND: [repContactScope(userId), { nextFollowUpAt: { lt: end } }] },

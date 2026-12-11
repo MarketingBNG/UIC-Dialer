@@ -51,6 +51,11 @@ class FakeSalesOs {
   outcomeTries = 0;
   /** Sales OS restarting: the proxy in front of it answers its own 404 page (not Sales OS's JSON). */
   down = false;
+  /** Sales OS paused every call timer (/allocation/mine says timersPaused). */
+  paused = false;
+  /** /handover calls, and the status they answer with (null = accepted: the lead moves to that rep). */
+  handovers: { leadId: string; rep: string; reason: string; actAs: string }[] = [];
+  handoverStatus: number | null = null;
   private limit(email: string) {
     if (this.limited.has(email.toLowerCase())) throw new SalesOsError("Sales OS rate limit reached; trying again later", 429, "rate_limited", 30, this.limitKind);
   }
@@ -63,7 +68,7 @@ class FakeSalesOs {
         this.limit(email);
         const r = this.reps.find((x) => x.email?.toLowerCase() === email.toLowerCase());
         if (!r) throw new SalesOsError("Not a Sales OS user", 403, "forbidden");
-        return { rep: r.key, open: this.open.filter((a) => a.rep === r.key), callbacks: this.callbacks.filter((a) => a.rep === r.key) };
+        return { rep: r.key, open: this.open.filter((a) => a.rep === r.key), callbacks: this.callbacks.filter((a) => a.rep === r.key), timersPaused: this.paused };
       },
       lead: async (id: string, actAs: string) => {
         this.leadCalls++;
@@ -82,6 +87,12 @@ class FakeSalesOs {
         this.limit(actAs);
         if (this.outcomeStatus) throw new SalesOsError("Sales OS refused this (forbidden)", this.outcomeStatus, "forbidden");
         this.outcomes.push({ leadId, outcome, ...(callbackAt ? { callbackAt } : {}), ...(callId ? { callId } : {}) });
+      },
+      handover: async (leadId: string, rep: string, reason: string, actAs: string) => {
+        this.handovers.push({ leadId, rep, reason, actAs });
+        if (this.handoverStatus) throw new SalesOsError("Sales OS answered", this.handoverStatus, this.handoverStatus === 400 ? "unknown_rep" : "not_your_lead");
+        const to = this.reps.find((x) => x.email?.toLowerCase() === rep.toLowerCase());
+        for (const a of this.open) if (a.leadId === leadId && to) a.rep = to.key;
       },
       setCallback: async (leadId: string, callbackAt: string | null, actAs: string) => {
         this.limit(actAs);
@@ -426,6 +437,64 @@ describe("Sales OS rate limits and refusals", () => {
       new Response(JSON.stringify({ error: "forbidden" }), { status: 403, headers: { "content-type": "application/json" } }),
     );
     await expect(own.mine("a@b.c")).rejects.toMatchObject({ status: 403, fromSalesOs: true });
+  });
+
+  it("a lead whose number another rep owns stays with that rep, and Sales OS is asked (once) to hand it over", async () => {
+    await on();
+    const [holder, owner] = await Promise.all([
+      t.db.user.create({ data: { email: uniqueEmail("soshold") } }),
+      t.db.user.create({ data: { email: uniqueEmail("sosown") } }),
+    ]);
+    const mobile = randomMobile();
+    await t.db.contact.create({ data: { phoneE164: `+91${mobile}`, name: "Owned", ownerId: owner.id } });
+    const fake = new FakeSalesOs();
+    fake.reps = [
+      { key: "hd", name: "Holder", email: holder.email },
+      { key: "ow", name: "Owner", email: owner.email },
+    ];
+    const leadId = `zl_${randomUUID().slice(0, 8)}`;
+    fake.leads.set(leadId, { lead: { id: leadId, lastName: "Owned lead", phone: `+91${mobile}` }, research: null });
+    fake.open = [{ leadId, tier: "A", rep: "hd", assignedAt: new Date().toISOString() }];
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    const s = await loop.runOnce();
+    expect(s.lastRun?.handedOver).toBe(1);
+    expect(fake.handovers).toEqual([{ leadId, rep: owner.email, reason: `Number owned by another dialer rep: ${owner.email}`, actAs: holder.email }]);
+    const ev = await t.db.leadEvent.findFirstOrThrow({ where: { externalId: leadId } });
+    expect(ev).toMatchObject({ status: "EXISTING_OWNER", assignedToId: owner.id });
+    expect((ev.payload as { handover?: { ok: boolean } }).handover?.ok).toBe(true);
+    await loop.runOnce();
+    expect(fake.handovers).toHaveLength(1);
+
+    // Refused (the owner isn't a Sales OS rep): kept on the event and not asked again.
+    const m2 = randomMobile();
+    await t.db.contact.create({ data: { phoneE164: `+91${m2}`, name: "Owned 2", ownerId: owner.id } });
+    const l2 = `zl_${randomUUID().slice(0, 8)}`;
+    fake.leads.set(l2, { lead: { id: l2, lastName: "Owned lead 2", phone: `+91${m2}` }, research: null });
+    fake.open.push({ leadId: l2, tier: "A", rep: "hd", assignedAt: new Date().toISOString() });
+    fake.handoverStatus = 400;
+    await loop.runOnce();
+    await loop.runOnce();
+    expect(fake.handovers.filter((h) => h.leadId === l2)).toHaveLength(1);
+    const ev2 = await t.db.leadEvent.findFirstOrThrow({ where: { externalId: l2 } });
+    expect((ev2.payload as { handover?: { ok: boolean; error?: string } }).handover).toMatchObject({ ok: false, error: "400 unknown_rep" });
+  });
+
+  it("while Sales OS has its call timers paused, filed leads carry no call-by or move time; they come back when it resumes", async () => {
+    await on();
+    const rep = await t.db.user.create({ data: { email: uniqueEmail("sospause") } });
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "pz", name: "P", email: rep.email }];
+    const leadId = `zl_${randomUUID().slice(0, 8)}`;
+    fake.leads.set(leadId, { lead: { id: leadId, lastName: "Paused", phone: `+91${randomMobile()}` }, research: null });
+    const due = new Date(Date.now() + 15 * 60_000).toISOString();
+    fake.open = [{ leadId, tier: "A", rep: "pz", assignedAt: new Date().toISOString(), slaDueAt: due, reassignAt: due }];
+    fake.paused = true;
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    expect((await loop.runOnce()).lastRun?.timersPaused).toBe(true);
+    expect(await t.db.leadEvent.findFirstOrThrow({ where: { externalId: leadId } })).toMatchObject({ slaDueAt: null, reassignAt: null });
+    fake.paused = false;
+    await loop.runOnce();
+    expect((await t.db.leadEvent.findFirstOrThrow({ where: { externalId: leadId } })).slaDueAt?.toISOString()).toBe(due);
   });
 
   it("a rep over their own limit is skipped until Retry-After and keeps their list; the other reps go on", async () => {

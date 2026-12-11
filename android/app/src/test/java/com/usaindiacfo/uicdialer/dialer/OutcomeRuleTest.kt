@@ -58,6 +58,18 @@ class OutcomeRuleTest {
         assertNull(OutcomeLogic.defaultFor(30, d))
     }
 
+    @Test fun zeroSecondCallOffersOnlyNoConversationOutcomes() {
+        val d = OutcomeLogic.DEFAULTS
+        assertEquals(listOf(CallOutcome.CALL_BACK, CallOutcome.NO_ANSWER), OutcomeLogic.forDuration(0, d).map { it.baseOutcome }.sorted())
+        assertEquals(d, OutcomeLogic.forDuration(12, d))
+        assertEquals(d, OutcomeLogic.forDuration(null, d))
+        val remove = OutcomeDto("wn", label = "Wrong number", baseOutcome = CallOutcome.NOT_INTERESTED, rule = "REMOVE_FROM_LISTS")
+        assertTrue(OutcomeLogic.forDuration(0, d + remove).any { it.id == "wn" })
+        // A list with nothing that fits: everything, so the rep isn't stuck.
+        val onlyInterested = listOf(OutcomeDto("i", label = "Interested", baseOutcome = CallOutcome.INTERESTED))
+        assertEquals(onlyInterested, OutcomeLogic.forDuration(0, onlyInterested))
+    }
+
     @Test fun visibleIsActiveSorted() {
         val list = listOf(
             OutcomeDto("b", label = "B", sortOrder = 20), OutcomeDto("a", label = "A", sortOrder = 10),

@@ -310,6 +310,9 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             // Post-call: coaching and the next call plan are built by the server a few minutes later (no polling here).
+            if (a.durationS == 0 && dating == null && OutcomeLogic.forDuration(0, defs).size < defs.size) {
+                Text("Nobody talked on this call, so only these outcomes fit.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (required) {
                 Text("Pick an outcome to continue.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -335,7 +338,8 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
             val d = dating
             if (d == null) {
                 // Big tap targets: one per outcome, in the admin's order and colours. The likely one has a thicker border.
-                defs.forEach { o ->
+                // A 0 s call: only the outcomes that don't claim a conversation.
+                OutcomeLogic.forDuration(a.durationS, defs).forEach { o ->
                     val color = OutcomeLogic.parseColor(o.color)?.let { androidx.compose.ui.graphics.Color(it) } ?: MaterialTheme.colorScheme.primary
                     val suggested = selected?.id == o.id
                     OutlinedButton(
