@@ -456,13 +456,34 @@ export class CrmSync {
       : undefined;
     const own = userId ? await reps!.clientFor(userId).catch(() => null) : null;
     if (!own) return this.syncInner(callId, fieldsOnly, this.client);
+    // Searches still use the shared client: only an error the rep's own client threw is the rep's.
+    const fromRep = new WeakSet<object>();
+    const tagged = new Proxy(own, {
+      get(target, prop, recv) {
+        const v = Reflect.get(target, prop, recv);
+        if (typeof v !== "function") return v;
+        return (...args: unknown[]) => {
+          try {
+            const r = v.apply(target, args);
+            return r instanceof Promise ? r.catch((e: unknown) => { if (e && typeof e === "object") fromRep.add(e); throw e; }) : r;
+          } catch (e) {
+            if (e && typeof e === "object") fromRep.add(e);
+            throw e;
+          }
+        };
+      },
+    });
     try {
-      const r = await this.syncInner(callId, fieldsOnly, own);
+      const r = await this.syncInner(callId, fieldsOnly, tagged);
       await reps!.markUsed(userId!).catch(() => {});
       return r;
     } catch (err) {
+      if (!(err && typeof err === "object" && fromRep.has(err))) throw err;
       const kind = repTokenError(err);
-      if (!kind) throw err;
+      // A rate limit / Zoho error on one rep's token is per user: send this call with the shared token instead of
+      // pausing everyone's sync.
+      const busy = err instanceof ZohoError && (err.status === 429 || err.status >= 500);
+      if (!kind && !busy) throw err;
       if (kind === "auth") await reps!.markFailed(userId!, err instanceof Error ? err.message : String(err));
       return this.syncInner(callId, fieldsOnly, this.client);
     }
