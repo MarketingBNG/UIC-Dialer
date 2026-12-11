@@ -135,6 +135,8 @@ export class RepZoho {
     const refreshToken = body.refresh_token;
     const apiUrl = trustedApiUrl(body.api_domain) ?? "https://www.zohoapis.in";
     let row;
+    /** How Zoho said who signed in (for the audit log): CRM users API, or OpenID when CRM refused. */
+    let identifiedBy: "crm" | "openid" = "crm";
     try {
       const client = this.makeClient(refreshToken, accountsUrl, apiUrl);
       let me: { id: string; email: string; full_name?: string };
@@ -144,6 +146,7 @@ export class RepZoho {
         // Reps whose CRM profile may not read users (not admins) get NO_PERMISSION: ask Zoho Accounts (OpenID) instead.
         if (!(e instanceof ZohoError && (e.code === "NO_PERMISSION" || e.status === 403))) throw e;
         me = await this.openIdProfile(accountsUrl, body.id_token, body.access_token);
+        identifiedBy = "openid";
       }
       // A rep connects their own Zoho user only (their calls would otherwise be logged as someone else).
       if (expectEmail && me.email.toLowerCase() !== expectEmail.toLowerCase()) throw new WrongZohoUser(me.email);
@@ -168,7 +171,7 @@ export class RepZoho {
       if (!row) await this.fetch(`${accountsUrl}/oauth/v2/token/revoke?${new URLSearchParams({ token: refreshToken })}`, { method: "POST" }).catch(() => {});
       throw e;
     }
-    return row;
+    return { ...row, identifiedBy };
   }
 
   /**

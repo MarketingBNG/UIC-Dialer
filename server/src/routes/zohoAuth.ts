@@ -115,17 +115,27 @@ export async function zohoAuthRoutes(app: FastifyInstance, deps: Deps) {
     const back = from === "web" ? "/" : undefined;
     if (!deps.repZoho) return page(reply, "Zoho sign-in is off", "Zoho sign-in isn't set up on this server.", false, back);
     if (!c || c["typ"] !== "zoho_state" || typeof c["uid"] !== "string" || typeof c["jti"] !== "string" || !firstUse(usedStates, c["jti"], STATE_TTL_S)) {
+      // Usually Back / Refresh on Zoho's page after a sign-in already went through: not worth an audit row.
+      req.log.info({ uid: typeof c?.["uid"] === "string" ? c["uid"] : null }, "zoho sign-in: expired or reused state");
       return page(reply, "Sign-in expired", "The sign-in link has expired or was already used. Start again from UIC Dialer.", false, back);
-    }
-    if (q.error || !q.code) {
-      return page(reply, "Zoho not connected", q.error === "access_denied" ? "You chose not to allow access." : "Zoho did not finish the sign-in. Try again.", false, back);
     }
     const user = await deps.db.user.findUnique({ where: { id: c["uid"] } });
     if (!user?.active) return page(reply, "Not allowed", "This account can't sign in.", false, back);
     req.user = user;
+    /** Every sign-in attempt lands in the audit log (Audit page): who, from the phone or the web, and how it ended. */
+    const logAttempt = async (result: "connected" | "failed" | "wrong_account" | "declined", more: Record<string, unknown> = {}) => {
+      const detail = { zoho: result, from, ...more };
+      if (result === "connected") req.log.info({ user: user.email, ...detail }, "zoho sign-in");
+      else req.log.warn({ user: user.email, ...detail }, "zoho sign-in");
+      await audit(deps, req, "USER_CHANGE", detail);
+    };
+    if (q.error || !q.code) {
+      await logAttempt(q.error === "access_denied" ? "declined" : "failed", { reason: q.error ?? "no code from Zoho" });
+      return page(reply, "Zoho not connected", q.error === "access_denied" ? "You chose not to allow access." : "Zoho did not finish the sign-in. Try again.", false, back);
+    }
     try {
       const row = await deps.repZoho.connect(user.id, q.code, zohoRedirectUri(deps.config.PUBLIC_URL), q["accounts-server"], user.email);
-      await audit(deps, req, "USER_CHANGE", { zoho: "connected", zohoUserId: row.zohoUserId });
+      await logAttempt("connected", { zohoEmail: row.zohoEmail, zohoUserId: row.zohoUserId, identifiedBy: row.identifiedBy });
       return page(
         reply,
         "Zoho connected",
@@ -135,6 +145,7 @@ export async function zohoAuthRoutes(app: FastifyInstance, deps: Deps) {
       );
     } catch (e) {
       if (e instanceof WrongZohoUser) {
+        await logAttempt("wrong_account", { zohoEmail: e.zohoEmail });
         return page(
           reply,
           "Wrong Zoho account",
@@ -143,7 +154,7 @@ export async function zohoAuthRoutes(app: FastifyInstance, deps: Deps) {
           back,
         );
       }
-      req.log.warn({ err: e instanceof Error ? e.message : e }, "zoho rep sign-in failed");
+      await logAttempt("failed", { reason: (e instanceof Error ? e.message : String(e)).slice(0, 300) });
       return page(reply, "Zoho not connected", "Zoho did not accept the sign-in. Try again in a minute.", false, back);
     }
   });

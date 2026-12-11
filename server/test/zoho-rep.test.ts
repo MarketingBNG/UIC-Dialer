@@ -168,6 +168,16 @@ describe("rep Zoho sign-in", () => {
       meEmail = "";
       expect((await signIn(s.headers)).cb.body).toContain("Zoho not connected");
       expect(f.revoked).toContain(`rep-rt-${f.n}`);
+      // Every attempt is in the audit log: who, from the phone, how it ended.
+      const rows = await t.db.auditLog.findMany({ where: { userId: user.id, action: "USER_CHANGE" }, orderBy: { createdAt: "asc" } });
+      expect(rows).toHaveLength(4);
+      expect(rows.map((r) => r.detail)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ zoho: "connected", from: "app", zohoEmail: email, zohoUserId: "60012345", identifiedBy: "openid" }),
+        expect.objectContaining({ zoho: "connected", from: "app", identifiedBy: "openid" }),
+        expect.objectContaining({ zoho: "wrong_account", from: "app", zohoEmail: "someone.else@usaindiacfo.com" }),
+        expect.objectContaining({ zoho: "failed", from: "app", reason: "Zoho did not say who signed in" }),
+      ]));
+      expect(JSON.stringify(rows)).not.toContain("rep-rt");
     } finally {
       f.noUsersPermission = false;
       f.idToken = true;

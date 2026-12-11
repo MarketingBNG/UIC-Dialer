@@ -50,6 +50,24 @@ export function auditSummary(e: Pick<AuditEntry, "action" | "detail">): string {
     }
     case "CONTACT_IMPORT":
       return `${String(d["created"] ?? 0)} created, ${String(d["updated"] ?? 0)} updated, ${String(d["skipped"] ?? 0)} skipped`;
+    case "USER_CHANGE": {
+      if (typeof d["zoho"] !== "string") return e.detail ? JSON.stringify(e.detail).slice(0, 160) : "";
+      // A Zoho sign-in attempt (routes/zohoAuth.ts).
+      const where = d["from"] === "app" ? " (phone)" : d["from"] === "web" ? " (web)" : "";
+      const acct = typeof d["zohoEmail"] === "string" ? ` as ${d["zohoEmail"]}` : "";
+      switch (d["zoho"]) {
+        case "connected":
+          return `Zoho connected${acct}${where}`;
+        case "disconnected":
+          return "Zoho disconnected";
+        case "wrong_account":
+          return `Zoho sign-in refused: signed in to Zoho${acct}, not their own account${where}`;
+        case "declined":
+          return `Zoho sign-in: did not allow access${where}`;
+        default:
+          return `Zoho sign-in failed${where}: ${String(d["reason"] ?? "unknown")}`;
+      }
+    }
     case "CLIENT_LIST_CHANGE":
       return Object.entries(d)
         .filter(([, v]) => typeof v === "number" && v > 0)
