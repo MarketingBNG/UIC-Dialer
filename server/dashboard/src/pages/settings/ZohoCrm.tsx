@@ -119,7 +119,7 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
         <label className="flex items-center justify-between gap-4 py-3">
           <span>
             <span className="block text-sm font-medium">Call Purpose on Zoho calls</span>
-            <span className="block text-xs text-muted-foreground">Every call UIC logs in Zoho gets this Call Purpose. Empty: left blank.</span>
+            <span className="block text-xs text-muted-foreground">Every call UIC logs in Zoho (except missed calls) gets this Call Purpose. Empty: left blank.</span>
           </span>
           <select
             aria-label="Call Purpose on Zoho calls"

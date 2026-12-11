@@ -554,7 +554,8 @@ export class CrmSync {
           : { What_Id: { id }, $se_module: mod }),
         ...(callResult ? { Call_Result: callResult } : {}),
         ...(fillFields && hasRecording ? { Voice_Recording__s: link } : {}),
-        ...(this.cur.callPurpose ? { Call_Purpose: this.cur.callPurpose } : {}),
+        // Not on missed calls: nobody spoke, so there was no purpose.
+        ...(this.cur.callPurpose && !missed ? { Call_Purpose: this.cur.callPurpose } : {}),
       };
       if (!missed && call.direction !== "INCOMING") rec["Outgoing_Call_Status"] = "Completed";
       return rec;
