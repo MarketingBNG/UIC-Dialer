@@ -15,6 +15,11 @@ export class SalesOsError extends Error {
     readonly retryAfterSec: number | null = null,
     /** 429: which limit refused it. person = only that x-act-as person; key = the whole key (null: older Sales OS). */
     readonly limit: "person" | "key" | null = null,
+    /**
+     * Sales OS itself answered (a JSON body). False: a page from the proxy in front of it, e.g. the 404 "page not
+     * found" while Sales OS restarts, which says nothing about the person asked.
+     */
+    readonly fromSalesOs = true,
   ) {
     super(message);
   }
@@ -122,7 +127,7 @@ export class SalesOsClient {
         res.status === 403 ? "Sales OS refused this (forbidden)" : `Sales OS answered ${res.status}`;
       const ra = Number(res.headers.get("retry-after"));
       const limit = j.limit === "person" || j.limit === "key" ? j.limit : null;
-      throw new SalesOsError(plain, res.status, code, Number.isFinite(ra) && ra > 0 ? ra : null, limit);
+      throw new SalesOsError(plain, res.status, code, Number.isFinite(ra) && ra > 0 ? ra : null, limit, json !== null && typeof json === "object");
     }
     return json as T;
   }

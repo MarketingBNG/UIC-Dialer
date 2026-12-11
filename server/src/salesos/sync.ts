@@ -166,7 +166,9 @@ export async function readQueues(deps: Deps, client: SalesOsClient, limits = new
         held.push(u.id);
         return;
       }
-      if (m instanceof SalesOsError && m.status === 503) {
+      // 503, or a refusal Sales OS didn't send itself (the proxy's 404 page while Sales OS restarts): held, not
+      // "not in Sales OS" (that would skip every rep for recheckUnknownHours after a Sales OS redeploy).
+      if (m instanceof SalesOsError && (m.status === 503 || !m.fromSalesOs)) {
         held.push(u.id);
         return;
       }

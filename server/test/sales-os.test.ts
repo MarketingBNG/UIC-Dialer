@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SALES_OS_URL, saveSalesOsSettings, defaultsSalesOs, getSalesOsSettings } from "../src/adminSettings/salesOs.js";
-import { SalesOsError, type DialerCallPush, type SalesOsAssignment, type SalesOsClient, type SalesOsLeadDetail, type SalesOsRep } from "../src/salesos/client.js";
+import { SalesOsClient, SalesOsError, type DialerCallPush, type SalesOsAssignment, type SalesOsLeadDetail, type SalesOsRep } from "../src/salesos/client.js";
 import { SALES_OS_SOURCE, SalesOsLoop, leadAlerts, researchNote } from "../src/salesos/sync.js";
 import { followUpsToday } from "../src/activity/followups.js";
 import { dayPlan, markCallback } from "../src/activity/day.js";
@@ -49,6 +49,8 @@ class FakeSalesOs {
   /** Status /outcome answers with (e.g. 403: the lead is another rep's now); null = accepted. */
   outcomeStatus: number | null = null;
   outcomeTries = 0;
+  /** Sales OS restarting: the proxy in front of it answers its own 404 page (not Sales OS's JSON). */
+  down = false;
   private limit(email: string) {
     if (this.limited.has(email.toLowerCase())) throw new SalesOsError("Sales OS rate limit reached; trying again later", 429, "rate_limited", 30, this.limitKind);
   }
@@ -57,6 +59,7 @@ class FakeSalesOs {
       me: async () => ({ id: "api:k", role: "salesperson" }),
       mine: async (email: string) => {
         this.mineCalls.set(email.toLowerCase(), (this.mineCalls.get(email.toLowerCase()) ?? 0) + 1);
+        if (this.down) throw new SalesOsError("Sales OS answered 404", 404, null, null, null, false);
         this.limit(email);
         const r = this.reps.find((x) => x.email?.toLowerCase() === email.toLowerCase());
         if (!r) throw new SalesOsError("Not a Sales OS user", 403, "forbidden");
@@ -392,6 +395,37 @@ describe("Sales OS rate limits and refusals", () => {
     await every.runOnce();
     expect(asked(office)).toBe(4);
     await on();
+  });
+
+  it("the proxy's 404 page while Sales OS restarts doesn't mark anyone as not in Sales OS: reps are held and asked on the next pass", async () => {
+    await on();
+    const rep = await t.db.user.create({ data: { email: uniqueEmail("sosdown") } });
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "dn", name: "Rep", email: rep.email }];
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    const asked = () => fake.mineCalls.get(rep.email.toLowerCase()) ?? 0;
+    await loop.runOnce();
+    expect(asked()).toBe(1);
+    fake.down = true;
+    const s = await loop.runOnce();
+    expect(asked()).toBe(2);
+    expect(s.lastError).toBeNull();
+    expect(s.reps.map((r) => r.key)).toContain("dn");
+    // Sales OS is back: the rep is asked on the very next pass, not hours later.
+    fake.down = false;
+    await loop.runOnce();
+    expect(asked()).toBe(3);
+  });
+
+  it("a refusal only counts as Sales OS's own when it came as Sales OS's JSON", async () => {
+    const page = new SalesOsClient({ baseUrl: "https://sales.example.com", apiKey: "k" }, async () =>
+      new Response("404 page not found", { status: 404, headers: { "content-type": "text/plain" } }),
+    );
+    await expect(page.mine("a@b.c")).rejects.toMatchObject({ status: 404, fromSalesOs: false });
+    const own = new SalesOsClient({ baseUrl: "https://sales.example.com", apiKey: "k" }, async () =>
+      new Response(JSON.stringify({ error: "forbidden" }), { status: 403, headers: { "content-type": "application/json" } }),
+    );
+    await expect(own.mine("a@b.c")).rejects.toMatchObject({ status: 403, fromSalesOs: true });
   });
 
   it("a rep over their own limit is skipped until Retry-After and keeps their list; the other reps go on", async () => {
