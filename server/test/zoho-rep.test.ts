@@ -14,6 +14,8 @@ function fakeZoho(opts: { meEmail: () => string }) {
     n: 0,
     /** The rep's CRM profile may not read users (as for non-admin reps): CurrentUser answers NO_PERMISSION. */
     noUsersPermission: false,
+    /** Send an OpenID id_token with the token (Zoho does for the openid scope); false: only /oauth/v2/userinfo says who. */
+    idToken: true,
     revoked: [] as string[],
     /** Rep refresh tokens Zoho no longer accepts. */
     dead: new Set<string>(),
@@ -29,16 +31,24 @@ function fakeZoho(opts: { meEmail: () => string }) {
         const q = new URLSearchParams(String(init?.body));
         if (q.get("grant_type") === "authorization_code") {
           if (q.get("code") !== "good-code") return Response.json({ error: "invalid_code" });
-          return Response.json({ access_token: "x", refresh_token: `rep-rt-${++f.n}`, api_domain: "https://www.zohoapis.in", expires_in: 3600 });
+          const claims = Buffer.from(JSON.stringify({ sub: "60012345", email: opts.meEmail(), name: "Rep Profile" })).toString("base64url");
+          return Response.json({
+            access_token: "x",
+            refresh_token: `rep-rt-${++f.n}`,
+            api_domain: "https://www.zohoapis.in",
+            expires_in: 3600,
+            ...(f.idToken ? { id_token: `eyJhbGciOiJSUzI1NiJ9.${claims}.sig` } : {}),
+          });
         }
         const rt = q.get("refresh_token")!;
         if (f.dead.has(rt)) return Response.json({ error: "invalid_code" });
         return Response.json({ access_token: rt.replace("-rt", "-tok"), expires_in: 3600 });
       }
       const token = String((init?.headers as Record<string, string> | undefined)?.["authorization"] ?? "").replace("Zoho-oauthtoken ", "");
-      if (url.pathname === "/oauth/user/info") {
-        if (token !== "x") return Response.json({ error: "invalid_token" }, { status: 401 });
-        return Response.json({ ZUID: 60012345, Email: opts.meEmail(), Display_Name: "Rep Profile" });
+      if (url.pathname === "/oauth/v2/userinfo") {
+        const bearer = String((init?.headers as Record<string, string> | undefined)?.["authorization"] ?? "");
+        if (bearer !== "Bearer x") return Response.json({ error: "invalid_token" }, { status: 401 });
+        return Response.json({ sub: "60012345", email: opts.meEmail(), first_name: "Rep", last_name: "Profile" });
       }
       const path = url.pathname.replace("/crm/v8/", "");
       if (path === "users" && url.searchParams.get("type") === "CurrentUser") {
@@ -101,6 +111,7 @@ describe("rep Zoho sign-in", () => {
     expect(to.origin).toBe("https://accounts.zoho.in");
     expect(to.searchParams.get("access_type")).toBe("offline");
     expect(to.searchParams.get("prompt")).toBe("consent");
+    expect(to.searchParams.get("scope")!.split(",")).toEqual(expect.arrayContaining(["openid", "email", "ZohoCRM.users.READ"]));
     expect(to.searchParams.get("redirect_uri")).toBe("http://localhost:8000/auth/zoho/callback");
     // No cookie: the callback may land in another browser (the desktop app opens Zoho in the system browser).
     const cb = await t.app.inject({
@@ -135,7 +146,7 @@ describe("rep Zoho sign-in", () => {
     expect(f.revoked).toContain(old);
   });
 
-  it("a rep whose Zoho profile may not read users still connects (who signed in comes from Zoho Accounts)", async () => {
+  it("a rep whose Zoho profile may not read users still connects (who signed in comes from Zoho Accounts / OpenID)", async () => {
     const email = uniqueEmail("znoperm");
     meEmail = email;
     f.noUsersPermission = true;
@@ -146,11 +157,20 @@ describe("rep Zoho sign-in", () => {
       expect(cb.body).toContain("Rep Profile");
       const user = await t.db.user.findUniqueOrThrow({ where: { email } });
       expect((await t.db.zohoConnection.findUniqueOrThrow({ where: { userId: user.id } })).zohoUserId).toBe("60012345");
-      // Still only their own Zoho account.
+      // No id_token: /oauth/v2/userinfo says who.
+      f.idToken = false;
+      expect((await signIn(s.headers)).cb.body).toContain("Zoho connected");
+      // Still only their own Zoho account, and the refused token is revoked at Zoho.
       meEmail = "someone.else@usaindiacfo.com";
       expect((await signIn(s.headers)).cb.body).toContain("Wrong Zoho account");
+      expect(f.revoked).toContain(`rep-rt-${f.n}`);
+      // Zoho says nothing about who signed in: not connected, and that token is revoked too.
+      meEmail = "";
+      expect((await signIn(s.headers)).cb.body).toContain("Zoho not connected");
+      expect(f.revoked).toContain(`rep-rt-${f.n}`);
     } finally {
       f.noUsersPermission = false;
+      f.idToken = true;
     }
   });
 
