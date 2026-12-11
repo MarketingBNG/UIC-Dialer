@@ -47,8 +47,8 @@ const usd = (n: number) =>
 
 /**
  * Admin: what UIC spent in a month (Claude per feature, Fireflies minutes against the plan). Figures only: nothing
- * here pauses or limits anything. Sales OS reads the same numbers for its combined view; fixed monthly bills are
- * entered there.
+ * here pauses or limits anything. Usage only: no subscription bills. Sales OS reads the same numbers for its
+ * combined view.
  */
 export function SpendingPage() {
   const [month, setMonth] = useState(thisMonth);
@@ -66,7 +66,7 @@ export function SpendingPage() {
     <>
       <PageHeader
         title="Spending"
-        subtitle="What UIC's calls cost in a month (UTC). Claude amounts come from list prices. Fixed monthly bills (plans, server, seats) are entered in Sales OS."
+        subtitle="What UIC's calls cost in a month (UTC). Claude amounts come from list prices; Fireflies shows the minutes used."
         actions={
           <div className="flex items-center gap-2">
             <Label htmlFor="spend-month" className="mb-0">
@@ -105,7 +105,7 @@ export function SpendingPage() {
                     )}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
-                    {l.usd != null ? `${usd(l.usd)}${l.estimated ? " (est.)" : ""}` : l.kind === "plan" ? "Monthly plan" : "–"}
+                    {l.usd != null ? `${usd(l.usd)}${l.estimated ? " (est.)" : ""}` : "–"}
                   </TableCell>
                 </TableRow>
               ))}

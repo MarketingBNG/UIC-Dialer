@@ -7,10 +7,9 @@ import { getFirefliesState } from "./fireflies/settings.js";
  * page shows). Months are UTC calendar months, like the Claude cap and the Fireflies budget.
  * - Anthropic: the Claude cost recorded on each translate / summarize / score / brief job (every paid attempt,
  *   also one whose result was thrown away), from list prices with the batch discount: estimated.
- * - Fireflies: minutes counted against the plan (kind "plan", no dollars: the plan's price is a monthly bill
- *   typed in Sales OS).
+ * - Fireflies: minutes used against the plan (kind "plan", no dollars).
  * - Any other transcription service a worker used: minutes, no dollars (no price known here).
- * Fixed bills (server, Zoho seats, plans) are not here: they are entered once, in Sales OS.
+ * Usage only: subscription bills (server, Zoho seats, plans) are not tracked.
  */
 export const SpendMonth = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "month must be yyyy-mm");
 
