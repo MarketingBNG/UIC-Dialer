@@ -79,6 +79,8 @@ export interface ReasonInput {
   transcribeJob?: { status: string; lastError: string | null } | null;
   /** Latest summary job (only when there is a transcript without a summary). */
   summaryJob?: { status: string; lastError: string | null } | null;
+  /** Settings > AI as the call page gets it: with summaries on, the page offers "Summarise" instead of this note. */
+  ai?: { summaries: boolean } | null;
 }
 
 
@@ -100,7 +102,8 @@ export function noTranscriptReason(c: ReasonInput): string | null {
     const j = c.summaryJob;
     if (j?.status === "FAILED" && j.lastError !== "superseded by re-transcription") return "No summary: the AI couldn't summarise this call.";
     if (j && j.status !== "DONE" && j.status !== "FAILED") return null;
-    return "No summary: summaries were turned off when this call was transcribed.";
+    if (c.ai?.summaries) return null; // the Summarise button is shown
+    return "No summary: summaries are turned off in Settings > AI.";
   }
   if (c.skipReason === "ON_TAP") return "Not transcribed yet: older calls are transcribed only when someone taps Transcribe (saves transcription minutes).";
   if (c.skipReason === "TOO_SHORT") return "Not transcribed: the call was too short (Settings > AI > Transcription gate).";

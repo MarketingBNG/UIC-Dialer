@@ -346,7 +346,7 @@ export function CallDetailPage() {
         <div className="space-y-4 lg:order-2">
         {c.transcript?.summary ? <SummaryCard t={c.transcript} /> : <AiAsk c={c} kind="summary" />}
 
-        {!c.score && c.ai?.onDemand ? <AiAsk c={c} kind="score" /> : <ScoreCard score={c.score ?? null} pending={!!c.scorePending} />}
+        {!c.score && c.ai?.scoring ? <AiAsk c={c} kind="score" /> : <ScoreCard score={c.score ?? null} pending={!!c.scorePending} />}
 
         {/* Rarely needed facts stay folded away. */}
         <Card role="region" aria-label="Call details" className="p-0">
@@ -733,7 +733,9 @@ function AiAsk({ c, kind }: { c: CallDetail; kind: "summary" | "score" }) {
     onSettled: () => void qc.invalidateQueries({ queryKey: ["call", c.id] }),
   });
   const ai = c.ai;
-  if (!ai?.onDemand || !(kind === "summary" ? ai.summaries : ai.scoring)) return null;
+  // Shown whenever the feature is on and this call has no result yet (with automatic AI too: a call the automatic run
+  // skipped, e.g. made while summaries were off, can still be summarised by hand).
+  if (!ai || !(kind === "summary" ? ai.summaries : ai.scoring)) return null;
   // Nothing to run it on: no recording, too short / not connected, or no talk on the call.
   if (c.status === "NO_RECORDING" || (c.skipReason && c.skipReason !== "ON_TAP") || c.transcript?.tag || (c.audioDeletedAt && !c.transcript)) return null;
   const title = kind === "summary" ? "Summary" : "Coaching";

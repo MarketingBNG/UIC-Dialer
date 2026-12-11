@@ -22,7 +22,8 @@ import com.usaindiacfo.uicdialer.data.api.CallStatus
 /** AI on click (Settings > AI): true when this call can offer "Summarise" / "Score this call". */
 internal fun canAskAi(call: CallDetail, score: Boolean): Boolean {
     val ai = call.ai ?: return false
-    if (!ai.onDemand || !(if (score) ai.scoring else ai.summaries)) return false
+    // Offered whenever the feature is on and the call has no result (automatic mode too: a skipped call can still be asked).
+    if (!(if (score) ai.scoring else ai.summaries)) return false
     if (if (score) call.score != null else !call.transcript?.summary.isNullOrBlank()) return false
     // Nothing to run it on: no recording, too short / not connected, no talk, or the audio is gone untranscribed.
     return call.status != CallStatus.NO_RECORDING && (call.skipReason == null || call.skipReason == CallStatusText.ON_TAP) && call.transcript?.tag == null &&
