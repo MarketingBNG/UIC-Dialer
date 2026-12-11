@@ -39,6 +39,23 @@ class PrivacyAdminTest {
         assertEquals("Downloaded", auditLabel("DOWNLOAD"))
     }
 
+    @Test fun auditSummarisesZohoSignIns() {
+        val page = json.decodeFromString<AuditPage>(
+            """{"items":[
+              {"id":"1","action":"USER_CHANGE","detail":{"zoho":"connected","from":"app","zohoEmail":"rep@x.com","identifiedBy":"openid"},"createdAt":"2026-12-11T00:00:00Z"},
+              {"id":"2","action":"USER_CHANGE","detail":{"zoho":"failed","from":"app","reason":"Zoho GET users: NO_PERMISSION"},"createdAt":"2026-12-11T00:00:00Z"},
+              {"id":"3","action":"USER_CHANGE","detail":{"zoho":"wrong_account","from":"web","zohoEmail":"other@x.com"},"createdAt":"2026-12-11T00:00:00Z"},
+              {"id":"4","action":"USER_CHANGE","detail":{"zoho":"declined","from":"app"},"createdAt":"2026-12-11T00:00:00Z"},
+              {"id":"5","action":"USER_CHANGE","detail":{"role":"ADMIN"},"createdAt":"2026-12-11T00:00:00Z"}
+            ],"nextCursor":null}""",
+        )
+        assertEquals("Zoho connected as rep@x.com (phone)", auditSummary(page.items[0]))
+        assertEquals("Zoho sign-in failed (phone): Zoho GET users: NO_PERMISSION", auditSummary(page.items[1]))
+        assertEquals("Zoho sign-in refused: signed in to Zoho as other@x.com, not their own account (web)", auditSummary(page.items[2]))
+        assertEquals("Zoho sign-in: did not allow access (phone)", auditSummary(page.items[3]))
+        assertEquals("""{"role":"ADMIN"}""", auditSummary(page.items[4]))
+    }
+
     @Test fun clientFilterAndImportMessage() {
         val c = ClientNumberDto("1", "+91 90000 11111", "Acme Ltd", "2026-11-07T00:00:00Z")
         assertTrue(matchesClientFilter(c, ""))

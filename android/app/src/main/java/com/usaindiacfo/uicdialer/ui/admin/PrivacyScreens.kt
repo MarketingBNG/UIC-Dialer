@@ -272,7 +272,22 @@ internal fun auditSummary(e: AuditEntry): String {
         "CLIENT_LIST_CHANGE" -> d.orEmpty().mapNotNull { (k, v) ->
             (v as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull?.takeIf { it > 0 }?.let { "$k $it" }
         }.joinToString(", ")
+        "USER_CHANGE" -> str("zoho")?.let { zohoSummary(it, str("from"), str("zohoEmail"), str("reason")) }
+            ?: e.detail?.toString()?.take(160) ?: ""
         else -> e.detail?.toString()?.take(160) ?: ""
+    }
+}
+
+/** A Zoho sign-in attempt (server routes/zohoAuth.ts), worded like the dashboard Audit page. */
+private fun zohoSummary(result: String, from: String?, zohoEmail: String?, reason: String?): String {
+    val where = when (from) { "app" -> " (phone)"; "web" -> " (web)"; else -> "" }
+    val acct = zohoEmail?.let { " as $it" } ?: ""
+    return when (result) {
+        "connected" -> "Zoho connected$acct$where"
+        "disconnected" -> "Zoho disconnected"
+        "wrong_account" -> "Zoho sign-in refused: signed in to Zoho$acct, not their own account$where"
+        "declined" -> "Zoho sign-in: did not allow access$where"
+        else -> "Zoho sign-in failed$where: ${reason ?: "unknown"}"
     }
 }
 
