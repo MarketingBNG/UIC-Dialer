@@ -371,6 +371,7 @@ async function pushOutcomes(deps: Deps, client: SalesOsClient, now: Date, limits
       updatedAt: true,
       call: {
         select: {
+          durationS: true,
           user: { select: { email: true } },
           activities: { where: { outcome: { not: null } }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 1, select: { id: true, outcome: true, followUpAt: true } },
         },
@@ -390,7 +391,10 @@ async function pushOutcomes(deps: Deps, client: SalesOsClient, now: Date, limits
   for (const r of rows) {
     const act = r.call.activities[0];
     if (!act?.outcome) continue;
-    const want = salesOsOutcome(act.outcome, act.followUpAt);
+    // A call the phone logged as 0 s was not answered: an outcome that reads as a conversation ("Interested" after
+    // hanging up before the lead picked up) goes to Sales OS as "no answer". A callback time still goes as a callback.
+    const picked = salesOsOutcome(act.outcome, act.followUpAt);
+    const want = r.call.durationS === 0 && picked.outcome === "connected" ? { outcome: "no_answer" as const } : picked;
     if (r.outcomeActivityId === act.id && r.outcome === want.outcome && !r.outcomeError) continue;
     if (r.outcomeError && r.outcomeActivityId === act.id && now.getTime() - r.updatedAt.getTime() < OUTCOME_RETRY_MS) continue;
     const actAs = ownerEmail.get(r.salesOsLeadId!) ?? r.call.user.email;

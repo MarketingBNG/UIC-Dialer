@@ -511,6 +511,24 @@ describe("Sales OS rate limits and refusals", () => {
     });
     await loop.sendOnce();
     expect(fake.outcomes.at(-1)).toMatchObject({ leadId, outcome: "connected", callId: call2.id });
+
+    // A 0 s call (hung up before the lead answered): "Interested" goes as "no answer"; a callback time still goes.
+    const call3 = await t.db.call.create({
+      data: { userId: rep.id, phoneE164: contact.phoneE164, direction: "OUTGOING", startedAt: new Date(), durationS: 0, originalSha256: randomUUID() },
+    });
+    await loop.sendOnce();
+    const a3 = await t.db.activity.create({
+      data: { clientId: randomUUID(), contactId: contact.id, userId: rep.id, type: "CALL", outcome: "INTERESTED", callId: call3.id, occurredAt: new Date() },
+    });
+    await loop.sendOnce();
+    expect(fake.outcomes.at(-1)).toMatchObject({ leadId, outcome: "no_answer", callId: call3.id });
+    const at = new Date(Date.now() + 2 * 3600_000);
+    await t.db.activity.update({ where: { id: a3.id }, data: { outcome: "CALL_BACK", followUpAt: at } });
+    await t.db.activity.create({
+      data: { clientId: randomUUID(), contactId: contact.id, userId: rep.id, type: "CALL", outcome: "CALL_BACK", followUpAt: at, callId: call3.id, occurredAt: new Date() },
+    });
+    await loop.sendOnce();
+    expect(fake.outcomes.at(-1)).toMatchObject({ leadId, outcome: "callback", callbackAt: at.toISOString(), callId: call3.id });
   });
 
   it("limit \"person\" skips only that rep, even several in a row", async () => {
