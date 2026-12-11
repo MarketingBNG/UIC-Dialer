@@ -85,7 +85,7 @@ describe("Zoho Call fields, Contact accounts and Sales OS leads", () => {
   let t: Awaited<ReturnType<typeof setupTestApp>>;
   let userId: string;
   let f: ReturnType<typeof fakeZoho>;
-  const sync = (o: { fillCallFields?: boolean } = {}) =>
+  const sync = (o: { fillCallFields?: boolean; callPurpose?: string } = {}) =>
     new CrmSync(t.db, client(f), { publicUrl: "https://rec.example.com", summarizeEnabled: false, createUnknownLeads: false, ...o });
 
   beforeAll(async () => {
@@ -131,6 +131,14 @@ describe("Zoho Call fields, Contact accounts and Sales OS leads", () => {
     expect((await sync().syncCall(call.id)).status).toBe("SYNCED");
     const rec = f.writes("/Calls")[0]!.body.data[0];
     expect(rec).toMatchObject({ Call_Result: "No response/Busy", Voice_Recording__s: `https://rec.example.com/calls/${call.id}` });
+  });
+
+  it("sets Call_Purpose from Settings, and leaves it out when empty", async () => {
+    f.leads = [{ id: "L9" }];
+    await sync({ callPurpose: "Prospecting" }).syncCall((await newCall({ outcome: "INTERESTED" })).id);
+    expect(f.writes("/Calls")[0]!.body.data[0].Call_Purpose).toBe("Prospecting");
+    await sync({ callPurpose: "" }).syncCall((await newCall({ outcome: "INTERESTED" })).id);
+    expect(f.writes("/Calls")[1]!.body.data[0].Call_Purpose).toBeUndefined();
   });
 
   it("leaves both out without a recording / outcome, or when switched off in Settings", async () => {

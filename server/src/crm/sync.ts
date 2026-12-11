@@ -82,6 +82,8 @@ export interface CrmLiveOptions {
   summaryWaitMin?: number;
   /** Call_Result + Voice_Recording__s on each Zoho Call (default on; Settings > Zoho CRM). */
   fillCallFields?: boolean;
+  /** Call_Purpose on each Zoho Call (Settings > Zoho CRM; empty / undefined: not sent). */
+  callPurpose?: string;
   /** Callbacks both ways with Zoho scheduled Calls (default on; Settings > Zoho CRM). */
   syncFollowUps?: boolean;
   /** Missed calls from the phone's call log go to Zoho as Missed Calls (default on; Settings > Zoho CRM). */
@@ -211,7 +213,7 @@ export const CALL_RESULT = {
 } as const;
 
 /** Call fields Zoho may refuse (picklist or field changed in Zoho): the Call is then sent again without them. */
-export const OPTIONAL_CALL_FIELDS = ["Call_Result", "Voice_Recording__s"] as const;
+export const OPTIONAL_CALL_FIELDS = ["Call_Result", "Voice_Recording__s", "Call_Purpose"] as const;
 
 /** The Account a matched Zoho Contact belongs to (search results carry Account_Name as { id, name }). */
 function accountOf(r: ZohoRecord): string | null {
@@ -552,6 +554,7 @@ export class CrmSync {
           : { What_Id: { id }, $se_module: mod }),
         ...(callResult ? { Call_Result: callResult } : {}),
         ...(fillFields && hasRecording ? { Voice_Recording__s: link } : {}),
+        ...(this.cur.callPurpose ? { Call_Purpose: this.cur.callPurpose } : {}),
       };
       if (!missed && call.direction !== "INCOMING") rec["Outgoing_Call_Status"] = "Completed";
       return rec;
@@ -1270,6 +1273,7 @@ export async function crmLiveFromSettings(db: Db, config: Config): Promise<CrmLi
     dialerSettleMin: crm.dialerSettleMin,
     summaryWaitMin: crm.summaryWaitMin,
     fillCallFields: crm.fillCallFields,
+    callPurpose: crm.callPurpose,
     syncFollowUps: crm.syncFollowUps,
     syncMissedCalls: crm.syncMissedCalls,
     useRepZoho: crm.useRepZoho,

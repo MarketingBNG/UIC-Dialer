@@ -74,6 +74,7 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
     summaryWaitMin: initial.summaryWaitMin,
     fillNamesFromZoho: initial.fillNamesFromZoho,
     fillCallFields: initial.fillCallFields,
+    callPurpose: initial.callPurpose,
     syncFollowUps: initial.syncFollowUps,
     syncMissedCalls: initial.syncMissedCalls,
     useRepZoho: initial.useRepZoho,
@@ -115,6 +116,24 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
           checked={v.fillCallFields}
           onChange={(x) => set("fillCallFields", x)}
         />
+        <label className="flex items-center justify-between gap-4 py-3">
+          <span>
+            <span className="block text-sm font-medium">Call Purpose on Zoho calls</span>
+            <span className="block text-xs text-muted-foreground">Every call UIC logs in Zoho gets this Call Purpose. Empty: left blank.</span>
+          </span>
+          <select
+            aria-label="Call Purpose on Zoho calls"
+            className="h-9 rounded-md border bg-background px-2 text-sm"
+            value={v.callPurpose}
+            onChange={(e) => set("callPurpose", e.target.value)}
+          >
+            {["", "Prospecting", "Administrative", "Negotiation", "Demo", "Project", "Desk"].map((p) => (
+              <option key={p} value={p}>
+                {p || "Leave empty"}
+              </option>
+            ))}
+          </select>
+        </label>
         <SwitchRow
           label="Share callbacks with Zoho"
           hint="A follow-up a rep sets in the dialer becomes a scheduled call in Zoho (moved or cancelled with it), and calls reps schedule in Zoho show in their Today day view."

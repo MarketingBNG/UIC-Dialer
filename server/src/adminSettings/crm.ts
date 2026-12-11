@@ -2,6 +2,9 @@ import { z } from "zod";
 import type { Config } from "../config.js";
 import { type GetOpts, type Tx, loadGroup, saveGroup } from "./index.js";
 
+/** Zoho's standard Call Purpose picklist ("" = leave empty). */
+export const CALL_PURPOSES = ["", "Prospecting", "Administrative", "Negotiation", "Demo", "Project", "Desk"] as const;
+
 export const CrmSettings = z.object({
   // Unknown numbers become a new Lead (Lead Source "UIC Dialer") instead of "not in Zoho".
   createUnknownLeads: z.boolean(),
@@ -13,6 +16,8 @@ export const CrmSettings = z.object({
   fillNamesFromZoho: z.boolean(),
   // Each Zoho Call also gets Call_Result (from the rep's outcome) and Voice_Recording__s (the UIC recording link).
   fillCallFields: z.boolean(),
+  // Zoho Calls "Call_Purpose" picklist value on every call UIC logs; "" leaves it empty.
+  callPurpose: z.enum(CALL_PURPOSES),
   // Callbacks both ways: dialer follow-ups become Zoho scheduled Calls ("Call scheduled with X"), and Zoho scheduled
   // Calls show in the rep's Today day view.
   syncFollowUps: z.boolean(),
@@ -30,6 +35,7 @@ export const defaultsCrm = (env: Pick<Config, "ZOHO_CREATE_UNKNOWN_LEADS">): Crm
   summaryWaitMin: 30,
   fillNamesFromZoho: true,
   fillCallFields: true,
+  callPurpose: "Prospecting",
   syncFollowUps: true,
   syncMissedCalls: true,
   useRepZoho: true,

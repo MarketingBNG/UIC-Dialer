@@ -57,6 +57,7 @@ export interface CrmGroup {
   summaryWaitMin: number;
   fillNamesFromZoho: boolean;
   fillCallFields: boolean;
+  callPurpose: string;
   syncFollowUps: boolean;
   syncMissedCalls: boolean;
   useRepZoho: boolean;
