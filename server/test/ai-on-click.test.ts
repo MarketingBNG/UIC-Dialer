@@ -80,6 +80,26 @@ describe("AI on click", () => {
     expect(await jobs(call.id, "summarize")).toHaveLength(1);
   });
 
+  it("two taps at the same moment (phone and web) queue one paid job", async () => {
+    const call = await transcribed();
+    const { requestAi } = await import("../src/jobs/queue.js");
+    const rs = await Promise.all(Array.from({ length: 6 }, () => requestAi(t.db, call.id, "summary", { translate: false })));
+    expect(rs.every((r) => r.state === "working")).toBe(true);
+    expect(await jobs(call.id, "summarize")).toHaveLength(1);
+  });
+
+  it("Retry transcription on an older call goes to the front and isn't parked as Tap to transcribe", async () => {
+    const { retryTranscription } = await import("../src/jobs/queue.js");
+    const call = await newCall("UPLOADED", "BACKLOG");
+    await t.db.call.update({ where: { id: call.id }, data: { status: "FAILED" } });
+    await t.db.job.create({ data: { callId: call.id, status: "FAILED", priority: 0 } });
+    expect(await retryTranscription(t.db, call.id)).toBe(true);
+    const [j] = await jobs(call.id, "transcribe");
+    expect(j).toMatchObject({ status: "QUEUED", priority: 10 });
+    await holdBacklogTranscribeJobs(t.db);
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: call.id } })).skipReason).toBeNull();
+  });
+
   it("Score this call queues a score without a summary", async () => {
     const call = await transcribed();
     expect((await asUser("POST", `/api/calls/${call.id}/score`)).json()).toEqual({ state: "working" });

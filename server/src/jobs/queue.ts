@@ -319,10 +319,12 @@ export async function retryTranscription(db: Db, callId: string): Promise<boolea
   return db.$transaction(async (tx) => {
     const call = await tx.call.findUnique({ where: { id: callId }, select: { status: true, filePath: true, audioDeletedAt: true, source: true } });
     if (!call || call.status !== "FAILED" || !call.filePath || call.audioDeletedAt) return false;
-    const fresh = { status: "QUEUED" as const, attempts: 0, lastError: null, externalRef: null, lockedAt: null, lockedBy: null, runAfter: new Date(), finishedAt: null };
+    // An older call retried by hand is a click: front of the queue, and not parked again as "Tap to transcribe".
+    const priority = call.source === "LIVE" ? undefined : ON_CLICK_PRIORITY;
+    const fresh = { ...(priority ? { priority } : {}), status: "QUEUED" as const, attempts: 0, lastError: null, externalRef: null, lockedAt: null, lockedBy: null, runAfter: new Date(), finishedAt: null };
     const old = await tx.job.findFirst({ where: { callId, kind: "transcribe" }, orderBy: { createdAt: "desc" }, select: { id: true } });
     if (old) await tx.job.update({ where: { id: old.id }, data: fresh });
-    else await tx.job.create({ data: { callId } });
+    else await tx.job.create({ data: { callId, ...(priority ? { priority } : {}) } });
     await tx.call.update({ where: { id: callId }, data: { status: "UPLOADED" } });
     return true;
   });
@@ -572,6 +574,10 @@ export type AiRequestResult = { state: "done" | "working" } | { state: "unavaila
  */
 export async function requestAi(db: Db, callId: string, kind: AiKind, opts: { translate: boolean }): Promise<AiRequestResult> {
   return db.$transaction(async (tx) => {
+    // One request per call at a time, and only after a transcript being saved right now is committed: without the
+    // lock two taps (phone + web, double tap) both queued a paid job, and a tap during the save re-ran a DONE
+    // transcription (paying for the translation again).
+    await tx.$queryRaw`SELECT 1 FROM "calls" WHERE "id" = ${callId}::uuid FOR UPDATE`;
     const call = await tx.call.findUnique({
       where: { id: callId },
       select: {

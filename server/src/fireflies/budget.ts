@@ -144,7 +144,9 @@ export async function reserveForJob(
     }
 
     const live = job.call.source === "LIVE";
-    if (!live) {
+    // A tapped older call (Summarise / Score / Transcribe) was asked for by name: the backlog cap is for the automatic
+    // backlog, and with older calls transcribed only on tap it is usually used up, so the tap would wait forever.
+    if (!live && job.priority < ON_CLICK_PRIORITY) {
       const sent = await backlogSent(tx);
       if (sent >= state.approvedBacklogCount) {
         return refuse("BATCH_GATE", new Date(now.getTime() + GATE_RETRY_MS),

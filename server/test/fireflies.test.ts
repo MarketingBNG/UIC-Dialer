@@ -337,6 +337,13 @@ describe("budget reservation", () => {
     const mgr = await managerSession();
     expect((await t.app.inject({ method: "GET", url: "/api/fireflies/usage", headers: mgr })).statusCode).toBe(200);
     expect((await t.app.inject({ method: "PUT", url: "/api/settings/fireflies", headers: mgr, payload: { budgetMinutes: 1 } })).statusCode).toBe(403);
+
+    // Cap used up again: an older call someone tapped still isn't held by the backlog cap (it would wait forever with taps-only).
+    const fill = await runningJob({ source: "BACKLOG", durationS: 60 });
+    expect((await reserveHttp(fill.jobId)).json().status).toBe("reserved"); // 3 of 3 sent
+    const tapped = await runningJob({ source: "BACKLOG", durationS: 60 });
+    await t.db.job.update({ where: { id: tapped.jobId }, data: { priority: 10 } });
+    expect((await reserveHttp(tapped.jobId)).json().status).toBe("reserved");
   });
 
   it("starts a fresh budget in a new UTC month", async () => {
