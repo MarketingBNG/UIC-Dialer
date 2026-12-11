@@ -18,6 +18,8 @@ export const REP_ZOHO_SCOPES = [
   "ZohoCRM.modules.leads.ALL",
   "ZohoCRM.modules.contacts.ALL",
   "ZohoCRM.users.READ",
+  // Who signed in, from Zoho Accounts: a rep whose CRM profile may not read users gets NO_PERMISSION from CRM.
+  "AaaServer.profile.READ",
 ].join(",");
 
 const ACCOUNTS_HOST = /^https:\/\/accounts\.zoho(?:cloud)?\.[a-z]{2,3}(?:\.[a-z]{2})?$/;
@@ -125,11 +127,18 @@ export class RepZoho {
         code,
       }).toString(),
     });
-    const body = (await res.json().catch(() => ({}))) as { refresh_token?: string; api_domain?: string; error?: string };
+    const body = (await res.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; api_domain?: string; error?: string };
     if (!res.ok || !body.refresh_token) throw new ZohoError(res.status, `Zoho sign-in failed: ${body.error ?? `HTTP ${res.status}`}`, body.error);
     const apiUrl = trustedApiUrl(body.api_domain) ?? "https://www.zohoapis.in";
     const client = this.makeClient(body.refresh_token, accountsUrl, apiUrl);
-    const me = await client.currentUser();
+    let me: { id: string; email: string; full_name?: string };
+    try {
+      me = await client.currentUser();
+    } catch (e) {
+      // Reps whose CRM profile can't read users (not admins) get NO_PERMISSION here: ask Zoho Accounts instead.
+      if (!(e instanceof ZohoError && (e.code === "NO_PERMISSION" || e.status === 403)) || !body.access_token) throw e;
+      me = await this.accountsProfile(accountsUrl, body.access_token);
+    }
     // A rep connects their own Zoho user only (their calls would otherwise be logged as someone else).
     if (expectEmail && me.email.toLowerCase() !== expectEmail.toLowerCase()) {
       await this.fetch(`${accountsUrl}/oauth/v2/token/revoke?${new URLSearchParams({ token: body.refresh_token })}`, { method: "POST" }).catch(() => {});
@@ -152,6 +161,15 @@ export class RepZoho {
     // The replaced token is no longer needed: revoke it so it doesn't count against the rep's Zoho token limit.
     if (old) await this.revokeStored(old.refreshTokenEnc, old.accountsUrl).catch(() => {});
     return row;
+  }
+
+  /** Who signed in, from Zoho Accounts (id = their Zoho account ZUID, not the CRM user id). */
+  private async accountsProfile(accountsUrl: string, accessToken: string) {
+    const res = await this.fetch(`${accountsUrl}/oauth/user/info`, { headers: { authorization: `Zoho-oauthtoken ${accessToken}` } });
+    const p = (await res.json().catch(() => ({}))) as { ZUID?: string | number; Email?: string; Display_Name?: string; First_Name?: string; Last_Name?: string };
+    if (!res.ok || !p.Email || p.ZUID == null) throw new ZohoError(res.status, `Zoho did not say who signed in (HTTP ${res.status})`);
+    const name = p.Display_Name || [p.First_Name, p.Last_Name].filter(Boolean).join(" ") || undefined;
+    return { id: String(p.ZUID), email: p.Email, full_name: name };
   }
 
   /** Removes the rep's sign-in and revokes the token at Zoho (best effort). */

@@ -12,6 +12,8 @@ import { setupTestApp, sha256, uniqueEmail } from "./helpers.js";
 function fakeZoho(opts: { meEmail: () => string }) {
   const f = {
     n: 0,
+    /** The rep's CRM profile may not read users (as for non-admin reps): CurrentUser answers NO_PERMISSION. */
+    noUsersPermission: false,
     revoked: [] as string[],
     /** Rep refresh tokens Zoho no longer accepts. */
     dead: new Set<string>(),
@@ -34,8 +36,13 @@ function fakeZoho(opts: { meEmail: () => string }) {
         return Response.json({ access_token: rt.replace("-rt", "-tok"), expires_in: 3600 });
       }
       const token = String((init?.headers as Record<string, string> | undefined)?.["authorization"] ?? "").replace("Zoho-oauthtoken ", "");
+      if (url.pathname === "/oauth/user/info") {
+        if (token !== "x") return Response.json({ error: "invalid_token" }, { status: 401 });
+        return Response.json({ ZUID: 60012345, Email: opts.meEmail(), Display_Name: "Rep Profile" });
+      }
       const path = url.pathname.replace("/crm/v8/", "");
       if (path === "users" && url.searchParams.get("type") === "CurrentUser") {
+        if (f.noUsersPermission) return Response.json({ code: "NO_PERMISSION", message: "permission denied", status: "error" }, { status: 403 });
         return Response.json({ users: [{ id: "zu-me", email: opts.meEmail(), full_name: "Rep Me" }] });
       }
       if (path === "users") return Response.json({ users: [], info: { more_records: false } });
@@ -126,6 +133,25 @@ describe("rep Zoho sign-in", () => {
     const old = decryptToken(t.config.SESSION_SECRET, row.refreshTokenEnc);
     expect((await signIn(s.headers)).cb.body).toContain("Zoho connected");
     expect(f.revoked).toContain(old);
+  });
+
+  it("a rep whose Zoho profile may not read users still connects (who signed in comes from Zoho Accounts)", async () => {
+    const email = uniqueEmail("znoperm");
+    meEmail = email;
+    f.noUsersPermission = true;
+    try {
+      const s = await t.loginDevice(email);
+      const { cb } = await signIn(s.headers);
+      expect(cb.body).toContain("Zoho connected");
+      expect(cb.body).toContain("Rep Profile");
+      const user = await t.db.user.findUniqueOrThrow({ where: { email } });
+      expect((await t.db.zohoConnection.findUniqueOrThrow({ where: { userId: user.id } })).zohoUserId).toBe("60012345");
+      // Still only their own Zoho account.
+      meEmail = "someone.else@usaindiacfo.com";
+      expect((await signIn(s.headers)).cb.body).toContain("Wrong Zoho account");
+    } finally {
+      f.noUsersPermission = false;
+    }
   });
 
   it("refuses a Zoho account that isn't the rep's own, and a callback without the browser's state", async () => {
