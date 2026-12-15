@@ -5,7 +5,7 @@ import type { CallingGroup } from "./adminApi";
 import { SwitchRow } from "../../ui";
 import { GroupCard, HourSelect, NumberField, SaveBar, rangeError, useDraft, useSaveGroup } from "./common";
 
-/** Calling tab: follow-up quick picks (Tomorrow / Next week / Next month) and the three time slots. */
+/** Calling tab: follow-up quick pick (Tomorrow) and the three time slots. */
 export function CallbackTimesSection() {
   return (
     <GroupCard group="calling" title="Callback times" intro="Times are in each phone's own time zone. Phones pick changes up on their next sync.">
@@ -28,7 +28,7 @@ function CallbackForm({ initial }: { initial: CallingGroup }) {
       }}
     >
       <HourSelect
-        label="Default follow-up time (Tomorrow / Next week / Next month)"
+        label="Default follow-up time (Tomorrow)"
         value={v.callbackDefaultHour}
         onChange={(h) => set("callbackDefaultHour", h)}
       />

@@ -15,7 +15,7 @@ export const DeviceConfig = z.object({
   minVersionCode: z.number().int().positive().max(2_000_000_000).nullable().default(null),
   // Set in Settings > Calling / Phones (settings.calling) and merged in by getSettings. Optional with today's values,
   // so old rows and old apps (they ignore unknown keys) keep working.
-  /** Hour (phone's own time zone) for the Tomorrow / Next week / Next month follow-up quick picks. */
+  /** Hour (phone's own time zone) for the Tomorrow follow-up quick pick. */
   callbackDefaultHour: z.number().int().min(0).max(23).default(11),
   /** Morning / afternoon / evening follow-up slots (hours). */
   callbackSlotHours: z

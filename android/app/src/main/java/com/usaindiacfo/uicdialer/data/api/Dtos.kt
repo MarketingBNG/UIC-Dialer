@@ -110,7 +110,7 @@ data class DeviceConfig(
     val outcomeRequired: Boolean = true,
 ) {
     companion object {
-        /** "Tomorrow / Next week / Next month" follow-up hour until the server sends one. */
+        /** "Tomorrow" follow-up hour until the server sends one. */
         const val DEFAULT_CALLBACK_HOUR = 11
     }
 }

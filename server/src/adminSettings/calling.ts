@@ -33,7 +33,7 @@ export const DEFAULT_RECORDING_RULES: RecordingRules = {
 export const NO_LEAD_STATUS = "(no status)";
 
 export const CallingSettings = z.object({
-  // Quick picks Tomorrow / Next week / Next month land at this hour (phone's own time zone).
+  // The Tomorrow quick pick lands at this hour (phone's own time zone).
   callbackDefaultHour: hour(),
   slotHours: SlotHours,
   // A list contact stays with the rep who opened it for this long.

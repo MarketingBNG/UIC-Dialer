@@ -19,11 +19,9 @@ class QuickPickTest {
         assertEquals(ms(2026, 11, 20, 15, 30), OutcomeLogic.quickPickMs(QuickPick.IN_1_HOUR, ms(2026, 11, 20, 14, 30), zone))
     }
 
-    @Test fun tomorrowAndNextWeekAt11() {
+    @Test fun tomorrowAt11() {
         val now = ms(2026, 11, 30, 23, 50)
         assertEquals(ms(2026, 12, 1, 11, 0), OutcomeLogic.quickPickMs(QuickPick.TOMORROW, now, zone))
-        assertEquals(ms(2026, 12, 7, 11, 0), OutcomeLogic.quickPickMs(QuickPick.NEXT_WEEK, now, zone))
-        assertEquals(ms(2026, 12, 30, 11, 0), OutcomeLogic.quickPickMs(QuickPick.NEXT_MONTH, now, zone))
     }
 
     @Test fun whichOutcomesNeedADate() {
@@ -38,8 +36,8 @@ class QuickPickTest {
 
     @Test fun picksPerRule() {
         assertEquals(emptyList<QuickPick>(), OutcomeLogic.quickPicks(def("NONE")))
-        assertEquals(QuickPick.entries, OutcomeLogic.quickPicks(def("ASK_CALLBACK")))
-        assertEquals(listOf(QuickPick.TOMORROW, QuickPick.NEXT_WEEK, QuickPick.NEXT_MONTH), OutcomeLogic.quickPicks(def("ASK_FOLLOW_UP")))
+        assertEquals(listOf(QuickPick.IN_1_HOUR, QuickPick.TOMORROW), OutcomeLogic.quickPicks(def("ASK_CALLBACK")))
+        assertEquals(listOf(QuickPick.TOMORROW), OutcomeLogic.quickPicks(def("ASK_FOLLOW_UP")))
     }
 
     @Test fun daysAheadAtTimeSlot() {
@@ -52,11 +50,8 @@ class QuickPickTest {
     @Test fun customCallbackHourMovesQuickPicks() {
         val now = ms(2026, 11, 30, 23, 50)
         assertEquals(ms(2026, 12, 1, 19, 0), OutcomeLogic.quickPickMs(QuickPick.TOMORROW, now, zone, 19))
-        assertEquals(ms(2026, 12, 7, 19, 0), OutcomeLogic.quickPickMs(QuickPick.NEXT_WEEK, now, zone, 19))
-        assertEquals(ms(2026, 12, 30, 19, 0), OutcomeLogic.quickPickMs(QuickPick.NEXT_MONTH, now, zone, 19))
         assertEquals("Tomorrow 7 pm", OutcomeLogic.quickPickLabel(QuickPick.TOMORROW, 19))
         assertEquals("Tomorrow 11 am", OutcomeLogic.quickPickLabel(QuickPick.TOMORROW))
-        assertEquals("Next week", OutcomeLogic.quickPickLabel(QuickPick.NEXT_WEEK, 19))
     }
 
     @Test fun customSlotHours() {
