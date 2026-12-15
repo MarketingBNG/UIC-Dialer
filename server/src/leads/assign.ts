@@ -43,7 +43,7 @@ export function nextInPool(pool: string[], cursor: string | null): string | null
  * Source leads use lead_sources.rr_cursor over its pool (empty = all active AGENT/MANAGER users);
  * manual leads use the alert_states row "lead-rr:manual" (last id in `message`) over all active reps.
  */
-async function pickRep(tx: Tx, source: LeadSource | null): Promise<string | null> {
+async function pickRep(tx: Tx, source: LeadSource | null, team?: string): Promise<string | null> {
   let cursor: string | null;
   let poolIds: string[] = [];
   if (source) {
@@ -64,7 +64,7 @@ async function pickRep(tx: Tx, source: LeadSource | null): Promise<string | null
   // An explicit pool with no active rep left means NO_REP, not "everyone".
   if (pool.length === 0 && poolIds.length === 0) {
     pool = (
-      await tx.user.findMany({ where: { active: true, role: { in: ["AGENT", "MANAGER"] } }, select: { id: true }, orderBy: { id: "asc" } })
+      await tx.user.findMany({ where: { active: true, role: { in: ["AGENT", "MANAGER"] }, ...(team ? { team } : {}) }, select: { id: true }, orderBy: { id: "asc" } })
     ).map((u) => u.id);
   }
   const rep = nextInPool(pool, cursor);
@@ -88,6 +88,8 @@ export async function assignLead(
   f: LeadFields,
   payload: unknown,
   assignTo?: string,
+  /** Manual "auto" by a manager: take turns only within their department. */
+  team?: string,
 ): Promise<LeadResult> {
   return deps.db.$transaction(
     async (tx) => {
@@ -105,7 +107,7 @@ export async function assignLead(
         status = "EXISTING_OWNER";
         repId = existing.owner.id;
       } else {
-        repId = assignTo ?? (await pickRep(tx, source));
+        repId = assignTo ?? (await pickRep(tx, source, team));
         status = repId ? "ASSIGNED" : "NO_REP";
       }
 

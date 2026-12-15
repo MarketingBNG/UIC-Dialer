@@ -245,7 +245,9 @@ function TokenDialog({ source, onClose }: { source: WithToken; onClose: () => vo
 
 function SourceDialog({ initial, onClose, onSaved }: { initial: LeadSourceDto | null; onClose: () => void; onSaved: (r: LeadSourceDto | WithToken) => void }) {
   const me = useMe();
-  const users = useAssignableUsers(me);
+  const assignable = useAssignableUsers(me);
+  // Only reps (AGENT / MANAGER) can take source leads; the server refuses admins and inactive users.
+  const users = { ...assignable, items: assignable.items.filter((u) => u.role === "AGENT" || u.role === "MANAGER") };
   const [name, setName] = useState(initial?.name ?? "");
   const [pool, setPool] = useState<string[]>(initial?.repPool.map((u) => u.id) ?? []);
   const [map, setMap] = useState<FieldMap>(initial?.fieldMap ?? {});
@@ -253,7 +255,12 @@ function SourceDialog({ initial, onClose, onSaved }: { initial: LeadSourceDto | 
   const save = useMutation({
     mutationFn: () => {
       const fieldMap = Object.fromEntries(Object.entries(map).filter(([, v]) => typeof v === "string" && v.trim()).map(([k, v]) => [k, (v as string).trim()]));
-      const body = { name: name.trim(), repPool: pool, fieldMap: Object.keys(fieldMap).length ? fieldMap : null, active };
+      // Drop reps deactivated (or no longer allowed) since the pool was saved: they have no checkbox to untick,
+      // and the server would refuse the whole save. If that empties the pool, stop rather than send "all reps".
+      const allowed = new Set(users.items.map((u) => u.id));
+      const repPool = pool.filter((id) => allowed.has(id));
+      if (pool.length && !repPool.length) throw new Error("Every rep picked for this source is now inactive. Pick at least one active rep below.");
+      const body = { name: name.trim(), repPool, fieldMap: Object.keys(fieldMap).length ? fieldMap : null, active };
       return initial ? api<LeadSourceDto>(`/api/lead-sources/${initial.id}`, { method: "PATCH", body }) : api<WithToken>("/api/lead-sources", { method: "POST", body });
     },
     onSuccess: (r) => {
@@ -305,7 +312,7 @@ function SourceDialog({ initial, onClose, onSaved }: { initial: LeadSourceDto | 
           <Button variant="ghost" disabled={save.isPending} onClick={onClose}>
             Cancel
           </Button>
-          <Button disabled={!name.trim() || save.isPending} onClick={() => save.mutate()}>
+          <Button disabled={!name.trim() || save.isPending || users.isPending} onClick={() => save.mutate()}>
             {save.isPending ? "Saving…" : "Save"}
           </Button>
         </DialogFooter>

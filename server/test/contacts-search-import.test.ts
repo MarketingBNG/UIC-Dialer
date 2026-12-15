@@ -184,4 +184,21 @@ describe("manual leads (POST /api/contacts)", () => {
     expect(auto.json().assignedTo).not.toBeNull();
     expect(await t.db.followUpTask.count({ where: { leadEventId: auto.json().leadId, kind: "NEW_LEAD" } })).toBe(1);
   });
+
+  it("a manager's auto lead stays in their department; with no department it's theirs", async () => {
+    const team = `Dept${randomUUID().slice(0, 6)}`;
+    const mEmail = uniqueEmail("cmgr");
+    const mgr = await t.db.user.create({ data: { email: mEmail, role: "MANAGER", team } });
+    const rep = await t.db.user.create({ data: { email: uniqueEmail("crep"), role: "AGENT", team } });
+    const m = await t.sessionFor(mEmail);
+    for (let i = 0; i < 4; i++) {
+      const r = await inject("POST", "/api/contacts", m, { phone: randomMobile(), assignTo: "auto" });
+      expect(r.statusCode).toBe(201);
+      expect([mgr.id, rep.id]).toContain(r.json().assignedTo.id);
+    }
+    const loneEmail = uniqueEmail("cmgr");
+    const lone = await t.db.user.create({ data: { email: loneEmail, role: "MANAGER" } });
+    const r = await inject("POST", "/api/contacts", await t.sessionFor(loneEmail), { phone: randomMobile(), assignTo: "auto" });
+    expect(r.json().assignedTo.id).toBe(lone.id);
+  });
 });

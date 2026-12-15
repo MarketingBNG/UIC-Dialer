@@ -473,6 +473,9 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     let assignTo: string | null | "auto";
     if (user.role === "AGENT") assignTo = user.id;
     else assignTo = body.assignTo === undefined ? user.id : body.assignTo;
+    // A manager's "auto" stays in their department (they can't pick anyone outside it by hand either);
+    // a manager with no department can only assign themselves.
+    if (assignTo === "auto" && user.role === "MANAGER" && !user.team) assignTo = user.id;
     if (assignTo && assignTo !== "auto") await checkAssignable(deps, user, assignTo);
     const fields = { phoneE164, name: body.name, company: body.company, city: body.city, note: body.note };
     if (assignTo === null) {
@@ -482,7 +485,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       });
       return reply.code(201).send({ contact: await contactDtoOf(deps.db, c), leadId: null, assignedTo: null });
     }
-    const r = await assignLead(deps, null, fields, { manual: true, by: user.id, ...body }, assignTo === "auto" ? undefined : assignTo);
+    const r = await assignLead(deps, null, fields, { manual: true, by: user.id, ...body }, assignTo === "auto" ? undefined : assignTo, assignTo === "auto" && user.role === "MANAGER" ? (user.team ?? undefined) : undefined);
     const c = await deps.db.contact.findUniqueOrThrow({ where: { id: r.contactId! }, include: contactInclude });
     const assignedTo = r.assignedTo ? await deps.db.user.findUnique({ where: { id: r.assignedTo.id }, select: { id: true, name: true, email: true } }) : null;
     return reply.code(201).send({ contact: await contactDtoOf(deps.db, c), leadId: r.leadId, assignedTo });
