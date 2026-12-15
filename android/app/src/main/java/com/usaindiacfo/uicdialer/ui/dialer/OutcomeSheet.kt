@@ -409,7 +409,12 @@ private fun OutcomeSheet(a: OutcomeAsk, onDone: () -> Unit) {
                                 android.app.TimePickerDialog(context, { _, h, m -> time = java.time.LocalTime.of(h, m) }, time.hour, time.minute,
                                     android.text.format.DateFormat.is24HourFormat(context)).show()
                             },
-                            label = { Text(if (exact) "%d:%02d".format(time.hour, time.minute) else "Time…") },
+                            // The phone's own 12 / 24 h setting, like the Save button ("4:30 PM", not "16:30").
+                            label = {
+                                Text(if (exact) java.time.format.DateTimeFormatter.ofPattern(
+                                    if (android.text.format.DateFormat.is24HourFormat(context)) "H:mm" else "h:mm a",
+                                ).format(time) else "Time…")
+                            },
                             modifier = Modifier.heightIn(min = 48.dp),
                         )
                     }
