@@ -6,7 +6,7 @@ import { IST_OFFSET_MS, istDay, repContactScope } from "./service.js";
 import { getAiSettings } from "../adminSettings/ai.js";
 import { sourcesVisible } from "../ai/brief.js";
 import { headsUpBrief, salesOsResearch } from "../salesos/research.js";
-import { getSalesOsSettings } from "../adminSettings/salesOs.js";
+import { getSalesOsSettings, salesOsLeadsFor } from "../adminSettings/salesOs.js";
 import { SALES_OS_SOURCE } from "../salesos/sync.js";
 
 /** The dashboard calls the phone "online" when its last heartbeat is newer than this. */
@@ -201,6 +201,10 @@ export async function followUpsToday(deps: Deps, userId: string, now = new Date(
     dueAt: { lt: end },
     ...(opts.v2 ? {} : { kind: "MISSED_CALL" as const }),
     ...(hideSalesOs ? { NOT: { leadEvent: { is: { source: { is: { name: SALES_OS_SOURCE } } } } } } : {}),
+    // Some reps picked and this rep isn't one: only leads filed to them because they own the number stay.
+    ...(!hideSalesOs && !salesOsLeadsFor(sos, userId)
+      ? { NOT: { leadEvent: { is: { source: { is: { name: SALES_OS_SOURCE } }, status: { not: "EXISTING_OWNER" } } } } }
+      : {}),
   };
   // Listed positively (a NOT around the lead's date would also drop leads with no date: NULL in SQL). Older than the
   // period, or (Settings > Sales OS) no longer Untouched in Zoho: Not Reachable / Follow-up leads aren't new leads.

@@ -464,19 +464,32 @@ describe("Sales OS rate limits and refusals", () => {
     expect((ev.payload as { handover?: { ok: boolean } }).handover?.ok).toBe(true);
     await loop.runOnce();
     expect(fake.handovers).toHaveLength(1);
+    // Now Sales OS lists it with the owner, with its clock: the owner gets the countdown; once Sales OS stops listing it
+    // (called outside UIC), the clock stops.
+    const due = new Date(Date.now() + 15 * 60_000).toISOString();
+    fake.open = [{ leadId, tier: "A", rep: "ow", assignedAt: new Date().toISOString(), slaDueAt: due, reassignAt: due }];
+    await loop.runOnce();
+    expect((await t.db.leadEvent.findUniqueOrThrow({ where: { id: ev.id } })).slaDueAt).not.toBeNull();
+    fake.open = [];
+    await loop.runOnce();
+    expect((await t.db.leadEvent.findUniqueOrThrow({ where: { id: ev.id } })).slaDueAt).toBeNull();
+    fake.open = [];
 
     // Refused (the owner isn't a Sales OS rep): kept on the event and not asked again.
     const m2 = randomMobile();
     await t.db.contact.create({ data: { phoneE164: `+91${m2}`, name: "Owned 2", ownerId: owner.id } });
     const l2 = `zl_${randomUUID().slice(0, 8)}`;
     fake.leads.set(l2, { lead: { id: l2, lastName: "Owned lead 2", phone: `+91${m2}` }, research: null });
-    fake.open.push({ leadId: l2, tier: "A", rep: "hd", assignedAt: new Date().toISOString() });
+    const due2 = new Date(Date.now() + 15 * 60_000).toISOString();
+    fake.open.push({ leadId: l2, tier: "A", rep: "hd", assignedAt: new Date().toISOString(), slaDueAt: due2, reassignAt: due2 });
     fake.handoverStatus = 400;
     await loop.runOnce();
     await loop.runOnce();
     expect(fake.handovers.filter((h) => h.leadId === l2)).toHaveLength(1);
     const ev2 = await t.db.leadEvent.findFirstOrThrow({ where: { externalId: l2 } });
     expect((ev2.payload as { handover?: { ok: boolean; error?: string } }).handover).toMatchObject({ ok: false, error: "400 unknown_rep" });
+    // Sales OS keeps it with the holder: that clock isn't the owner's (no countdown or manager alert for them).
+    expect(ev2).toMatchObject({ slaDueAt: null, reassignAt: null });
   });
 
   it("while Sales OS has its call timers paused, filed leads carry no call-by or move time; they come back when it resumes", async () => {
@@ -900,6 +913,13 @@ describe("Sales OS leads switched off", () => {
       expect(await names(tester.id)).toContain("Test Lead");
       expect((await dayPlan(deps(), tester.id, new Date(), null, null)).salesOs.state).not.toBe("off");
       expect((await dayPlan(deps(), other.id, new Date(), null, null)).salesOs.state).toBe("off");
+      // A lead filed to Other while it was on for everyone is hidden from them once only Tester is picked.
+      await saveSalesOsSettings(t.db, { ...base, importLeads: true });
+      await new SalesOsLoop(deps(), { clientFor: () => fake.asClient() }).runOnce();
+      expect(await names(other.id)).toContain("Real Lead");
+      await saveSalesOsSettings(t.db, { ...base, importOnlyFor: [tester.id] });
+      expect(await names(other.id)).not.toContain("Real Lead");
+      expect(await names(tester.id)).toContain("Test Lead");
     } finally {
       await saveSalesOsSettings(t.db, defaultsSalesOs());
     }

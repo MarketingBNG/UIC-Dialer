@@ -273,7 +273,11 @@ async function importLeads(
     const p = seen.get(a.leadId);
     // Sales OS's clock for this lead (a moved lead gets new times): kept current on the filed event. Timers paused in
     // Sales OS: no call-by / move times, so no countdown, phone reminder or manager alert until they run again.
-    const times = timersPaused ? { ...deadlines(a), slaDueAt: null, reassignAt: null } : deadlines(a);
+    const allTimes = timersPaused ? { ...deadlines(a), slaDueAt: null, reassignAt: null } : deadlines(a);
+    // Filed to the rep who owns the number while Sales OS still has it with another rep (hand-over refused or not done
+    // yet): that clock is the other rep's, and Sales OS moves the lead anyway. No countdown or alert for the owner.
+    const othersClock = (status: string, ownerId: string | null) => status === "EXISTING_OWNER" && ownerId !== repUser.get(a.rep!);
+    const times = p && othersClock(p.status, p.assignedToId) ? { ...allTimes, slaDueAt: null, reassignAt: null } : allTimes;
     // When the lead was created in Zoho (Today hides older ones by default); filled in for leads filed before.
     const created = when(a.createdAt);
     const newCreated = !!p && !!created && p.leadCreatedAt?.getTime() !== created.getTime();
@@ -349,7 +353,8 @@ async function importLeads(
         payload,
         repUser.get(a.rep!)!,
       );
-      await deps.db.leadEvent.update({ where: { id: r.leadId }, data: { ...times, leadCreatedAt: created, zohoStatus: zohoStatusOf(d) ?? "" } });
+      const filedTimes = othersClock(r.status, r.assignedTo?.id ?? null) ? { ...times, slaDueAt: null, reassignAt: null } : times;
+      await deps.db.leadEvent.update({ where: { id: r.leadId }, data: { ...filedTimes, leadCreatedAt: created, zohoStatus: zohoStatusOf(d) ?? "" } });
       out.imported++;
       // The number is another dialer rep's (EXISTING_OWNER): the lead stays with them here, so Sales OS hands it to
       // them too. Otherwise its timer for its own rep runs out and it moves a lead that rep can't see.
@@ -622,7 +627,8 @@ export async function stopLeftOpenClocks(deps: Deps, open: SalesOsAssignment[], 
   const { count } = await deps.db.leadEvent.updateMany({
     where: {
       sourceId: source.id,
-      status: "ASSIGNED",
+      // EXISTING_OWNER: filed to the number's owner and handed over to them in Sales OS (only then it has times).
+      status: { in: ["ASSIGNED", "EXISTING_OWNER"] },
       assignedToId: { in: readUserIds },
       externalId: { notIn: open.map((a) => a.leadId) },
       OR: [{ slaDueAt: { not: null } }, { reassignAt: { not: null } }],
