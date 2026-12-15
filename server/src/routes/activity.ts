@@ -267,8 +267,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       return leadUpdate(deps.db, cur, { ...body, tags: body.tags.filter((t) => allowed.has(t) || cur.tags.includes(t)) });
     });
     const contact = await upsertContact(deps, phoneE164, userId, foreign ? undefined : body.name, foreign ? undefined : body.company);
-    const activity = await addActivity(deps, userId, contact.id, resolved);
-    if (Object.keys(lead).length) await deps.db.contact.update({ where: { id: contact.id }, data: lead });
+    const activity = await addActivity(deps, userId, contact.id, resolved, lead);
     return activity;
   };
 

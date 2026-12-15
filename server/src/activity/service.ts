@@ -410,7 +410,14 @@ export async function existingActivity(deps: Deps, clientId: string, userId: str
 }
 
 /** Creates the activity, updates its contact, and links a matching recorded call. Idempotent on clientId. */
-export async function addActivity(deps: Deps, userId: string, contactId: string, input: NewActivity | ResolvedActivity) {
+export async function addActivity(
+  deps: Deps,
+  userId: string,
+  contactId: string,
+  input: NewActivity | ResolvedActivity,
+  /** Lead Status / Tags from the after-call sheet: written under the contact lock, and only if this is the newest activity. */
+  lead?: Prisma.ContactUpdateInput,
+) {
   const a = await resolveActivity(deps.db, input);
   const clientId = a.clientId ?? randomUUID();
   const existing = await existingActivity(deps, clientId, userId);
@@ -454,6 +461,10 @@ export async function addActivity(deps: Deps, userId: string, contactId: string,
         include: outcomeDefSelect,
       });
       await tx.contact.update({ where: { id: contactId }, data: contactUpdate(contact, a, newest?.occurredAt ?? null) });
+      // A sheet queued offline and uploaded late must not put back an older Lead Status / Tags (nor push it to Zoho).
+      if (lead && Object.keys(lead).length && (!newest || a.occurredAt >= newest.occurredAt)) {
+        await tx.contact.update({ where: { id: contactId }, data: lead });
+      }
       if (a.type === "CALL" || a.type === "WHATSAPP") await closeMissedTasks(tx as Deps["db"], userId, contact.phoneE164, a.occurredAt);
       await applyListEffects(tx, userId, contact, a, item?.id ?? null);
       if (call && a.type === "CALL") await markDialerCall(tx, call.id, a.via);

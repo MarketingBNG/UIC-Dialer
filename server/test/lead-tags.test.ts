@@ -33,6 +33,20 @@ async function newContact(headers: Record<string, string>, extra: Record<string,
 }
 
 describe("lead status and tags API", () => {
+  it("an activity uploaded late doesn't put back an older lead status", async () => {
+    const rep = await t.loginDevice(uniqueEmail("rep"));
+    const phone = randomMobile();
+    const now = Date.now();
+    const c = await newContact(rep.headers, { phone, occurredAt: new Date(now).toISOString(), leadStatus: LEAD_STATUSES[2] });
+    expect(c.leadStatus).toBe(LEAD_STATUSES[2]);
+    const late = await t.app.inject({
+      method: "POST", url: "/v1/activities", headers: rep.headers,
+      payload: { clientId: randomUUID(), type: "CALL", occurredAt: new Date(now - 3600_000).toISOString(), phone, outcome: "INTERESTED", leadStatus: LEAD_STATUSES[1] },
+    });
+    expect(late.statusCode, late.body).toBe(200);
+    expect(late.json().contact.leadStatus).toBe(LEAD_STATUSES[2]);
+  });
+
   it("phone patch sets status and tags, validates them and queues the Zoho sync", async () => {
     const rep = await t.loginDevice(uniqueEmail("rep"));
     const c = await newContact(rep.headers);
