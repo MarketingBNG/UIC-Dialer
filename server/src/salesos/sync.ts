@@ -284,12 +284,19 @@ async function importLeads(
     if (p && p.status !== "INVALID" && (!sameTimes(p, times) || newCreated)) {
       await deps.db.leadEvent.update({ where: { id: p.id }, data: { ...times, ...(newCreated ? { leadCreatedAt: created } : {}) } });
     }
-    // Filed before the Zoho status was kept: read it once (within this pass's lead reads).
-    if (p && p.status !== "INVALID" && p.zohoStatus === null && fetched < LEADS_PER_PASS && !limits.blocked(repEmail.get(a.rep!)!, now)) {
+    // Zoho status (Settings > Sales OS "only Untouched leads count as new"): read once for leads filed before it was
+    // kept, and read again every STATUS_REREAD_MS while it is still Untouched (a call outside UIC moves it on in Zoho).
+    if (p && p.status !== "INVALID" && fetched < LEADS_PER_PASS && statusDue(p, now) && !limits.blocked(repEmail.get(a.rep!)!, now)) {
       fetched++;
       const d = await client.lead(a.leadId, repEmail.get(a.rep!)!).catch(() => null);
       // "" = read, Sales OS gave no status (not read again).
-      if (d) await deps.db.leadEvent.update({ where: { id: p.id }, data: { zohoStatus: zohoStatusOf(d) ?? "" } });
+      if (d) {
+        const base = p.payload && typeof p.payload === "object" && !Array.isArray(p.payload) ? (p.payload as Record<string, unknown>) : {};
+        await deps.db.leadEvent.update({
+          where: { id: p.id },
+          data: { zohoStatus: zohoStatusOf(d) ?? "", payload: { ...base, zohoStatusAt: now.toISOString() } as Prisma.InputJsonValue },
+        });
+      }
     }
     if (p && p.status !== "INVALID") {
       // Sales OS gave the (still uncalled) lead to another rep: follow it, unless the number belongs to someone else.
@@ -372,6 +379,18 @@ async function importLeads(
 }
 
 /** The lead's Zoho Lead Status as Sales OS gives it (null: not given). */
+/** How often a still-Untouched lead's Zoho status is read again. */
+export const STATUS_REREAD_MS = 2 * 60 * 60_000;
+
+/** Never read, or still Untouched and last read (or filed) more than STATUS_REREAD_MS ago. */
+function statusDue(p: { zohoStatus: string | null; payload: unknown; createdAt: Date }, now: Date): boolean {
+  if (p.zohoStatus === null) return true;
+  if (!/untouched/i.test(p.zohoStatus)) return false;
+  const at = p.payload && typeof p.payload === "object" ? (p.payload as { zohoStatusAt?: unknown }).zohoStatusAt : undefined;
+  const last = typeof at === "string" ? Date.parse(at) : p.createdAt.getTime();
+  return now.getTime() - (Number.isFinite(last) ? last : 0) >= STATUS_REREAD_MS;
+}
+
 function zohoStatusOf(d: SalesOsLeadDetail): string | null {
   return (d.lead.rawStatus || d.lead.legacyStatus || "").trim().slice(0, 100) || null;
 }

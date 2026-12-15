@@ -560,6 +560,15 @@ describe("Sales OS rate limits and refusals", () => {
     await saveSalesOsSettings(t.db, { ...(await getSalesOsSettings(t.db, { fresh: true })), onlyUntouched: false });
     expect((await followUpsToday(deps(), rep.id, new Date(), { v2: true })).items).toHaveLength(4);
     await on();
+
+    // "Fresh" is moved on in Zoho (called outside UIC): read again after a while, it stops counting as new.
+    const fresh = [...fake.leads.values()].find((l) => l.lead.lastName === "Fresh")!;
+    fresh.lead = { ...fresh.lead, rawStatus: "Not Reachable" };
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    await loop.runOnce(new Date(Date.now() + 10 * 60_000)); // too soon: not read again
+    expect((await followUpsToday(deps(), rep.id, new Date(), { v2: true })).items.map((i) => i.name)).toContain("Fresh");
+    await loop.runOnce(new Date(Date.now() + 3 * 60 * 60_000));
+    expect((await followUpsToday(deps(), rep.id, new Date(), { v2: true })).items.map((i) => i.name)).toEqual(["Unknown"]);
   });
 
   it("a rep over their own limit is skipped until Retry-After and keeps their list; the other reps go on", async () => {
