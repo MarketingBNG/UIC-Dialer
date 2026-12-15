@@ -498,12 +498,14 @@ function OutcomeDialog({
     },
   });
   const logWa = useMutation({
-    mutationFn: (s: { t: TemplateDto; text: string }) =>
+    mutationFn: (s: { t: TemplateDto; text: string; clientId: string }) =>
       api("/api/activities", {
         method: "POST",
-        body: { clientId: crypto.randomUUID(), phone: call.phone, type: "WHATSAPP", channel: "WHATSAPP", templateId: s.t.id, note: s.text.slice(0, 2000), occurredAt: new Date().toISOString() },
+        body: { clientId: s.clientId, phone: call.phone, type: "WHATSAPP", channel: "WHATSAPP", templateId: s.t.id, note: s.text.slice(0, 2000), occurredAt: new Date().toISOString() },
       }),
-    onSettled: () => {
+    // Close only once it's logged: on failure the sheet stays open with the error and a retry, so the
+    // message WhatsApp already sent isn't silently missing from the contact's history.
+    onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["contact"] });
       onDone();
     },
@@ -514,7 +516,7 @@ function OutcomeDialog({
     // Open inside the click (pop-up rules), then log.
     window.open(`${wa}?text=${encodeURIComponent(suggest.text.trim())}`, "_blank", "noopener");
     markWaSent(call.phone);
-    logWa.mutate({ ...suggest, text: suggest.text.trim() });
+    logWa.mutate({ ...suggest, text: suggest.text.trim(), clientId: crypto.randomUUID() }); // same id on retry: no double log
   };
 
   if (suggest) {
@@ -529,13 +531,20 @@ function OutcomeDialog({
             <Label htmlFor="oc-wa">Message</Label>
             <Textarea id="oc-wa" rows={4} maxLength={2000} value={suggest.text} onChange={(e) => setSuggest({ ...suggest, text: e.target.value })} />
           </div>
+          <FormError error={logWa.isError ? new Error("WhatsApp opened, but the message couldn't be logged. Try again, or close.") : null} />
           <DialogFooter>
             <Button variant="ghost" disabled={logWa.isPending} onClick={onDone}>
-              Skip
+              {logWa.isError ? "Close" : "Skip"}
             </Button>
-            <Button variant="call" disabled={!suggest.text.trim() || logWa.isPending} onClick={sendWa}>
-              Open in WhatsApp
-            </Button>
+            {logWa.isError && logWa.variables ? (
+              <Button variant="call" onClick={() => logWa.mutate(logWa.variables!)}>
+                Log again
+              </Button>
+            ) : (
+              <Button variant="call" disabled={!suggest.text.trim() || logWa.isPending} onClick={sendWa}>
+                Open in WhatsApp
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
