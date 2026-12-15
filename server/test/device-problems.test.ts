@@ -35,8 +35,8 @@ describe("phone problems", () => {
   });
 
   it("recording folders: switched off on the phone, or recordings saved where the app doesn't look", () => {
-    expect(phoneProblems({ ...base, diag: { excludedFolders: ["Recordings/Call"], seen7d: 0 } }, ctx)).toEqual([
-      { level: "danger", text: "Recording folder switched off in this phone's app setup: Recordings/Call" },
+    expect(phoneProblems({ ...base, diag: { excludedFolders: ["Music/Voice notes"], seen7d: 0 } }, ctx)).toEqual([
+      { level: "warning", text: "Extra recording folder switched off in this phone's app setup: Music/Voice notes" },
     ]);
     expect(phoneProblems({ ...base, diag: { seen7d: 0, audioFolders7d: { "Recordings/Voice Recorder": 2, "Call/New": 9 } } }, ctx)).toEqual([
       { level: "danger", text: "The app sees no recordings in its folders. Audio from the last 7 days is in: Call/New (9), Recordings/Voice Recorder (2)" },

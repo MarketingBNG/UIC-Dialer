@@ -62,12 +62,14 @@ object Diag {
         val sync = SyncPrefs(context)
         val scanner = RecorderScanner(context)
         val weekAgo = now - SKIP_WINDOW_MS
-        val seen = runCatching {
-            val cfg = context.container.deviceConfigRepository.current()
-            scanner.scan(cfg.recorderFolders, weekAgo, sync.safTreeUri, sync.discoveredFolders, sync.excludedFolders).size
-        }.getOrNull()
+        val folders = runCatching { context.container.deviceConfigRepository.current().recorderFolders }.getOrNull()
+        val seen = folders?.let { f ->
+            runCatching { scanner.scan(f, weekAgo, sync.safTreeUri, sync.discoveredFolders, sync.excludedFolders).size }.getOrNull()
+        }
         return DiagReport(
-            excludedFolders = sync.excludedFolders.map { it.take(200) }.sorted().take(50).takeIf { it.isNotEmpty() },
+            // Only unticks that take effect: company folders can't be switched off on the phone.
+            excludedFolders = sync.excludedFolders.filter { folders == null || !RecorderScanner.isCompanyFolder(it, folders) }
+                .map { it.take(200) }.sorted().take(50).takeIf { it.isNotEmpty() },
             foundFolders = sync.discoveredFolders.map { it.take(200) }.sorted().take(50).takeIf { it.isNotEmpty() },
             seen7d = seen,
             audioFolders7d = runCatching { scanner.recentAudioFolders(weekAgo) }.getOrNull()?.takeIf { it.isNotEmpty() },

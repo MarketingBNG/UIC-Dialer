@@ -27,7 +27,7 @@ export const Diag = z.object({
   reportNote: z.string().max(300).nullish(),
   /** Every step the phone's updater took, oldest first: "2026-12-08T10:03:13Z Installing v1.0.19". */
   updateLog: z.array(z.string().max(260)).max(40).nullish(),
-  /** Recording folders unticked in the phone's setup: skipped even when on the company list. */
+  /** Extra recording folders unticked in the phone's setup (company folders can't be switched off). */
   excludedFolders: z.array(z.string().max(200)).max(50).nullish(),
   /** Extra folders the phone's setup scan found and ticked. */
   foundFolders: z.array(z.string().max(200)).max(50).nullish(),
@@ -129,7 +129,7 @@ export function phoneProblems(d: ProblemInput, ctx: ProblemContext): Problem[] {
   }
   // Recording folders: switched off on this phone, or recordings saved somewhere the app doesn't look.
   if (diag.excludedFolders?.length) {
-    out.push({ level: "danger", text: `Recording folder switched off in this phone's app setup: ${diag.excludedFolders.join(", ")}` });
+    out.push({ level: "warning", text: `Extra recording folder switched off in this phone's app setup: ${diag.excludedFolders.join(", ")}` });
   }
   const audio = Object.entries(diag.audioFolders7d ?? {}).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1]);
   if (diag.seen7d === 0 && audio.length) {

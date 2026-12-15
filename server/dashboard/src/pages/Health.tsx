@@ -207,7 +207,7 @@ export function HealthPage() {
                       {!!d.diag.excludedFolders?.length && (
                         <>
                           <dt className="text-muted-foreground">Switched off on phone</dt>
-                          <dd className="break-words font-medium text-danger-text">{d.diag.excludedFolders.join(", ")}</dd>
+                          <dd className="break-words font-medium text-warning-text">{d.diag.excludedFolders.join(", ")}</dd>
                         </>
                       )}
                       {!!d.diag.foundFolders?.length && (

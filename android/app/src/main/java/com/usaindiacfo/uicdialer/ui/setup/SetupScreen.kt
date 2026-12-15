@@ -142,7 +142,9 @@ fun SetupScreen(onDone: () -> Unit) {
     }
     fun askLabel(key: String) = if (key in asked) "Open app settings" else "Fix"
 
-    val enabled = discovery.enabled
+    // Company folders are always scanned: shown as on, with no checkbox to switch them off.
+    fun isCompany(folder: String) = com.usaindiacfo.uicdialer.detect.RecorderScanner.isCompanyFolder(folder, config.recorderFolders)
+    val enabled = discovery.folders.map { it.folder }.filter { it in discovery.enabled || isCompany(it) }.toSet()
     val folderOk = !scanning && (enabled.isNotEmpty() || folderFound == true || safUri != null)
 
     val required = buildList {
@@ -188,7 +190,7 @@ fun SetupScreen(onDone: () -> Unit) {
             body = when {
                 !requiredOk -> "Allow call log and recordings first."
                 scanning -> "Looking for call recordings on this phone..."
-                discovery.folders.isNotEmpty() -> "Found recordings in these folders. Untick any that aren't call recordings."
+                discovery.folders.isNotEmpty() -> "Found recordings in these folders. Your company's folders are always read; untick any other folder that isn't call recordings."
                 safUri != null -> "Using the folder you picked."
                 folderFound == true -> "Call recordings found."
                 folderFound == null -> "Checking..."
@@ -200,8 +202,13 @@ fun SetupScreen(onDone: () -> Unit) {
                 {
                     discovery.folders.forEach { f ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = f.folder in enabled, onCheckedChange = { on -> scope.launch { SetupPrefs.setTicked(context, f.folder, on) } })
-                            Text("${f.folder} (${f.files} files)", style = MaterialTheme.typography.bodySmall)
+                            if (isCompany(f.folder)) {
+                                Checkbox(checked = true, onCheckedChange = null, enabled = false)
+                                Text("${f.folder} (${f.files} files) · always on", style = MaterialTheme.typography.bodySmall)
+                            } else {
+                                Checkbox(checked = f.folder in enabled, onCheckedChange = { on -> scope.launch { SetupPrefs.setTicked(context, f.folder, on) } })
+                                Text("${f.folder} (${f.files} files)", style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                     if (!folderOk) Hint("Turn on auto-record in your phone's dialer:\n" + SetupFlow.recordingInstructions(brand))

@@ -178,7 +178,7 @@ data class DiagReport(
     val reportAt: String? = null,
     val reportNote: String? = null,
     val updateLog: List<String>? = null,
-    /** Recording folders unticked in this phone's setup (skipped even when on the company list). */
+    /** Extra recording folders unticked in this phone's setup (company folders can't be switched off). */
     val excludedFolders: List<String>? = null,
     /** Extra folders found by this phone's setup scan and ticked. */
     val foundFolders: List<String>? = null,

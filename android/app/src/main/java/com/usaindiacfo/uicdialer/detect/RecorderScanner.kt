@@ -46,8 +46,11 @@ class RecorderScanner(private val context: Context) {
     }
 
     private fun allowList(folders: List<String>, extra: Collection<String>, excluded: Collection<String>): Pair<List<String>, List<String>> {
-        val off = excluded.map(::normFolder).filter { it.isNotEmpty() }
-        val allow = (folders.ifEmpty { DEFAULT_FOLDERS } + extra).map(::normFolder).filter { it.isNotEmpty() && !matches(it, off) }
+        val company = companyFolders(folders)
+        // A folder unticked on the phone only switches off an extra folder found by setup, never a company folder
+        // (nor one inside or above it): an unticked Recordings/Call used to hide every Samsung recording for good.
+        val off = effectiveExcluded(folders, excluded)
+        val allow = (company + extra.map(::normFolder).filter { it.isNotEmpty() && !matches(it, off) })
             .distinct().let { l -> l.filterNot { a -> l.any { b -> b != a && a.startsWith("$b/") } } }
         return allow to off
     }
@@ -209,6 +212,20 @@ class RecorderScanner(private val context: Context) {
             "MIUI/sound_recorder/call_rec", "Sounds/CallRecord", "Record/Call", "Recorder/Call", "CallRecordings",
             "PhoneRecord", "Recordings/Sound records/Call", "Music/Call Recordings", "Documents/Call Recordings",
         )
+
+        /** The company's folder list (or the defaults until it arrives), normalized: always scanned. */
+        fun companyFolders(folders: List<String>): List<String> =
+            folders.ifEmpty { DEFAULT_FOLDERS }.map(::normFolder).filter { it.isNotEmpty() }.distinct()
+
+        /** True when [folder] is a company folder, inside one, or above one: it can't be switched off on the phone. */
+        fun isCompanyFolder(folder: String, folders: List<String>): Boolean {
+            val f = normFolder(folder)
+            return companyFolders(folders).any { c -> f == c || f.startsWith("$c/") || c.startsWith("$f/") }
+        }
+
+        /** The unticked folders that actually apply: company folders (and their parents/children) are ignored. */
+        fun effectiveExcluded(folders: List<String>, excluded: Collection<String>): List<String> =
+            excluded.map(::normFolder).filter { it.isNotEmpty() && !isCompanyFolder(it, folders) }.distinct()
 
         /** "/Recordings/Call/" -> "recordings/call". */
         fun normFolder(f: String) = f.replace('\\', '/').trim().trim('/').lowercase()

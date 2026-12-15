@@ -17,7 +17,7 @@ class SyncPrefs(context: Context) {
         get() = prefs.getStringSet(KEY_DISCOVERED, null)?.toSet() ?: emptySet()
         set(v) = prefs.edit().putStringSet(KEY_DISCOVERED, v).apply()
 
-    /** Discovered folders the user unticked; skipped even when on the server list. */
+    /** Discovered folders the user unticked. Company folders are scanned anyway (RecorderScanner.effectiveExcluded). */
     var excludedFolders: Set<String>
         get() = prefs.getStringSet(KEY_EXCLUDED, null)?.toSet() ?: emptySet()
         set(v) = prefs.edit().putStringSet(KEY_EXCLUDED, v).apply()
