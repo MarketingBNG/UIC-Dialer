@@ -43,6 +43,11 @@ object FolderScoring {
     }
 
     fun isCallFolder(s: FolderStats, allow: List<String>) = score(s, allow) >= THRESHOLD
+
+    /** Chat-app and system sound folders (WhatsApp voice notes, ringtones): never call recordings, never reported. */
+    fun isPrivateFolder(folder: String): Boolean =
+        RecorderScanner.normFolder(folder).split('/').map { it.replace(Regex("[^a-z]"), "") }
+            .any { seg -> HARD_EXCLUDE.any { seg.contains(it) } }
 }
 
 /** One-off whole-phone scan for folders with call recordings. Blocking: call from Dispatchers.IO. */

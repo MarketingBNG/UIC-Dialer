@@ -200,6 +200,29 @@ export function HealthPage() {
                     </>
                   )}
                 </dl>
+                {d.diag?.seen7d != null && (
+                  <details className="mt-3 text-sm">
+                    <summary className="cursor-pointer text-muted-foreground">Recording folders ({d.diag.seen7d} files seen in 7 d)</summary>
+                    <dl className="mt-1 grid grid-cols-2 gap-x-4 gap-y-1">
+                      {!!d.diag.excludedFolders?.length && (
+                        <>
+                          <dt className="text-muted-foreground">Switched off on phone</dt>
+                          <dd className="break-words font-medium text-danger-text">{d.diag.excludedFolders.join(", ")}</dd>
+                        </>
+                      )}
+                      {!!d.diag.foundFolders?.length && (
+                        <>
+                          <dt className="text-muted-foreground">Extra folders</dt>
+                          <dd className="break-words">{d.diag.foundFolders.join(", ")}</dd>
+                        </>
+                      )}
+                      <dt className="text-muted-foreground">Recent audio on phone</dt>
+                      <dd className="break-words">
+                        {Object.entries(d.diag.audioFolders7d ?? {}).sort((a, b) => b[1] - a[1]).map(([f, c]) => `${f} (${c})`).join(", ") || "none"}
+                      </dd>
+                    </dl>
+                  </details>
+                )}
                 {!!d.diag?.updateLog?.length && (
                   <details className="mt-3 text-sm">
                     <summary className="cursor-pointer text-muted-foreground">App update log ({d.diag.updateLog.length})</summary>

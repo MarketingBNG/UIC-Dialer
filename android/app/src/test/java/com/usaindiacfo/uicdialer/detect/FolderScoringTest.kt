@@ -52,4 +52,12 @@ class FolderScoringTest {
         assertFalse(FolderScoring.isCallName("Voice 001.m4a"))
         assertFalse(FolderScoring.isCallName("Recording_20231015_143022.m4a"))
     }
+
+    @Test fun privateFoldersAreNeverReported() {
+        assertTrue(FolderScoring.isPrivateFolder("Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Voice Notes/202650"))
+        assertTrue(FolderScoring.isPrivateFolder("Telegram/Telegram Audio/"))
+        assertTrue(FolderScoring.isPrivateFolder("Ringtones"))
+        assertFalse(FolderScoring.isPrivateFolder("Recordings/Call/"))
+        assertFalse(FolderScoring.isPrivateFolder("Recordings/Voice Recorder"))
+    }
 }

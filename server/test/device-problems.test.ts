@@ -34,6 +34,18 @@ describe("phone problems", () => {
     expect(shownToday({ shownCalls: 0, shownAt: "2026-12-07T18:31:00Z" }, now)).not.toBeNull();
   });
 
+  it("recording folders: switched off on the phone, or recordings saved where the app doesn't look", () => {
+    expect(phoneProblems({ ...base, diag: { excludedFolders: ["Recordings/Call"], seen7d: 0 } }, ctx)).toEqual([
+      { level: "danger", text: "Recording folder switched off in this phone's app setup: Recordings/Call" },
+    ]);
+    expect(phoneProblems({ ...base, diag: { seen7d: 0, audioFolders7d: { "Recordings/Voice Recorder": 2, "Call/New": 9 } } }, ctx)).toEqual([
+      { level: "danger", text: "The app sees no recordings in its folders. Audio from the last 7 days is in: Call/New (9), Recordings/Voice Recorder (2)" },
+    ]);
+    // Recordings seen, or nothing recent on the phone at all: nothing to say.
+    expect(phoneProblems({ ...base, diag: { seen7d: 4, audioFolders7d: { "Recordings/Call": 4 } } }, ctx)).toEqual([]);
+    expect(phoneProblems({ ...base, diag: { seen7d: 0 } }, ctx)).toEqual([]);
+  });
+
   it("arrivals within the last 3 minutes before the phone loaded don't count", () => {
     const shownAt = new Date("2026-12-08T07:00:00Z");
     const arrivals = [new Date("2026-12-08T06:00:00Z"), new Date("2026-12-08T06:57:00Z"), new Date("2026-12-08T06:58:30Z"), new Date("2026-12-08T07:05:00Z")];

@@ -27,6 +27,17 @@ export const Diag = z.object({
   reportNote: z.string().max(300).nullish(),
   /** Every step the phone's updater took, oldest first: "2026-12-08T10:03:13Z Installing v1.0.19". */
   updateLog: z.array(z.string().max(260)).max(40).nullish(),
+  /** Recording folders unticked in the phone's setup: skipped even when on the company list. */
+  excludedFolders: z.array(z.string().max(200)).max(50).nullish(),
+  /** Extra folders the phone's setup scan found and ticked. */
+  foundFolders: z.array(z.string().max(200)).max(50).nullish(),
+  /** Recording files the phone's scan sees in its folders (last 7 days). */
+  seen7d: z.number().int().min(0).max(10_000_000).nullish(),
+  /** Folders audio files from the last 7 days are in, anywhere on the phone, with counts (top 10). */
+  audioFolders7d: z
+    .record(z.string().max(200), z.number().int().min(0).max(10_000_000))
+    .refine((o) => Object.keys(o).length <= 20)
+    .nullish(),
 });
 export type Diag = z.infer<typeof Diag>;
 
@@ -116,6 +127,18 @@ export function phoneProblems(d: ProblemInput, ctx: ProblemContext): Problem[] {
   if (diag.apiError && diag.apiErrorAt && istDayKey(new Date(diag.apiErrorAt)) === istDayKey(ctx.now)) {
     out.push({ level: "info", text: `Last refused request at ${istTime(new Date(diag.apiErrorAt))}: ${diag.apiError}` });
   }
+  // Recording folders: switched off on this phone, or recordings saved somewhere the app doesn't look.
+  if (diag.excludedFolders?.length) {
+    out.push({ level: "danger", text: `Recording folder switched off in this phone's app setup: ${diag.excludedFolders.join(", ")}` });
+  }
+  const audio = Object.entries(diag.audioFolders7d ?? {}).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1]);
+  if (diag.seen7d === 0 && audio.length) {
+    out.push({
+      level: "danger",
+      text: `The app sees no recordings in its folders. Audio from the last 7 days is in: ${audio.slice(0, 5).map(([f, c]) => `${f} (${n(c)})`).join(", ")}`,
+    });
+  }
+
   const skips = Object.entries(diag.skipped7d ?? {}).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1]);
   if (skips.length) out.push({ level: "info", text: `Not uploaded in 7 days: ${skips.map(([r, c]) => `${n(c)} × ${r}`).join("; ")}` });
   return out;

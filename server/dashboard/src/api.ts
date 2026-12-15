@@ -177,7 +177,12 @@ export interface Device {
   fewRecordings?: boolean;
   sims?: DeviceSim[];
   /** What the phone reports about itself (newer apps): the Today tiles it last loaded, and when. */
-  diag?: { shownCalls?: number | null; shownTalkS?: number | null; shownAt?: string | null; updateLog?: string[] | null } | null;
+  diag?: {
+    shownCalls?: number | null; shownTalkS?: number | null; shownAt?: string | null; updateLog?: string[] | null;
+    /** Recording folders unticked / extra ticked in the phone's setup; files its scan sees; where recent audio really is. */
+    excludedFolders?: string[] | null; foundFolders?: string[] | null; seen7d?: number | null;
+    audioFolders7d?: Record<string, number> | null;
+  } | null;
   /** Plain-words problems worked out by the server; "info" lines only explain the numbers. */
   problems?: { level: "danger" | "warning" | "info"; text: string }[];
 }

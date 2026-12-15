@@ -5,6 +5,7 @@ import com.usaindiacfo.uicdialer.BuildConfig
 import com.usaindiacfo.uicdialer.container
 import com.usaindiacfo.uicdialer.data.api.DiagReport
 import com.usaindiacfo.uicdialer.data.db.RecordingSource
+import com.usaindiacfo.uicdialer.detect.RecorderScanner
 import com.usaindiacfo.uicdialer.update.UpdateStatus
 import java.time.Instant
 
@@ -58,7 +59,18 @@ object Diag {
         val shownAt = p.getLong("shownAt", 0)
         val err = apiError
         val reportAt = p.getLong("reportAt", 0).takeIf { it > 0 && now - it < REPORT_KEEP_MS } ?: 0
+        val sync = SyncPrefs(context)
+        val scanner = RecorderScanner(context)
+        val weekAgo = now - SKIP_WINDOW_MS
+        val seen = runCatching {
+            val cfg = context.container.deviceConfigRepository.current()
+            scanner.scan(cfg.recorderFolders, weekAgo, sync.safTreeUri, sync.discoveredFolders, sync.excludedFolders).size
+        }.getOrNull()
         return DiagReport(
+            excludedFolders = sync.excludedFolders.map { it.take(200) }.sorted().take(50).takeIf { it.isNotEmpty() },
+            foundFolders = sync.discoveredFolders.map { it.take(200) }.sorted().take(50).takeIf { it.isNotEmpty() },
+            seen7d = seen,
+            audioFolders7d = runCatching { scanner.recentAudioFolders(weekAgo) }.getOrNull()?.takeIf { it.isNotEmpty() },
             reportAt = iso(reportAt),
             reportNote = if (reportAt > 0) p.getString("reportNote", null) else null,
             versionCode = BuildConfig.VERSION_CODE,

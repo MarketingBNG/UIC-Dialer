@@ -178,6 +178,14 @@ data class DiagReport(
     val reportAt: String? = null,
     val reportNote: String? = null,
     val updateLog: List<String>? = null,
+    /** Recording folders unticked in this phone's setup (skipped even when on the company list). */
+    val excludedFolders: List<String>? = null,
+    /** Extra folders found by this phone's setup scan and ticked. */
+    val foundFolders: List<String>? = null,
+    /** Recording files the scan sees in its folders, changed in the last 7 days (whatever was done with them). */
+    val seen7d: Int? = null,
+    /** Folders that audio files changed in the last 7 days are in, anywhere on the phone, with counts (top 10). */
+    val audioFolders7d: Map<String, Int>? = null,
 )
 
 @Serializable data class SimReport(val key: String, val slot: Int? = null, val carrier: String? = null, val number: String? = null)

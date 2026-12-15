@@ -81,6 +81,36 @@ class RecorderScanner(private val context: Context) {
         }
     }
 
+    /**
+     * For the Health page: which folders audio files changed since [sinceMs] are in, anywhere on the phone, with
+     * how many in each (top [limit]). Folder names only; chat-app and system sound folders are left out. Shows
+     * where the phone's recorder is really saving when the scan finds nothing.
+     */
+    @Suppress("DEPRECATION")
+    fun recentAudioFolders(sinceMs: Long, limit: Int = 10): Map<String, Int> {
+        if (!hasAudioPermission(context)) return emptyMap()
+        val q = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val collection = if (q) MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        val cols = if (q) arrayOf(MediaStore.Audio.Media.DATA, MediaStore.Audio.Media.RELATIVE_PATH) else arrayOf(MediaStore.Audio.Media.DATA)
+        var sel = "${MediaStore.Audio.Media.DATE_MODIFIED} >= ? AND ${MediaStore.Audio.Media.SIZE} > 0"
+        if (q) sel += " AND ${MediaStore.Audio.Media.IS_PENDING} = 0"
+        val root = legacyRoot().absolutePath
+        val counts = HashMap<String, Int>()
+        runCatching {
+            context.contentResolver.query(collection, cols, sel, arrayOf((sinceMs / 1000).toString()), null)?.use { c ->
+                while (c.moveToNext()) {
+                    val data = c.getString(0)
+                    val folder = ((if (q) c.getString(1) else null) ?: data?.let { relativeDir(it, root) } ?: continue)
+                        .replace('\\', '/').trim().trim('/')
+                    if (folder.isEmpty() || FolderScoring.isPrivateFolder(folder)) continue
+                    counts.merge(folder.take(200), 1, Int::plus)
+                }
+            }
+        }
+        return counts.entries.sortedByDescending { it.value }.take(limit).associate { it.key to it.value }
+    }
+
     /** True if any recording is visible in an allow-listed folder or the SAF tree (setup checklist). */
     fun hasRecordings(folders: List<String>, safTree: Uri?): Boolean = scan(folders, 0, safTree).isNotEmpty()
 
