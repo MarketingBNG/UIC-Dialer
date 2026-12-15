@@ -322,7 +322,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
       last = { startedAt: end.startedAt, id: end.id };
     }
     await audit(req, "EXPORT", undefined, { rows: lines.length - 1, filters: { ...q, q: q.q ? "(search)" : undefined } });
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10); // IST date
     reply.header("content-type", "text/csv; charset=utf-8");
     reply.header("content-disposition", `attachment; filename="calls-${stamp}.csv"`);
     reply.header("cache-control", "private, no-store");

@@ -562,34 +562,38 @@ export async function storeAudio(
       throw new HttpError(409, "An upload of this file is still in progress; try again shortly");
     }
     activePartials.add(key);
-    let size: number;
+    // Held until the file is moved into place and the call marked stored: a retry of the last chunk that
+    // arrived during the hash-and-rename would otherwise race this one into finishPartial and fail (500).
     try {
-      const have = await deps.storage.partialSize(call.id, expected.data);
-      if (offset !== have) {
-        reply?.header("upload-offset", have);
-        throw new HttpError(409, `Upload offset mismatch; server has ${have} bytes`);
+      let size: number;
+      try {
+        const have = await deps.storage.partialSize(call.id, expected.data);
+        if (offset !== have) {
+          reply?.header("upload-offset", have);
+          throw new HttpError(409, `Upload offset mismatch; server has ${have} bytes`);
+        }
+        size = await deps.storage.appendPartial(req.raw, call.id, expected.data, maxBytes);
+      } catch (e) {
+        if (e instanceof UploadTooLargeError) throw new HttpError(413, "File too large");
+        throw e;
       }
-      size = await deps.storage.appendPartial(req.raw, call.id, expected.data, maxBytes);
-    } catch (e) {
-      if (e instanceof UploadTooLargeError) throw new HttpError(413, "File too large");
-      throw e;
+      if (size < total) return { callId: call.id, alreadyUploaded: false, complete: false, received: size };
+      if (size > total) {
+        await deps.storage.removePartial(call.id, expected.data);
+        throw new HttpError(422, "More bytes than Upload-Length");
+      }
+      let saved;
+      try {
+        saved = await deps.storage.finishPartial(call.id, expected.data, rel);
+      } catch (e) {
+        if (e instanceof ChecksumMismatchError) throw new HttpError(422, "Checksum mismatch");
+        throw e;
+      }
+      const won = await markStoredOrDiscard(deps, call, rel, saved, mime);
+      return { callId: call.id, alreadyUploaded: !won, complete: true };
     } finally {
       activePartials.delete(key);
     }
-    if (size < total) return { callId: call.id, alreadyUploaded: false, complete: false, received: size };
-    if (size > total) {
-      await deps.storage.removePartial(call.id, expected.data);
-      throw new HttpError(422, "More bytes than Upload-Length");
-    }
-    let saved;
-    try {
-      saved = await deps.storage.finishPartial(call.id, expected.data, rel);
-    } catch (e) {
-      if (e instanceof ChecksumMismatchError) throw new HttpError(422, "Checksum mismatch");
-      throw e;
-    }
-    const won = await markStoredOrDiscard(deps, call, rel, saved, mime);
-    return { callId: call.id, alreadyUploaded: !won, complete: true };
   }
 
   let saved;
