@@ -181,11 +181,19 @@ const partialTimer = setInterval(sweepPartials, 6 * 3600_000);
 partialTimer.unref();
 
 // SDR pool lists (feed = CNR): not-answered calls join the pool every 5 minutes.
-const feedPools = () =>
-  void runCnrFeed(db).then(
-    (r) => (r.added || r.reopened || r.removed) && app.log.info(r, "sdr pool feed"),
-    (err: unknown) => app.log.error({ err }, "sdr pool feed failed"),
-  );
+// One pass at a time: a slow pass must not overlap the next tick. First pass at startup, like the other timers.
+let feeding = false;
+const feedPools = () => {
+  if (feeding) return;
+  feeding = true;
+  void runCnrFeed(db)
+    .then(
+      (r) => (r.added || r.reopened || r.removed) && app.log.info(r, "sdr pool feed"),
+      (err: unknown) => app.log.error({ err }, "sdr pool feed failed"),
+    )
+    .finally(() => (feeding = false));
+};
+feedPools();
 const poolTimer = setInterval(feedPools, 5 * 60_000);
 poolTimer.unref();
 
