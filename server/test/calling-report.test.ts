@@ -74,8 +74,9 @@ describe("rep report (phone morning notification)", () => {
       expect(ra).toMatchObject({ day: "2026-11-30", viaUic: 1, viaPhone: 1, answered: 1, notAnswered: 1, missed: 0, talkS: 90, team: null });
       const mgr = await t.db.user.create({ data: { email: uniqueEmail("rrm"), role: "MANAGER", team } });
       const rm = await meReport(t.db, mgr, now);
-      expect(rm.team).toMatchObject({ reps: 3, viaUic: 1, viaPhone: 1, missed: 1 });
-      expect(rm.team!.lowest.map((l) => l.calls)).toEqual([0, 0, 2]);
+      // The manager made no calls: not one of the team's reps (nor in "fewest calls").
+      expect(rm.team).toMatchObject({ reps: 2, viaUic: 1, viaPhone: 1, missed: 1 });
+      expect(rm.team!.lowest.map((l) => l.calls)).toEqual([0, 2]);
 
       const dev = await t.loginDevice(uniqueEmail("rrd"));
       const res = await t.app.inject({ method: "GET", url: "/v1/me/report", headers: dev.headers });

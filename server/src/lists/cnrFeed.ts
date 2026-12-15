@@ -51,7 +51,8 @@ export async function runCnrFeed(db: Db, now = new Date()): Promise<{ added: num
       for (const r of rows) {
         const n = await db.callListItem.updateMany({
           where: { listId: l.id, contactId: r.contact_id, state: { in: ["DONE", "SKIPPED"] }, doneAt: { lt: r.started_at } },
-          data: { state: "PENDING", attempts: 0, retryAt: null, doneAt: null, doneById: null },
+          // createdAt = when it (re)joined the pool: only a call answered after that takes it out again.
+          data: { state: "PENDING", attempts: 0, retryAt: null, doneAt: null, doneById: null, createdAt: r.started_at },
         });
         out.reopened += n.count;
       }

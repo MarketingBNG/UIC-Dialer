@@ -193,7 +193,7 @@ export async function nextItem(deps: Deps, userId: string, listId: string, close
   const lease = new Date(now.getTime() + calling.listHoldMin * 60_000);
   // Lead status priority (Settings > Calling), read live so a Zoho status change counts at once.
   const prio = calling.leadStatusPriority;
-  const itemId = await deps.db.$transaction(async (tx) => {
+  const claimOnce = () => deps.db.$transaction(async (tx) => {
     const held = await tx.$queryRaw<{ id: string }[]>`
       UPDATE "call_list_items" SET "lease_until" = ${lease}, "updated_at" = ${now}
       WHERE "id" = (
@@ -202,7 +202,7 @@ export async function nextItem(deps: Deps, userId: string, listId: string, close
         ORDER BY "updated_at" DESC, "id" LIMIT 1 FOR UPDATE)
       RETURNING "id"`;
     if (held[0]) return held[0].id;
-    const claimed = await tx.$queryRaw<{ id: string }[]>`
+    const claimed = await tx.$queryRaw<{ id: string; contact_id: string }[]>`
       UPDATE "call_list_items" SET "state" = 'IN_PROGRESS', "claimed_by_id" = ${userId}::uuid, "lease_until" = ${lease}, "updated_at" = ${now}
       WHERE "id" = (
         SELECT i."id" FROM "call_list_items" i JOIN "contacts" c ON c."id" = i."contact_id"
@@ -216,11 +216,32 @@ export async function nextItem(deps: Deps, userId: string, listId: string, close
         ORDER BY coalesce(array_position(${prio}::text[], coalesce(c."lead_status", ${NO_LEAD_STATUS})), 1000),
           i."retry_at" ASC NULLS FIRST, i."position", i."id"
         LIMIT 1 FOR UPDATE OF i SKIP LOCKED)
-      RETURNING "id"`;
-    return claimed[0]?.id ?? null;
+      RETURNING "id", "contact_id"`;
+    const got = claimed[0];
+    if (!got) return null;
+    // The check above can't see another rep's claim of the same contact on another list made at the same moment:
+    // one claim per contact at a time, and a contact someone else just took is given back and the next one tried.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${got.contact_id}::text))`;
+    const taken = await tx.$queryRaw<{ n: bigint }[]>`
+      SELECT count(*)::bigint AS n FROM "call_list_items" WHERE "contact_id" = ${got.contact_id}::uuid AND "id" <> ${got.id}::uuid
+        AND "state" = 'IN_PROGRESS' AND "lease_until" > ${now} AND "claimed_by_id" <> ${userId}::uuid`;
+    if (Number(taken[0]?.n ?? 0) > 0) throw new ContactTaken();
+    return got.id;
   });
+  let itemId: string | null = null;
+  for (let tries = 0; ; tries++) {
+    try {
+      itemId = await claimOnce();
+      break;
+    } catch (e) {
+      if (!(e instanceof ContactTaken) || tries >= 4) throw e;
+    }
+  }
   return nextResponse(deps, listId, itemId);
 }
+
+/** Rolls back a claim whose contact another rep took on another list at the same moment. */
+class ContactTaken extends Error {}
 
 async function nextResponse(deps: Deps, listId: string, itemId: string | null) {
   const [progress, results] = await Promise.all([progressOf(deps.db, [listId]), resultsOf(deps.db, [listId])]);

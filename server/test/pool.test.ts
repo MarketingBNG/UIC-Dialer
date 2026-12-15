@@ -137,4 +137,27 @@ describe("pool lists", () => {
     await runCnrFeed(t.db, new Date(Date.now() + 2000));
     expect(await ids()).toEqual([retried.id]);
   });
+
+  it("a number an SDR got through to comes back after a newer not-answered call, and stays", async () => {
+    const sdr = await rep();
+    const other = await rep();
+    const pool = await createList([sdr.user.id], { feed: "CNR" });
+    const mkCall = (userId: string, phoneE164: string, durationS: number, startedAt: Date) =>
+      t.db.call.create({ data: { id: randomUUID(), userId, phoneE164, direction: "OUTGOING", startedAt, durationS, status: "NO_RECORDING", originalSha256: sha256(randomBytes(8)) } });
+    const c = await contact();
+    const base = Date.now();
+    await t.db.callList.update({ where: { id: pool.id }, data: { feedSince: new Date(base - 4 * 3600_000) } });
+    await mkCall(other.user.id, c.phoneE164, 0, new Date(base - 3 * 3600_000));
+    await runCnrFeed(t.db, new Date(base - 3 * 3600_000 + 1000));
+    const item = await t.db.callListItem.findFirstOrThrow({ where: { listId: pool.id, contactId: c.id } });
+    await t.db.callListItem.update({ where: { id: item.id }, data: { createdAt: new Date(base - 3 * 3600_000 + 1000) } }); // joined then
+    // The SDR gets through: done.
+    await mkCall(sdr.user.id, c.phoneE164, 60, new Date(base - 2 * 3600_000));
+    await t.db.callListItem.update({ where: { id: item.id }, data: { state: "DONE", doneAt: new Date(base - 2 * 3600_000 + 60_000) } });
+    // Later another rep's call isn't answered: back in the pool (not removed again for the SDR's older answered call).
+    await mkCall(other.user.id, c.phoneE164, 0, new Date(base - 3600_000));
+    await runCnrFeed(t.db, new Date(base));
+    expect((await t.db.callListItem.findUniqueOrThrow({ where: { id: item.id } })).state).toBe("PENDING");
+  });
+
 });

@@ -18,9 +18,11 @@ export async function meReport(db: Db, user: User, now = new Date()) {
   const overdue = (await followUpsOverdue(db, [user.id], now)).get(user.id) ?? 0;
   const out = { day, ...(mine ? strip(mine) : ZERO), followUpsOverdue: overdue, team: null as null | TeamPart };
   if (user.role === "MANAGER" || user.role === "ADMIN") {
-    const members = await db.user.findMany({ where: { ...repUserScope(user), active: true }, select: { id: true, name: true, email: true } });
+    const scoped = await db.user.findMany({ where: { ...repUserScope(user), active: true }, select: { id: true, name: true, email: true, role: true } });
+    const rows = new Map((await repDays(db, start, end, scoped.map((m) => m.id))).map((r) => [r.userId, r]));
+    // The calling team: reps, plus any manager / admin who made calls yesterday (not office staff with no calls).
+    const members = scoped.filter((m) => m.role === "AGENT" || rows.has(m.id));
     if (members.length > 1) {
-      const rows = new Map((await repDays(db, start, end, members.map((m) => m.id))).map((r) => [r.userId, r]));
       const all = members.map((m) => {
         const r = rows.get(m.id);
         return { name: m.name ?? m.email, out: r ? r.viaUic + r.viaPhone : 0, n: r ? strip(r) : ZERO };

@@ -84,6 +84,8 @@ class ListSessionViewModel(private val c: AppContainer, val listId: String) : Vi
     /** Pause: drop my lease so a colleague can take the number. */
     fun pause(onDone: () -> Unit) = viewModelScope.launch {
         watch?.cancel()
+        // Stop asking a closed list again: when it opened it would claim a number for a rep who already left.
+        recheck?.cancel()
         released = true
         runCatching { c.apiClient.releaseList(listId) }
         onDone()
@@ -186,9 +188,9 @@ class ListSessionViewModel(private val c: AppContainer, val listId: String) : Vi
     private fun recheckWhenClosed() {
         if (recheck?.isActive == true) return
         recheck = viewModelScope.launch {
-            while (_state.value.phase == SessionPhase.CLOSED) {
+            while (!released && _state.value.phase == SessionPhase.CLOSED) {
                 delay(CLOSED_RECHECK_MS)
-                if (_state.value.phase == SessionPhase.CLOSED) apply { c.apiClient.nextInList(listId) }
+                if (!released && _state.value.phase == SessionPhase.CLOSED) apply { c.apiClient.nextInList(listId) }
             }
         }
     }

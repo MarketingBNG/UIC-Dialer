@@ -304,6 +304,7 @@ model Call {
   @@index([startedAt(sort: Desc)])
   @@index([crmStatus])
   @@index([phoneE164(ops: raw("gin_trgm_ops"))], type: Gin, map: "calls_phone_e164_trgm_idx")
+  @@index([phoneE164, startedAt], map: "calls_phone_e164_started_at_idx")
   @@map("calls")
 }
 
