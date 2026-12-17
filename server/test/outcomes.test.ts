@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_OUTCOME_IDS } from "../src/activity/outcomes.js";
 import { numberKey } from "../src/privacy/clientNumbers.js";
-import { setupTestApp, uniqueEmail } from "./helpers.js";
+import { setupTestApp, sha256, uniqueEmail } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof setupTestApp>>;
 let admin: Record<string, string>;
@@ -186,5 +186,74 @@ describe("activities with outcomes", () => {
     const gone = await activity(rep.headers, phone, { type: "WHATSAPP", templateId: randomUUID() });
     expect(gone.statusCode).toBe(200);
     expect(gone.json().activity.templateId).toBeNull();
+  });
+});
+
+describe("change outcome", () => {
+  const ids = DEFAULT_OUTCOME_IDS;
+
+  it("the rep changes their own pick on the phone: the activity, contact, list item and Zoho queue follow", async () => {
+    const rep = await t.loginDevice(uniqueEmail("crep"));
+    const phone = randomMobile();
+    const contactId = (await activity(rep.headers, phone, { type: "WHATSAPP", occurredAt: new Date(Date.now() - HOUR).toISOString() })).json().contact.id;
+    const item = await listWith(contactId, rep.user.id);
+    const callStart = new Date(Date.now() - 60_000);
+    const call = await inject("POST", "/v1/calls", rep.headers, { originalSha256: sha256(randomUUID()), phoneNumber: phone, direction: "OUTGOING", startedAt: callStart.toISOString(), durationS: 60 });
+    const callId = call.json().callId as string;
+    await t.db.call.update({ where: { id: callId }, data: { crmStatus: "SYNCED", crmCallId: "z1", crmQueuedAt: null } });
+    const clientId = randomUUID();
+    const first = await activity(rep.headers, phone, { clientId, outcomeId: ids.INTERESTED, callListItemId: item.id, occurredAt: callStart.toISOString() });
+    expect(first.json().contact.status).toBe("INTERESTED");
+    const actId = first.json().activity.id;
+    expect((await t.db.activity.findUniqueOrThrow({ where: { id: actId } })).callId).toBe(callId);
+
+    const res = await inject("PATCH", `/v1/activities/${clientId}/outcome`, rep.headers, { outcomeId: ids.NOT_INTERESTED });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().activity).toMatchObject({ clientId, outcome: "NOT_INTERESTED", outcomeId: ids.NOT_INTERESTED });
+    expect(res.json().contact).toMatchObject({ status: "NOT_INTERESTED", nextFollowUpAt: null });
+    // Changed in place: still one outcome for the call, and the list item keeps its one attempt.
+    expect(await t.db.activity.count({ where: { contactId, type: "CALL" } })).toBe(1);
+    expect(await t.db.callListItem.findUniqueOrThrow({ where: { id: item.id } })).toMatchObject({ state: "DONE", attempts: 1, lastOutcome: "NOT_INTERESTED" });
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: callId } })).crmQueuedAt).not.toBeNull();
+
+    // Call back needs a date; with one, the contact gets the follow-up.
+    expect((await inject("PATCH", `/v1/activities/${clientId}/outcome`, rep.headers, { outcomeId: ids.CALL_BACK })).statusCode).toBe(400);
+    const when = new Date(Date.now() + 2 * HOUR).toISOString();
+    const cb = await inject("PATCH", `/v1/activities/${clientId}/outcome`, rep.headers, { outcomeId: ids.CALL_BACK, followUpAt: when });
+    expect(cb.json().contact).toMatchObject({ status: "CALL_BACK", nextFollowUpAt: when });
+  });
+
+  it("another rep cannot change it; an admin can from the dashboard; a change to an older outcome leaves the contact", async () => {
+    const rep = await t.loginDevice(uniqueEmail("crep"));
+    const other = await t.loginDevice(uniqueEmail("crep"));
+    const phone = randomMobile();
+    const older = randomUUID();
+    const t0 = Date.now() - 2 * HOUR;
+    await activity(rep.headers, phone, { clientId: older, outcomeId: ids.NO_ANSWER, occurredAt: new Date(t0).toISOString() });
+    const newer = await activity(rep.headers, phone, { outcomeId: ids.INTERESTED, occurredAt: new Date(t0 + HOUR).toISOString() });
+    expect((await inject("PATCH", `/v1/activities/${older}/outcome`, other.headers, { outcomeId: ids.NOT_INTERESTED })).statusCode).toBe(404);
+    const otherWeb = await t.sessionFor(other.user.email);
+    const olderId = (await t.db.activity.findUniqueOrThrow({ where: { clientId: older } })).id;
+    expect((await inject("PATCH", `/api/activities/${olderId}/outcome`, otherWeb, { outcomeId: ids.NOT_INTERESTED })).statusCode).toBe(404);
+
+    const res = await inject("PATCH", `/api/activities/${olderId}/outcome`, admin, { outcomeId: ids.NOT_INTERESTED });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().activity.outcome).toBe("NOT_INTERESTED");
+    // The newer Interested still decides the contact's status.
+    expect(res.json().contact.status).toBe("INTERESTED");
+    expect(newer.json().contact.status).toBe("INTERESTED");
+  });
+
+  it("a do-not-call pick changed to something else takes its do-not-call entry away", async () => {
+    const rep = await t.loginDevice(uniqueEmail("crep"));
+    const o = await newOutcome({ label: `Wrong number ${randomUUID().slice(0, 4)}`, rule: "REMOVE_FROM_LISTS", addToDnc: true, baseOutcome: "NOT_INTERESTED" });
+    const phone = randomMobile();
+    const clientId = randomUUID();
+    await activity(rep.headers, phone, { clientId, outcomeId: o.id });
+    expect(await t.db.dncNumber.findUnique({ where: { key: numberKey(phone) } })).not.toBeNull();
+    const res = await inject("PATCH", `/v1/activities/${clientId}/outcome`, rep.headers, { outcomeId: ids.INTERESTED });
+    expect(res.statusCode).toBe(200);
+    expect(await t.db.dncNumber.findUnique({ where: { key: numberKey(phone) } })).toBeNull();
+    expect(res.json().contact.status).toBe("INTERESTED");
   });
 });

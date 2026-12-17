@@ -6,6 +6,7 @@ import { useMe } from "../App";
 import { CONTACT_STATUS_LABEL, formatShortWhen, isOverdue, personName } from "../format";
 import { CallButton } from "../dialer";
 import { ImportDialog, NewLeadDialog } from "../components/ContactDialogs";
+import { ChangeLatestOutcome } from "../components/ChangeOutcome";
 import { ChevronDown, FileUp, ListPlus, Search, SlidersHorizontal, UserPlus, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -431,5 +432,21 @@ function RowLabel({ c }: { c: ContactListItem }) {
         Do not call
       </Badge></Tip>
     );
-  return <ContactStatusBadge status={c.status} />;
+  return <OutcomePill c={c} />;
+}
+
+/** The status pill; once an outcome is logged, clicking it changes that outcome (a wrong pick is fixed in place). */
+function OutcomePill({ c }: { c: ContactListItem }) {
+  const [open, setOpen] = useState(false);
+  if (c.status === "NEW") return <ContactStatusBadge status={c.status} />;
+  return (
+    <>
+      <Tip content="Change outcome">
+        <button type="button" className="cursor-pointer rounded-full focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" aria-label={`Change outcome for ${c.name || c.phoneE164}`} onClick={() => setOpen(true)}>
+          <ContactStatusBadge status={c.status} />
+        </button>
+      </Tip>
+      {open && <ChangeLatestOutcome contactId={c.id} onClose={() => setOpen(false)} />}
+    </>
+  );
 }

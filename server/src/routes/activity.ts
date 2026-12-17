@@ -10,6 +10,7 @@ import {
   ActivityBody,
   activityDto,
   addActivity,
+  changeOutcome,
   contactDtoOf,
   contactDtos,
   contactInclude,
@@ -61,6 +62,10 @@ const DashPatch = z.object({
   status: z.enum(STATUSES).optional(),
   nextFollowUpAt: z.iso.datetime({ offset: true }).nullable().optional(),
   ownerId: z.uuid().optional(),
+});
+const OutcomeChange = z.object({
+  outcomeId: z.uuid(),
+  followUpAt: z.iso.datetime({ offset: true }).transform((v) => new Date(v)).optional(),
 });
 const NoteBody = z.object({
   note: z.string().trim().min(1).max(2000),
@@ -321,6 +326,31 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     const fresh = await deps.db.contact.findUniqueOrThrow({ where: { id: activity.contactId }, include: contactInclude });
     const { callId: _callId, ...dto } = activityDto(activity);
     return { activity: dto, contact: await contactDtoOf(deps.db, fresh) };
+  });
+
+  /** Wrong outcome picked: the phone changes its own outcome (by the clientId it made). */
+  app.patch("/v1/activities/:clientId/outcome", device, async (req) => {
+    const { clientId } = z.object({ clientId: z.string().min(1).max(100) }).parse(req.params);
+    const activity = await changeOutcome(deps, { clientId, userId: currentUser(req).id }, OutcomeChange.parse(req.body));
+    if (!activity) throw new HttpError(404, "Outcome not found");
+    const fresh = await deps.db.contact.findUniqueOrThrow({ where: { id: activity.contactId }, include: contactInclude });
+    const { callId: _callId, ...dto } = activityDto(activity);
+    return { activity: dto, contact: await contactDtoOf(deps.db, fresh) };
+  });
+
+  /** Wrong outcome picked: the rep changes their own; a manager or admin, one on a contact they can see. */
+  app.patch("/api/activities/:id/outcome", anyone, async (req) => {
+    const user = currentUser(req);
+    // An admin sees every contact (an empty scope); a manager, their own outcomes and their team's contacts.
+    const scope = contactScope(user);
+    const where: Prisma.ActivityWhereInput =
+      user.role === "AGENT" ? { id: idParam(req), userId: user.id }
+      : Object.keys(scope).length === 0 ? { id: idParam(req) }
+      : { id: idParam(req), OR: [{ userId: user.id }, { contact: scope }] };
+    const activity = await changeOutcome(deps, where, OutcomeChange.parse(req.body));
+    if (!activity) throw new HttpError(404, "Outcome not found");
+    const fresh = await deps.db.contact.findUniqueOrThrow({ where: { id: activity.contactId }, include: contactInclude });
+    return { activity: activityDto(activity), contact: await contactDtoOf(deps.db, fresh) };
   });
 
   app.get("/v1/contacts", device, async (req) => {

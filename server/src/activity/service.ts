@@ -8,6 +8,7 @@ import {
   type DialVia,
   type DncNumber,
   type OutcomeDef,
+  type OutcomeRule,
   type User,
 } from "../generated/prisma/client.js";
 import { numberKey } from "../privacy/clientNumbers.js";
@@ -322,7 +323,8 @@ const OPEN_ITEM = { in: ["PENDING" as const, "IN_PROGRESS" as const] };
 
 /**
  * Call-list and DNC side effects of an outcome (§2.2). Idempotent, so they run even for an activity older than
- * the contact's newest one. `itemId` is the activity's (validated) call-list item.
+ * the contact's newest one. `itemId` is the activity's (validated) call-list item. `fix`: the outcome of an
+ * activity already applied was changed (changeOutcome): its attempt is already counted.
  */
 async function applyListEffects(
   tx: Prisma.TransactionClient,
@@ -330,6 +332,7 @@ async function applyListEffects(
   contact: { id: string; phoneE164: string },
   a: ResolvedActivity,
   itemId: string | null,
+  fix?: { oldRule: OutcomeRule | null },
 ) {
   const rule = a.type === "CALL" ? (a.def?.rule ?? null) : null;
   const now = new Date();
@@ -359,10 +362,34 @@ async function applyListEffects(
   if (a.outcome === "NO_ANSWER" && state !== "REMOVED") {
     const it = await tx.callListItem.findUnique({ where: { id: itemId }, select: { attempts: true, list: { select: { maxTries: true, retryGapHours: true } } } });
     if (it?.list.maxTries) {
-      const more = it.attempts + 1 < it.list.maxTries;
+      const more = it.attempts + (fix ? 0 : 1) < it.list.maxTries;
       state = more ? "PENDING" : "DONE";
       retryAt = more ? new Date(now.getTime() + (it.list.retryGapHours ?? 2) * 3600_000) : null;
     }
+  }
+  if (fix) {
+    // Only an item this activity was the last to touch moves, and it is not taken from a rep working it right now.
+    // A REMOVED item comes back only when this outcome's old rule removed it (not an admin's removal).
+    await tx.callListItem.updateMany({
+      where: {
+        id: itemId,
+        lastActivityAt: a.occurredAt,
+        OR: [
+          { state: { in: fix.oldRule === "REMOVE_FROM_LISTS" ? ["PENDING", "DONE", "REMOVED"] : ["PENDING", "DONE"] } },
+          { state: "IN_PROGRESS", OR: [{ claimedById: userId }, { claimedById: null }, { leaseUntil: { lt: now } }] },
+        ],
+      },
+      data: {
+        ...(a.outcome ? { lastOutcome: a.outcome, lastOutcomeId: a.outcomeId ?? null } : {}),
+        claimedById: null,
+        leaseUntil: null,
+        state,
+        retryAt,
+        doneById: state === "PENDING" ? null : userId,
+        doneAt: state === "PENDING" ? null : now,
+      },
+    });
+    return;
   }
   // Only an item that is still this rep's to work moves: open and not held by someone else (their lease ran out
   // or they never had it), and not already worked by a newer activity. A late, offline-synced outcome never
@@ -400,6 +427,57 @@ async function applyListEffects(
   await tx.callListItem.updateMany({
     where: { id: itemId, OR: [{ lastActivityAt: null }, { lastActivityAt: { lt: a.occurredAt } }] },
     data: { lastActivityAt: a.occurredAt },
+  });
+}
+
+/**
+ * "Change outcome": the rep picked the wrong one. The outcome activity itself changes (a second activity would leave
+ * the wrong pick in the counts, and Zoho / the call page read only one), so the contact, its call-list item, the
+ * do-not-call entry the old pick made, Zoho and Sales OS all follow the new pick. `where` limits whose activity it
+ * may be (the caller's own, or a contact a manager can see). Returns null when no such outcome exists.
+ */
+export async function changeOutcome(
+  deps: Deps,
+  where: Prisma.ActivityWhereInput,
+  input: { outcomeId: string; followUpAt?: Date | undefined },
+) {
+  const cur = await deps.db.activity.findFirst({
+    where: { AND: [where, { type: "CALL", outcome: { not: null } }] },
+    include: { outcomeDef: true, contact: { select: { phoneE164: true } } },
+  });
+  if (!cur) return null;
+  const a = await resolveActivity(deps.db, { type: "CALL", outcomeId: input.outcomeId, followUpAt: input.followUpAt, occurredAt: cur.occurredAt });
+  return deps.db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT 1 FROM contacts WHERE id = ${cur.contactId}::uuid FOR UPDATE`;
+    const newer = await tx.activity.findFirst({
+      where: { contactId: cur.contactId, id: { not: cur.id }, occurredAt: { gt: cur.occurredAt } },
+      select: { id: true },
+    });
+    const activity = await tx.activity.update({
+      where: { id: cur.id },
+      data: { outcome: a.outcome ?? null, outcomeId: a.outcomeId ?? null, followUpAt: a.followUpAt ?? null },
+      include: outcomeDefSelect,
+    });
+    // The contact shows its newest outcome: a change to an older one leaves it as it is.
+    if (!newer && a.outcome) {
+      await tx.contact.update({
+        where: { id: cur.contactId },
+        data: { status: a.outcome, nextFollowUpAt: keepsFollowUp(a.def, a.outcome) ? (a.followUpAt ?? null) : null },
+      });
+    }
+    // The do-not-call entry the old pick added goes, unless the new pick adds one too.
+    const old = cur.outcomeDef;
+    const newDnc = a.def?.rule === "REMOVE_FROM_LISTS" && a.def.addToDnc;
+    if (old?.rule === "REMOVE_FROM_LISTS" && old.addToDnc && !newDnc) {
+      await tx.dncNumber.deleteMany({
+        where: { phoneE164: cur.contact.phoneE164, source: "OUTCOME", createdById: cur.userId, reason: `Outcome: ${old.label}`.slice(0, 200) },
+      });
+    }
+    await applyListEffects(tx, cur.userId, { id: cur.contactId, phoneE164: cur.contact.phoneE164 }, a, cur.callListItemId, {
+      oldRule: old?.rule ?? null,
+    });
+    if (cur.callId) await requeueSyncedCall(tx, cur.callId);
+    return activity;
   });
 }
 

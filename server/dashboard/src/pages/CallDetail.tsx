@@ -10,6 +10,7 @@ import {
   type CallDetail,
   type Contact,
   type ContactDetail,
+  type TimelineItem,
   type ContactPage,
   type Features,
   type OutcomeDto,
@@ -18,15 +19,15 @@ import {
   type AiRequest,
 } from "../api";
 import { useMe } from "../App";
-import { formatBytes, formatDuration, formatWhen, fromLabel, fromLocalInput, parseSegments, personName } from "../format";
+import { formatBytes, formatDuration, formatWhen, fromLabel, parseSegments, personName } from "../format";
 import { CallButton } from "../dialer";
 import { ArrowLeft, CalendarClock, Check, ChevronDown, Copy, Download, Info, Loader2, MoreHorizontal, Pause, Pencil, Play, RefreshCw, Trash2, X } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
-import { OutcomeButtons, OutcomeChip, datePrompt, quickPicks, useOutcomes } from "@/components/Outcomes";
+import { OutcomeChip, quickPicks } from "@/components/Outcomes";
+import { ChangeOutcomeDialog, WhenPicker, useRefreshContact } from "@/components/ChangeOutcome";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -45,7 +46,6 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { DateTimeInput } from "@/components/ui/date-input";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import { callRowStatusText, noTranscriptReason } from "../callStatus";
@@ -97,6 +97,10 @@ export function CallDetailPage() {
     queryFn: () => api<ContactDetail>(`/api/contacts/${contact!.id}`),
     enabled: !!contact,
   });
+  // The outcome logged for this call: "Change outcome" changes it rather than logging a second one.
+  const callOutcome = contactDetail.data?.timeline.find(
+    (t): t is Extract<TimelineItem, { kind: "activity" }> => t.kind === "activity" && t.type === "CALL" && !!t.outcome && t.callId === call.data?.id,
+  );
 
   const segments = useMemo(() => parseSegments(call.data?.transcript?.segments), [call.data]);
   const hasAudio = !!call.data?.filePath;
@@ -411,7 +415,15 @@ export function CallDetailPage() {
       </div>
 
       {contact && dialog === "followup" && <FollowUpDialog contact={contact} onClose={() => setDialog(null)} />}
-      {contact && dialog === "outcome" && <ChangeOutcomeDialog contact={contact} callId={c.id} occurredAt={c.startedAt} onClose={() => setDialog(null)} />}
+      {contact && dialog === "outcome" && (
+        <ChangeOutcomeDialog
+          contactId={contact.id}
+          activityId={callOutcome?.id}
+          currentOutcomeId={callOutcome?.outcomeId ?? null}
+          log={{ phone: contact.phoneE164, callId: c.id, occurredAt: c.startedAt }}
+          onClose={() => setDialog(null)}
+        />
+      )}
 
       <AlertDialog
         open={confirmDelete}
@@ -465,41 +477,6 @@ function OutcomeOfCall({ callId, detail }: { callId: string; detail: ContactDeta
 
 const OUTCOME_TEXT: Record<string, string> = { INTERESTED: "Interested", CALL_BACK: "Call back", NOT_INTERESTED: "Not interested", NO_ANSWER: "No answer" };
 
-function useRefreshContact(contactId: string) {
-  const qc = useQueryClient();
-  return () => {
-    void qc.invalidateQueries({ queryKey: ["contact", contactId] });
-    void qc.invalidateQueries({ queryKey: ["contacts"] });
-    void qc.invalidateQueries({ queryKey: ["followups-today"] });
-    void qc.invalidateQueries({ queryKey: ["me-today"] });
-  };
-}
-
-/** Pick a time: quick picks, or a custom date and time. */
-function WhenPicker({ picks, label, disabled, onPick }: { picks: { key: string; label: string; at: Date }[]; label: string; disabled: boolean; onPick: (iso: string) => void }) {
-  const [custom, setCustom] = useState("");
-  return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        {picks.map((q) => (
-          <Button key={q.key} className="h-auto min-h-12 text-base" disabled={disabled} onClick={() => onPick(q.at.toISOString())}>
-            {q.label}
-          </Button>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="grow">
-          <Label htmlFor="cd-when">{label}</Label>
-          <DateTimeInput id="cd-when" value={custom} onChange={(e) => setCustom(e.target.value)} />
-        </div>
-        <Button variant="outline" disabled={!custom || disabled} onClick={() => onPick(fromLocalInput(custom)!)}>
-          <Check /> Save
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 function FollowUpDialog({ contact, onClose }: { contact: Contact; onClose: () => void }) {
   const refresh = useRefreshContact(contact.id);
   const save = useMutation({
@@ -526,74 +503,6 @@ function FollowUpDialog({ contact, onClose }: { contact: Contact; onClose: () =>
           <Button variant="link" className="justify-start px-0" disabled={save.isPending} onClick={() => save.mutate(null)}>
             Clear follow-up
           </Button>
-        )}
-        <FormError error={save.error} />
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** Logs a new outcome for this call's time; the newest one counts. */
-function ChangeOutcomeDialog({ contact, callId, occurredAt, onClose }: { contact: Contact; callId: string; occurredAt: string; onClose: () => void }) {
-  const refresh = useRefreshContact(contact.id);
-  const outcomes = useOutcomes();
-  const [picked, setPicked] = useState<OutcomeDto | null>(null);
-  const save = useMutation({
-    mutationFn: ({ o, followUpAt }: { o: OutcomeDto; followUpAt?: string }) =>
-      api("/api/activities", {
-        method: "POST",
-        body: {
-          clientId: crypto.randomUUID(),
-          phone: contact.phoneE164,
-          type: "CALL",
-          outcomeId: o.id,
-          outcome: o.baseOutcome,
-          followUpAt: datePrompt(o) ? followUpAt : undefined,
-          occurredAt,
-          callId, // links to this call even when it already has an outcome (or is another rep's call)
-        },
-      }),
-    onSuccess: () => {
-      refresh();
-      onClose();
-    },
-  });
-  const choose = (o: OutcomeDto) => {
-    save.reset();
-    if (datePrompt(o) || o.rule === "REMOVE_FROM_LISTS") setPicked(o);
-    else save.mutate({ o });
-  };
-  const prompt = picked ? datePrompt(picked) : null;
-  return (
-    <Dialog open onOpenChange={(o) => !o && !save.isPending && onClose()}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Change outcome</DialogTitle>
-          <DialogDescription>How did this call go? Your new pick replaces the old one.</DialogDescription>
-        </DialogHeader>
-        {!picked ? (
-          outcomes.isPending ? (
-            <Spinner label="Loading outcomes" />
-          ) : (
-            <OutcomeButtons items={outcomes.items} value={save.isPending ? (save.variables?.o.id ?? null) : null} disabled={save.isPending} onPick={choose} />
-          )
-        ) : (
-          <div className="space-y-3">
-            <p className="flex items-center gap-2 text-sm font-medium">
-              <span aria-hidden className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: picked.color }} />
-              {prompt ? `${picked.label}: ${prompt.toLowerCase()}?` : `${picked.label}: this removes the contact from all call lists${picked.addToDnc ? " and marks the number do-not-call" : ""}.`}
-            </p>
-            {prompt ? (
-              <WhenPicker picks={quickPicks(picked)} label={prompt} disabled={save.isPending} onPick={(iso) => save.mutate({ o: picked, followUpAt: iso })} />
-            ) : (
-              <Button variant="destructive" disabled={save.isPending} onClick={() => save.mutate({ o: picked })}>
-                <Check /> {save.isPending ? "Saving…" : "Confirm & save"}
-              </Button>
-            )}
-            <Button variant="link" className="px-0" disabled={save.isPending} onClick={() => setPicked(null)}>
-              Back to outcomes
-            </Button>
-          </div>
         )}
         <FormError error={save.error} />
       </DialogContent>

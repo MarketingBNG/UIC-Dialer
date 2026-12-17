@@ -7,6 +7,7 @@ import { CONTACT_STATUS_LABEL, OUTCOME_LABEL, formatDuration, formatWhen, fromLo
 import { CallButton } from "../dialer";
 import { MessageCard } from "../components/MessageCard";
 import { OutcomeChip } from "../components/Outcomes";
+import { ChangeOutcomeDialog } from "../components/ChangeOutcome";
 import { NextCallBrief } from "../components/NextCallBrief";
 import { SalesOsResearchPanel } from "../components/SalesOsResearch";
 import { CrmSyncLine, LeadFields, sameTags } from "../components/LeadFields";
@@ -498,7 +499,7 @@ function Timeline({ items, contactId }: { items: TimelineItem[]; contactId: stri
         <ol className="space-y-3">
           {shown.map((t) => (
             <li key={`${t.kind}-${t.id}`} className="border-l-2 pl-3">
-              {t.kind === "call" ? <CallEntry item={t} /> : <ActivityEntry item={t} />}
+              {t.kind === "call" ? <CallEntry item={t} /> : <ActivityEntry item={t} contactId={contactId} />}
             </li>
           ))}
         </ol>
@@ -555,7 +556,11 @@ function CallEntry({ item }: { item: Extract<TimelineItem, { kind: "call" }> }) 
   );
 }
 
-function ActivityEntry({ item }: { item: Extract<TimelineItem, { kind: "activity" }> }) {
+function ActivityEntry({ item, contactId }: { item: Extract<TimelineItem, { kind: "activity" }>; contactId: string }) {
+  const me = useMe();
+  const [changing, setChanging] = useState(false);
+  // A rep changes their own outcomes; managers and admins any they can see (the server checks the same).
+  const canChange = item.type === "CALL" && !!item.outcome && (item.user.id === me.id || isManager(me.role));
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2">
@@ -565,6 +570,11 @@ function ActivityEntry({ item }: { item: Extract<TimelineItem, { kind: "activity
         {item.outcome && !item.outcomeLabel && <Badge variant={item.outcome === "INTERESTED" ? "green" : item.outcome === "NOT_INTERESTED" ? "red" : item.outcome === "NO_ANSWER" ? "amber" : "blue"}>{OUTCOME_LABEL[item.outcome]}</Badge>}
         {item.type === "CALL" && item.durationS != null && <span className="text-sm tabular-nums">{formatDuration(item.durationS)}</span>}
         {item.type === "CALL" && <ViaTag via={item.via} />}
+        {canChange && (
+          <Button variant="link" size="inline" className="text-sm" onClick={() => setChanging(true)}>
+            <Pencil /> Change
+          </Button>
+        )}
         {item.call && (
           <>
             <Button variant="link" size="inline" asChild className="text-sm"><Link to={`/calls/${item.call.id}`}>
@@ -584,6 +594,7 @@ function ActivityEntry({ item }: { item: Extract<TimelineItem, { kind: "activity
       {item.note && <Clamped text={item.note} />}
       {item.followUpAt && <p className="mt-1 text-sm text-muted-foreground">Follow up: {formatWhen(item.followUpAt)}</p>}
       {item.call && <Summary text={item.call.summary} />}
+      {changing && <ChangeOutcomeDialog contactId={contactId} activityId={item.id} currentOutcomeId={item.outcomeId ?? null} onClose={() => setChanging(false)} />}
     </div>
   );
 }

@@ -289,6 +289,20 @@ class ApiClient(
         return decode(send(jsonRequest("/v1/contacts/$id", "PATCH", body.toString())))
     }
 
+    /**
+     * PATCH /v1/activities/:clientId/outcome: the rep picked the wrong outcome. The server changes that outcome itself
+     * (contact status, call list, Zoho follow it). [followUpAt] only for outcomes that ask for a date.
+     */
+    suspend fun changeOutcome(clientId: String, outcomeId: String, followUpAt: java.time.Instant?): CreateActivityResponse {
+        val body = JsonObject(
+            buildMap {
+                put("outcomeId", JsonPrimitive(outcomeId))
+                if (followUpAt != null) put("followUpAt", JsonPrimitive(followUpAt.toString()))
+            },
+        )
+        return decode(send(jsonRequest("/v1/activities/${java.net.URLEncoder.encode(clientId, "UTF-8")}/outcome", "PATCH", body.toString())))
+    }
+
     /** PATCH /v1/contacts/:id with lead status (null clears) and the whole tag list. */
     suspend fun patchContactLead(id: String, leadStatus: String?, tags: List<String>): ContactDto {
         val body = JsonObject(

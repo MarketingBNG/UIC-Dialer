@@ -92,6 +92,10 @@ data class ContactDetailState(
     val brief: BriefUiState = BriefUiState(),
     /** Sales OS research filed with this number's lead (null: not a Sales OS lead). */
     val salesOs: com.usaindiacfo.uicdialer.data.api.SalesOsResearch? = null,
+    /** "Change outcome": the activity being changed, whether it is being sent, and why it failed. */
+    val changing: ActivityDto? = null,
+    val changeSaving: Boolean = false,
+    val changeError: String? = null,
 )
 
 /** After a refresh: re-read the plan up to this many times, this far apart, until it is no longer pending. */
@@ -226,6 +230,34 @@ class ContactDetailViewModel(private val c: AppContainer, val phone: String) : V
     }
 
     fun logWhatsApp() = viewModelScope.launch { c.activityRepository.log(phone, ActivityType.WHATSAPP) }
+
+    fun startChange(a: ActivityDto?) = _state.update { it.copy(changing = a, changeSaving = false, changeError = null) }
+
+    /** Wrong outcome picked: the server changes that outcome itself. Needs the internet (nothing is queued). */
+    fun changeOutcome(def: com.usaindiacfo.uicdialer.data.api.OutcomeDto, followUpAtMs: Long?) {
+        val a = _state.value.changing ?: return
+        if (_state.value.changeSaving) return
+        _state.update { it.copy(changeSaving = true, changeError = null) }
+        viewModelScope.launch {
+            try {
+                val r = c.apiClient.changeOutcome(a.clientId, def.id, followUpAtMs?.let(java.time.Instant::ofEpochMilli))
+                _state.update { st ->
+                    st.copy(
+                        changing = null, changeSaving = false, contact = r.contact, message = "Outcome changed to ${def.label}",
+                        activities = st.activities.map { if (it.id == r.activity.id) r.activity else it },
+                    )
+                }
+                load()
+            } catch (e: IOException) {
+                val why = when {
+                    e is com.usaindiacfo.uicdialer.data.api.ApiException && e.code == 404 -> "Only the rep who logged this outcome, or a manager on the dashboard, can change it."
+                    e is com.usaindiacfo.uicdialer.data.api.ApiException && e.fromServer && !e.isTransient -> e.message ?: "Not changed"
+                    else -> "Needs the internet to change an outcome. Try again when you're online."
+                }
+                _state.update { it.copy(changeSaving = false, changeError = why) }
+            }
+        }
+    }
 
     /** POST /v1/dnc, then refresh the local hashes so every screen warns at once. */
     fun markDnc(reason: String) = viewModelScope.launch {
@@ -433,6 +465,9 @@ fun ContactDetailScreen(phone: String, onBack: () -> Unit) {
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                                 if (a.type == ActivityType.CALL) ViaChip(a.viaName)
+                                if (a.type == ActivityType.CALL && a.outcome != null) {
+                                    TextButton(onClick = { vm.startChange(a) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Change") }
+                                }
                             }
                             Text(formatWhen(context, a.occurredAt).orEmpty(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             a.followUpAt?.let { Text("Follow up: ${formatWhen(context, it)}", style = MaterialTheme.typography.labelSmall) }
@@ -443,6 +478,12 @@ fun ContactDetailScreen(phone: String, onBack: () -> Unit) {
             }
 
         }
+    }
+    state.changing?.let { a ->
+        ChangeOutcomeSheet(
+            activity = a, saving = state.changeSaving, error = state.changeError,
+            onSave = { def, at -> vm.changeOutcome(def, at) }, onDismiss = { vm.startChange(null) },
+        )
     }
     if (editingLead && contact != null) {
         LeadSheet(contact, leadCfg, state.saving, onSave = { st, t -> vm.saveLead(st, t); editingLead = false }, onDismiss = { editingLead = false })
