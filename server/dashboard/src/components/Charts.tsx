@@ -61,6 +61,9 @@ export function StackedBars<K extends string>({
               name={s.name}
               stackId="a"
               fill={SERIES[i]}
+              // 2px card-coloured edge keeps stacked segments apart.
+              stroke="var(--card)"
+              strokeWidth={2}
               radius={i === series.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]}
               maxBarSize={36}
               // Pages refresh on a timer; an animation restarting on every refresh left the bars undrawn.

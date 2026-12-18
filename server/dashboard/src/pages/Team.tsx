@@ -104,13 +104,13 @@ export function TeamPage() {
               ["Outgoing", String(d.totals.outgoing)],
               ["Incoming", String(d.totals.incoming)],
               ["Missed", String(d.totals.missed)],
-              ["Connected", `${d.totals.connected} (${pct(d.totals.connectRate)})`],
+              ["Connected", String(d.totals.connected), pct(d.totals.connectRate)],
               ["Talk time", formatDuration(d.totals.talkTimeS)],
               ["Follow-ups done", String(d.totals.followUpsDone)],
               ["Overdue now", String(d.totals.followUpsOverdue)],
-            ].map(([l, v]) => (
+            ].map(([l, v, sub]) => (
               <Card key={l} className="p-4">
-                <div className={`text-2xl font-semibold tabular-nums ${(l === "Overdue now" && d.totals.followUpsOverdue) || (l === "Missed" && d.totals.missed) ? "text-overdue" : ""}`}>{v}</div>
+                <div className={`text-2xl font-semibold tabular-nums ${(l === "Overdue now" && d.totals.followUpsOverdue) || (l === "Missed" && d.totals.missed) ? "text-overdue" : ""}`}>{v}{sub && <span className="ml-1 text-sm font-normal text-muted-foreground">{sub}</span>}</div>
                 <div className="text-sm text-muted-foreground">{l}</div>
               </Card>
             ))}
@@ -288,7 +288,7 @@ function LiveNow({ items }: { items: TeamStatsRow[] }) {
                   ? ["bg-call/50", "Phone online"]
                   : ["bg-muted-foreground/40", l.phoneLastSeenAt ? `Phone seen ${dayTimeFmt.format(new Date(l.phoneLastSeenAt))}` : "Phone not set up"];
           return (
-            <Card asChild className="flex-row items-center gap-2 rounded-md p-2 text-sm shadow-none"><li key={r.user.id}>
+            <Card key={r.user.id} asChild className="flex-row items-center gap-2 rounded-md p-2 text-sm shadow-none"><li>
               <span className={`size-2.5 shrink-0 rounded-full ${dot}`} aria-hidden />
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium">{personName(r.user)}</div>
