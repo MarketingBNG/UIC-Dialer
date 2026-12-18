@@ -147,7 +147,8 @@ function SummaryCard({ repId, from, to }: { repId: string; from: string; to: str
               <Stat label="WhatsApps" value={q.data.totals.messages} />
               <Stat label="Follow-ups done" value={q.data.totals.followUpsDone} />
             </div>
-            <div className="mb-4 grid gap-6 lg:grid-cols-2">
+            {/* No calls: skip the empty axes and the blank outcomes box. */}
+            {q.data.totals.calls > 0 && <div className="mb-4 grid gap-6 lg:grid-cols-2">
               <StackedBars
                 label="Calls per day, answered and not answered"
                 xKey="day"
@@ -160,9 +161,13 @@ function SummaryCard({ repId, from, to }: { repId: string; from: string; to: str
               />
               <div>
                 <h3 className="mb-1 text-sm font-medium">Outcomes picked</h3>
-                <RankedBars label="Outcomes" data={Object.entries(q.data.totals.outcomes).map(([name, value]) => ({ name, value }))} />
+                {Object.keys(q.data.totals.outcomes).length ? (
+                  <RankedBars label="Outcomes" data={Object.entries(q.data.totals.outcomes).map(([name, value]) => ({ name, value }))} />
+                ) : (
+                  <p className="text-sm text-muted-foreground">No outcomes picked in these dates.</p>
+                )}
               </div>
-            </div>
+            </div>}
             <Table>
               <TableHeader>
                 <TableRow>
@@ -295,7 +300,8 @@ function EmailCard({ repId, from, to }: { repId: string; from: string; to: strin
   if (!d.connection.connected) {
     return (
       <Card>
-        <CardHeader>
+        {/* Header only, no content below it: give it the bottom padding a CardContent would. */}
+        <CardHeader className="pb-6">
           <CardTitle>Email</CardTitle>
           <CardDescription>
             {d.connection.needsReconnect
