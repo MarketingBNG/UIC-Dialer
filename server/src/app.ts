@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import cookie from "@fastify/cookie";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
@@ -61,11 +60,27 @@ export async function buildApp(deps: Deps, opts: FastifyServerOptions = {}) {
   await app.register(rateLimit, {
     max: 600,
     timeWindow: "1 minute",
-    keyGenerator: (req) => {
+    // Only a token or cookie that checks out gets its own bucket; anything else (missing, fake, expired) counts
+    // against the IP, so sending a new made-up token each time can't get around the limit.
+    keyGenerator: async (req) => {
       const auth = req.headers.authorization;
-      if (auth) return "t:" + createHash("sha256").update(auth).digest("hex").slice(0, 32);
+      if (auth?.startsWith("Bearer ")) {
+        try {
+          const c = await deps.tokens.verifyAccess(auth.slice(7));
+          return "d:" + c.deviceId;
+        } catch {
+          /* not an app token (or invalid): fall through */
+        }
+      }
       const session = /(?:^|;\s*)uic_session=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
-      if (session) return "s:" + createHash("sha256").update(session).digest("hex").slice(0, 32);
+      if (session) {
+        try {
+          const claims = await deps.tokens.unseal(decodeURIComponent(session));
+          if (claims["typ"] === "session" && typeof claims["uid"] === "string") return "u:" + claims["uid"];
+        } catch {
+          /* fall through */
+        }
+      }
       return "ip:" + req.ip;
     },
   });

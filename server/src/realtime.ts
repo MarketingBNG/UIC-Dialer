@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import pg from "pg";
 import { z } from "zod";
-import { requireDevice, requireSession } from "./auth/guards.js";
+import { managedUsers, requireDevice, requireSession } from "./auth/guards.js";
 import { toE164 } from "./phone.js";
 import { currentUser, HttpError, type Deps } from "./context.js";
 import { recordClientError } from "./routes/clientErrors.js";
@@ -93,6 +93,8 @@ interface Stream {
   /** When the stream connected (the newest phone stream gets remote dials). */
   since?: number;
   seesAll: boolean;
+  /** A manager's stream: only these people's events (their department), instead of everyone's. */
+  sees?: Set<string>;
   send: (e: ChangeEvent) => void;
   end: () => void;
 }
@@ -165,13 +167,13 @@ export class Realtime {
       for (const s of this.streams) {
         if (s.userId === e.userId) s.send(e);
         // Managers / admins get a data-free notice so the Team page's live status refreshes (no caller number).
-        else if (s.seesAll) s.send({ topic: "presence", userId: e.userId });
+        else if (s.seesAll || s.sees?.has(e.userId)) s.send({ topic: "presence", userId: e.userId });
       }
       return;
     }
     const scoped = SCOPED.has(e.topic) && e.userId !== null;
     for (const s of this.streams) {
-      if (!scoped || s.seesAll || s.userId === e.userId) s.send(e);
+      if (!scoped || s.seesAll || s.userId === e.userId || s.sees?.has(e.userId!)) s.send(e);
     }
   }
 
@@ -293,6 +295,11 @@ export async function realtimeRoutes(app: FastifyInstance, deps: Deps) {
     if (rt.countFor(user.id) >= MAX_STREAMS_PER_USER) {
       return reply.code(429).send({ error: "Too many live connections" });
     }
+    // Managers see their own department's events only (fixed for this connection; it reconnects every 30 minutes).
+    const sees =
+      user.role === "MANAGER"
+        ? new Set((await deps.db.user.findMany({ where: managedUsers(user), select: { id: true } })).map((u) => u.id))
+        : undefined;
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, {
@@ -310,7 +317,8 @@ export async function realtimeRoutes(app: FastifyInstance, deps: Deps) {
       userId: user.id,
       ...(req.device ? { deviceId: req.device.id } : {}),
       since: Date.now(),
-      seesAll: user.role !== "AGENT",
+      seesAll: user.role === "ADMIN",
+      ...(sees ? { sees } : {}),
       send: (e) => write(sseFor(e)),
       end: () => {
         done();
