@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireSession } from "../auth/guards.js";
+import { requirePage } from "../auth/pages.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { audit } from "../audit.js";
 import { applyPatch, saveGroup, storedGroup } from "../adminSettings/index.js";
@@ -198,7 +199,7 @@ export async function salesOsTokenRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /** Admin Spending page: the same figures, with a total and the Fireflies plan size. */
-  app.get("/api/spend", admins, async (req) => spendView(deps.db, monthOf(req)));
+  app.get("/api/spend", { preHandler: requirePage(deps, "spending") }, async (req) => spendView(deps.db, monthOf(req)));
 
   app.post("/v1/sales-os/events", { bodyLimit: 16 * 1024, config: { rateLimit: { max: 600, timeWindow: "1 minute" } } }, async (req, reply) => {
     const s = await getSalesOsSettings(deps.db);

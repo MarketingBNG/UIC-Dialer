@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireDevice, requireSession } from "../auth/guards.js";
+import { requirePage } from "../auth/pages.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { repUserScope } from "../activity/service.js";
 import { daysBetween, meToday, rangeBounds, teamStats } from "../activity/stats.js";
@@ -28,7 +29,7 @@ export async function teamRoutes(app: FastifyInstance, deps: Deps) {
   const managers = { preHandler: requireSession(deps, ["ADMIN", "MANAGER"]) };
   const admins = { preHandler: requireSession(deps, ["ADMIN"]) };
 
-  app.get("/api/team/stats", managers, async (req) => {
+  app.get("/api/team/stats", { preHandler: requirePage(deps, "team") }, async (req) => {
     const q = StatsQuery.parse(req.query);
     let from: Date;
     let to: Date;

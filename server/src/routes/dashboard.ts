@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { callScope, requireSession } from "../auth/guards.js";
+import { effectivePages, requirePage } from "../auth/pages.js";
 import { repUserScope } from "../activity/service.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { Prisma, type AuditAction, type User } from "../generated/prisma/client.js";
@@ -191,7 +192,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     const u = currentUser(req);
     // The web dialer reads this for its outcome prompt (Settings > Calling).
     const { outcomeRequired } = await getCallingSettings(deps.db);
-    return { id: u.id, email: u.email, name: u.name, role: u.role, team: u.team, isHead: u.isHead, pictureUrl: u.pictureUrl, outcomeRequired, perfViewer: u.role === "ADMIN" };
+    return { id: u.id, email: u.email, name: u.name, role: u.role, team: u.team, isHead: u.isHead, pictureUrl: u.pictureUrl, outcomeRequired, perfViewer: effectivePages(u).includes("performance"), pages: effectivePages(u) };
   });
 
   /** The call list's filters (role scope, fields, transcript search) as a Prisma where. Audits searches. */
@@ -226,7 +227,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     return { where, capped };
   };
 
-  app.get("/api/calls", anyone, async (req) => {
+  app.get("/api/calls", { preHandler: requirePage(deps, "calls") }, async (req) => {
     const q = ListQuery.parse(req.query);
     const { where, capped } = await listWhere(req, q);
     const rows = await deps.db.call.findMany({
@@ -278,7 +279,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
    * CSV of the filtered call list with summaries and transcripts (same filters as /api/calls, newest first,
    * at most the admin's export limit, Settings > Privacy & data). Managers and admins only; every export is audit-logged.
    */
-  app.get("/api/calls/export", managers, async (req, reply) => {
+  app.get("/api/calls/export", { preHandler: requirePage(deps, "calls", ["ADMIN", "MANAGER"]) }, async (req, reply) => {
     const q = ListQuery.omit({ cursor: true, limit: true }).parse(req.query);
     const maxRows = (await getDataSettings(deps.db, deps.config)).exportMaxRows;
     const { where } = await listWhere(req, { ...q, limit: maxRows });
@@ -329,7 +330,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     return `${lines.join("\r\n")}\r\n`;
   });
 
-  app.get("/api/calls/:id", anyone, async (req) => {
+  app.get("/api/calls/:id", { preHandler: requirePage(deps, "calls") }, async (req) => {
     const call = await deps.db.call.findFirst({
       where: { AND: [{ id: idParam(req) }, callScope(currentUser(req))] },
       include: {
@@ -604,7 +605,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     return reply.code(204).send();
   });
 
-  app.get("/api/devices", managers, async (req) => {
+  app.get("/api/devices", { preHandler: requirePage(deps, "health", ["ADMIN", "MANAGER"]) }, async (req) => {
     const now = new Date();
     const { recording, flagWaiting } = await getCallingSettings(deps.db);
     const devices = await deps.db.device.findMany({
@@ -841,7 +842,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /** Newest first, keyset-paged. Admin only. */
-  app.get("/api/audit", admins, async (req) => {
+  app.get("/api/audit", { preHandler: requirePage(deps, "audit") }, async (req) => {
     const q = AuditQuery.parse(req.query);
     const v2 = Number(q.v ?? "1") >= 2;
     const rows = await deps.db.auditLog.findMany({
@@ -870,7 +871,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     return (await getSettings(deps.db)).deviceConfig;
   });
 
-  app.get("/api/stats", managers, async () => {
+  app.get("/api/stats", { preHandler: requirePage(deps, "health", ["ADMIN", "MANAGER"]) }, async () => {
     const alertSettings = await getAlertSettings(deps.db, deps.config);
     const [byStatus, queue, disk, staleDevices, fireflies, rates, translation, compression] = await Promise.all([
       deps.db.call.groupBy({ by: ["status"], _count: true }),

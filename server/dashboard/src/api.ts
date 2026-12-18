@@ -14,9 +14,26 @@ export interface Me {
   pictureUrl: string | null;
   /** Settings > Calling: a connected call's outcome must be picked (older servers leave it out: optional). */
   outcomeRequired?: boolean;
-  /** An admin gave this user reps to watch on the Performance page. */
+  /** May open the Performance page. */
   perfViewer?: boolean;
+  /** Dashboard pages this user may open (role defaults, changed per person in Users > Edit > Pages). */
+  pages?: string[];
 }
+
+export type PageKey = "today" | "contacts" | "calls" | "lists" | "team" | "health" | "users" | "departments" | "settings" | "audit" | "spending" | "performance";
+export const ROLE_PAGES: Record<Role, PageKey[]> = {
+  ADMIN: ["today", "contacts", "calls", "lists", "team", "health", "users", "departments", "settings", "audit", "spending", "performance"],
+  MANAGER: ["today", "contacts", "calls", "lists", "team", "health", "users"],
+  AGENT: ["today", "contacts", "calls", "lists"],
+};
+export const PAGE_LABEL: Record<PageKey, string> = {
+  today: "Today", contacts: "Contacts", calls: "Calls", lists: "Call lists", team: "Team", health: "Sync health", users: "Users",
+  departments: "Departments", settings: "Settings", audit: "Audit log", spending: "Spending", performance: "Performance",
+};
+/** View pages an admin may turn on for a rep or manager (server: auth/pages.ts GRANTABLE). */
+export const GRANTABLE_PAGES: PageKey[] = ["team", "spending", "audit"];
+/** Whether this user may open a page (older servers send no list: role defaults). */
+export const canOpen = (me: Pick<Me, "role" | "pages">, page: PageKey) => (me.pages ?? ROLE_PAGES[me.role]).includes(page);
 export interface UserRef {
   id: string;
   name: string | null;
@@ -136,6 +153,8 @@ export interface User {
   targetTalkMinPerDay?: number | null;
   /** Performance page: the reps this user may see there (empty = no access). */
   perfViewIds?: string[];
+  pagesGranted?: string[];
+  pagesRevoked?: string[];
 }
 export interface DeviceSim {
   key: string;

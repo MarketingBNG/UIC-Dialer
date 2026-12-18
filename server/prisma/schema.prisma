@@ -126,6 +126,9 @@ model User {
   targetTalkMinPerDay Int?  @map("target_talk_min_per_day")
   // Performance page: the reps this user may see there (empty = no access). Admin sets it in Users.
   perfViewIds String[] @default([]) @map("perf_view_ids") @db.Uuid
+  // Page access (auth/pages.ts): view pages turned on beyond the role, and pages turned off. Admin sets both in Users.
+  pagesGranted String[] @default([]) @map("pages_granted")
+  pagesRevoked String[] @default([]) @map("pages_revoked")
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 

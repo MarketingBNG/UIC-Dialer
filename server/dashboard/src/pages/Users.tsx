@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, type Role, type User } from "../api";
+import { GRANTABLE_PAGES, PAGE_LABEL, ROLE_PAGES, api, type PageKey, type Role, type User } from "../api";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useMe } from "../App";
 import { formatWhen } from "../format";
 import { Empty, ErrorBox, FormError, Hint, PageHeader, Spinner } from "../ui";
@@ -223,10 +224,21 @@ function EditUserDialog({ user, isSelf, onClose }: { user: User; isSelf: boolean
     .map((s) => s.trim())
     .filter(Boolean);
   const numbersOk = numbers.length <= 500 && numbers.every((n) => n.length <= 40);
+  // Page access: what this person sees now (role pages + turned on − turned off), recomputed for the role picked here.
+  const initialPages = (Object.keys(PAGE_LABEL) as PageKey[]).filter(
+    (p) => (ROLE_PAGES[user.role].includes(p) || (user.pagesGranted ?? []).includes(p)) && !(user.pagesRevoked ?? []).includes(p),
+  );
+  const [pages, setPages] = useState<PageKey[]>(initialPages);
+  const canHave = (p: PageKey) => ROLE_PAGES[role].includes(p) || (role !== "ADMIN" && GRANTABLE_PAGES.includes(p));
+  const finalPages = pages.filter(canHave);
+  const granted = finalPages.filter((p) => !ROLE_PAGES[role].includes(p));
+  const revoked = ROLE_PAGES[role].filter((p) => !finalPages.includes(p));
+  const pagesChanged =
+    granted.join() !== ((user.pagesGranted ?? []) as PageKey[]).filter(canHave).join() || revoked.join() !== (user.pagesRevoked ?? []).join() || role !== user.role;
 
   const save = useMutation({
-    mutationFn: () =>
-      api<User>(`/api/users/${user.id}`, {
+    mutationFn: async () => {
+      const u = await api<User>(`/api/users/${user.id}`, {
         method: "PATCH",
         body: {
           name: name.trim() || null,
@@ -235,7 +247,10 @@ function EditUserDialog({ user, isSelf, onClose }: { user: User; isSelf: boolean
           active,
           excludedNumbers: numbers,
         },
-      }),
+      });
+      if (pagesChanged) await api(`/api/users/${user.id}/pages`, { method: "PUT", body: { granted, revoked } });
+      return u;
+    },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["users"] });
       void qc.invalidateQueries({ queryKey: ["me"] });
@@ -288,6 +303,27 @@ function EditUserDialog({ user, isSelf, onClose }: { user: User; isSelf: boolean
             Calls with these numbers are never uploaded. {numbers.length}/500
           </Hint>
         </div>
+        <fieldset>
+          <legend className="mb-1.5 text-sm font-medium text-foreground">Pages they can open</legend>
+          <div className="grid grid-cols-2 gap-1 rounded-lg border p-2">
+            {(Object.keys(PAGE_LABEL) as PageKey[]).map((p) => {
+              const allowed = canHave(p);
+              const locked = isSelf && p === "users";
+              return (
+                <label key={p} className={`flex min-h-9 items-center gap-2 rounded-md px-1 text-sm ${allowed ? "" : "text-muted-foreground"}`}>
+                  <Checkbox
+                    checked={allowed && pages.includes(p)}
+                    disabled={!allowed || locked}
+                    onCheckedChange={(c) => setPages(c === true ? [...pages, p] : pages.filter((x) => x !== p))}
+                  />
+                  {PAGE_LABEL[p]}
+                  {!ROLE_PAGES[role].includes(p) && allowed && <span className="text-xs text-muted-foreground">(view only)</span>}
+                </label>
+              );
+            })}
+          </div>
+          <Hint>Greyed-out pages are for admins only. Turning a page off hides it and blocks it on the server too (the phone app is not affected).</Hint>
+        </fieldset>
         <FormError error={save.error} />
       </form>
         <DialogFooter>

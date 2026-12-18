@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireDevice, requireSession } from "../auth/guards.js";
+import { requirePage } from "../auth/pages.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { Prisma, type User } from "../generated/prisma/client.js";
 import { type Slot, Slots } from "../lists/slots.js";
@@ -115,7 +116,7 @@ export async function listRoutes(app: FastifyInstance, deps: Deps) {
 
   // ---- Managers ----
 
-  app.get("/api/call-lists", managers, async (req) => {
+  app.get("/api/call-lists", { preHandler: requirePage(deps, "lists", ["ADMIN", "MANAGER"]) }, async (req) => {
     const { state } = z.object({ state: z.enum(STATES).optional() }).parse(req.query);
     const lists = await deps.db.callList.findMany({
       where: { AND: [listScope(currentUser(req)), state ? { state } : { state: { not: "ARCHIVED" } }] },

@@ -28,6 +28,7 @@ import { outcomeRoutes } from "./routes/outcomes.js";
 import { teamRoutes } from "./routes/team.js";
 import { performanceRoutes } from "./routes/performance.js";
 import { gmailAuthRoutes } from "./routes/gmailAuth.js";
+import { pageAccessRoutes } from "./routes/pageAccess.js";
 import { adminSettingsRoutes } from "./routes/adminSettings.js";
 import { salesOsRoutes, salesOsTokenRoutes } from "./routes/salesOs.js";
 import { dayRoutes } from "./routes/day.js";
@@ -132,6 +133,7 @@ export async function buildApp(deps: Deps, opts: FastifyServerOptions = {}) {
   await app.register(async (s) => teamRoutes(s, deps));
   await app.register(async (s) => performanceRoutes(s, deps));
   await app.register(async (s) => gmailAuthRoutes(s, deps));
+  await app.register(async (s) => pageAccessRoutes(s, deps));
   await app.register(async (s) => adminSettingsRoutes(s, deps));
   await app.register(async (s) => salesOsRoutes(s, deps));
   await app.register(async (s) => salesOsTokenRoutes(s, deps));

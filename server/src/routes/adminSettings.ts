@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireSession } from "../auth/guards.js";
+import { requirePage } from "../auth/pages.js";
 import { HttpError, type Deps } from "../context.js";
 import { audit } from "../audit.js";
 import { applyPatch, saveGroup, storedGroup, type SettingsGroup } from "../adminSettings/index.js";
@@ -48,7 +49,7 @@ async function savePatch(deps: Deps, group: SettingsGroup, patch: Record<string,
  * checks the merged result against the full rules (400 when invalid), saves and audits the change. ADMIN only.
  */
 export async function adminSettingsRoutes(app: FastifyInstance, deps: Deps) {
-  const admins = { preHandler: requireSession(deps, ["ADMIN"]) };
+  const admins = { preHandler: requirePage(deps, "settings", ["ADMIN"]) };
   const fresh = { fresh: true };
 
   // ---- AI ----------------------------------------------------------------

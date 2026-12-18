@@ -2,9 +2,11 @@ import { Activity, Building2, ChevronRight, ClipboardList, PhoneOff, ReceiptText
 import { Link } from "react-router";
 import { Card } from "@/components/ui/card";
 import { useMe } from "../App";
+import { canOpen, type PageKey } from "../api";
 import { PageHeader } from "../ui";
 
 interface AdminLink {
+  page?: PageKey;
   to: string;
   label: string;
   text: string;
@@ -15,25 +17,26 @@ interface AdminLink {
 export function AdminPage() {
   const me = useMe();
   const links: AdminLink[] = [
-    { to: "/lists", label: "Call lists", text: "Create lists, assign reps, see progress and results.", icon: ClipboardList },
-    { to: "/team", label: "Team", text: "Calls, talk time and targets for each rep.", icon: Users },
-    { to: "/health", label: "Sync health", text: "Are phones uploading and transcripts coming in?", icon: Activity },
-    { to: "/users", label: "Users", text: "People, roles, teams and phones.", icon: UserCog },
+    { page: "lists", to: "/lists", label: "Call lists", text: "Create lists, assign reps, see progress and results.", icon: ClipboardList },
+    { page: "team", to: "/team", label: "Team", text: "Calls, talk time and targets for each rep.", icon: Users },
+    { page: "health", to: "/health", label: "Sync health", text: "Are phones uploading and transcripts coming in?", icon: Activity },
+    { page: "users", to: "/users", label: "Users", text: "People, roles, teams and phones.", icon: UserCog },
   ];
   // Managers see only Do not call (and Targets once App.tsx routes it for them); reps have no settings.
   if (me.role === "MANAGER") links.push({ to: "/settings/dnc", label: "Do not call", text: "Numbers nobody should call.", icon: PhoneOff });
-  if (me.role === "ADMIN")
-    links.push(
-      { to: "/departments", label: "Departments", text: "Drag people into departments; heads see only their department.", icon: Building2 },
-      { to: "/settings", label: "Settings", text: "Calling, leads & numbers, privacy.", icon: Settings },
-      { to: "/audit", label: "Audit log", text: "Who played, downloaded or changed what.", icon: ScrollText },
-      { to: "/spending", label: "Spending", text: "What calls cost each month: Claude by feature, Fireflies minutes.", icon: ReceiptText },
+  // Admin pages, or any of them an admin turned on for this person (Users > Edit > Pages).
+  links.push(
+      { page: "departments", to: "/departments", label: "Departments", text: "Drag people into departments; heads see only their department.", icon: Building2 },
+      { page: "settings", to: "/settings", label: "Settings", text: "Calling, leads & numbers, privacy.", icon: Settings },
+      { page: "audit", to: "/audit", label: "Audit log", text: "Who played, downloaded or changed what.", icon: ScrollText },
+      { page: "spending", to: "/spending", label: "Spending", text: "What calls cost each month: Claude by feature, Fireflies minutes.", icon: ReceiptText },
     );
+  const shown = links.filter((l) => !l.page || canOpen(me, l.page));
   return (
     <>
       <PageHeader title="Admin" subtitle="Manage lists, people and settings. Pick an area to open it." />
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {links.map((l) => (
+        {shown.map((l) => (
           <li key={l.to}>
             <Link to={l.to} className="group block h-full rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
               <Card className="flex h-full items-start gap-3 p-4 transition-colors group-hover:border-primary">

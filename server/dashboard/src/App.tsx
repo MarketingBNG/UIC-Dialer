@@ -22,7 +22,7 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from "react-router";
-import { ApiError, api, fetchMe, isManager, type Me } from "./api";
+import { ApiError, api, canOpen, fetchMe, isManager, type Me } from "./api";
 import { FirefliesBanner } from "./components/Fireflies";
 import { ZohoConnectBanner } from "./components/ZohoConnect";
 import { QuickSearch, QuickSearchButton, useQuickSearchShortcut } from "./components/QuickSearch";
@@ -89,17 +89,18 @@ export function App() {
 
 /** Everyone sees Today, Contacts, Calls and Lists; admins and managers get one more entry, Admin, that holds everything else. */
 function navItems(me: Me) {
-  const items: { to: string; label: string; end?: boolean; also?: string[] }[] = [
-    { to: "/today", label: "Today" },
-    { to: "/contacts", label: "Contacts" },
-    { to: "/calls", label: "Calls" },
-    { to: "/lists", label: "Call lists" },
-  ];
-  // Admins only.
-  if (me.perfViewer) items.push({ to: "/performance", label: "Performance" });
-  if (isManager(me.role)) items.push({ to: "/admin", label: "Admin", also: ADMIN_PATHS });
+  const items: { to: string; label: string; end?: boolean; also?: string[] }[] = [];
+  if (canOpen(me, "today")) items.push({ to: "/today", label: "Today" });
+  if (canOpen(me, "contacts")) items.push({ to: "/contacts", label: "Contacts" });
+  if (canOpen(me, "calls")) items.push({ to: "/calls", label: "Calls" });
+  if (canOpen(me, "lists")) items.push({ to: "/lists", label: "Call lists" });
+  if (canOpen(me, "performance")) items.push({ to: "/performance", label: "Performance" });
+  if (hasAdminHub(me)) items.push({ to: "/admin", label: "Admin", also: ADMIN_PATHS });
   return items;
 }
+
+/** The Admin entry shows when any page under it is open to this user (managers also get Do not call there). */
+const hasAdminHub = (me: Me) => me.role === "MANAGER" || (["team", "health", "users", "departments", "settings", "audit", "spending"] as const).some((p) => canOpen(me, p));
 
 /** Pages that live under Admin (the Admin entry stays highlighted on them). */
 const ADMIN_PATHS = ["/team", "/health", "/users", "/departments", "/settings", "/audit", "/spending"];
@@ -127,6 +128,8 @@ function Shell({ me }: { me: Me }) {
     onError: (e) => toast.error(`Sign out failed: ${e.message}`),
   });
   const items = navItems(me);
+  // Where "/" and unknown links go: Today, or the first page this user may open.
+  const home = items[0]?.to ?? "/features";
   const [searchOpen, setSearchOpen] = useState(false);
   // Text to prefill quick search with (the digit typed for keyboard dialing); empty for Ctrl+K / the button.
   const [searchInit, setSearchInit] = useState("");
@@ -175,31 +178,31 @@ function Shell({ me }: { me: Me }) {
         <GmailConnectBanner />
         <PageFade pathname={pathname}>
         <Routes>
-          <Route path="/" element={<Navigate to="/today" replace />} />
-          <Route path="/today" element={<TodayPage />} />
+          <Route path="/" element={<Navigate to={home} replace />} />
+          {canOpen(me, "today") && <Route path="/today" element={<TodayPage />} />}
           <Route path="/dialer" element={<Navigate to="/today" replace />} />
-          <Route path="/calls" element={<CallsPage />} />
-          <Route path="/calls/:id" element={<CallDetailPage />} />
-          <Route path="/contacts" element={<ContactsPage />} />
-          <Route path="/contacts/:id" element={<ContactDetailPage />} />
+          {canOpen(me, "calls") && <Route path="/calls" element={<CallsPage />} />}
+          {canOpen(me, "calls") && <Route path="/calls/:id" element={<CallDetailPage />} />}
+          {canOpen(me, "contacts") && <Route path="/contacts" element={<ContactsPage />} />}
+          {canOpen(me, "contacts") && <Route path="/contacts/:id" element={<ContactDetailPage />} />}
           <Route path="/activity" element={<ActivityRedirect />} />
           <Route path="/activity/contacts/:id" element={<ActivityRedirect />} />
-          <Route path="/lists" element={<ListsPage />} />
+          {canOpen(me, "lists") && <Route path="/lists" element={<ListsPage />} />}
           <Route path="/features" element={<FeaturesPage />} />
-          <Route path="/lists/:id" element={<ListDetailPage />} />
-          <Route path="/lists/:id/work" element={<ListSessionPage />} />
-          {me.perfViewer && <Route path="/performance" element={<PerformancePage />} />}
-          {isManager(me.role) && <Route path="/admin" element={<AdminPage />} />}
-          {isManager(me.role) && <Route path="/team" element={<TeamPage />} />}
+          {canOpen(me, "lists") && <Route path="/lists/:id" element={<ListDetailPage />} />}
+          {canOpen(me, "lists") && <Route path="/lists/:id/work" element={<ListSessionPage />} />}
+          {canOpen(me, "performance") && <Route path="/performance" element={<PerformancePage />} />}
+          {hasAdminHub(me) && <Route path="/admin" element={<AdminPage />} />}
+          {canOpen(me, "team") && <Route path="/team" element={<TeamPage />} />}
           {isManager(me.role) && <Route path="/activity/reps" element={<Navigate to="/team" replace />} />}
-          {isManager(me.role) && <Route path="/health" element={<HealthPage />} />}
-          {isManager(me.role) && <Route path="/users" element={<UsersPage />} />}
-          {me.role === "ADMIN" && <Route path="/settings/*" element={<SettingsPage />} />}
+          {canOpen(me, "health") && <Route path="/health" element={<HealthPage />} />}
+          {canOpen(me, "users") && <Route path="/users" element={<UsersPage />} />}
+          {me.role === "ADMIN" && canOpen(me, "settings") && <Route path="/settings/*" element={<SettingsPage />} />}
           {me.role === "MANAGER" && <Route path="/settings/dnc" element={<DncTab standalone />} />}
-          {me.role === "ADMIN" && <Route path="/audit" element={<AuditPage />} />}
-          {me.role === "ADMIN" && <Route path="/spending" element={<SpendingPage />} />}
-          {me.role === "ADMIN" && <Route path="/departments" element={<DepartmentsPage />} />}
-          <Route path="*" element={<Navigate to="/today" replace />} />
+          {canOpen(me, "audit") && <Route path="/audit" element={<AuditPage />} />}
+          {canOpen(me, "spending") && <Route path="/spending" element={<SpendingPage />} />}
+          {me.role === "ADMIN" && canOpen(me, "departments") && <Route path="/departments" element={<DepartmentsPage />} />}
+          <Route path="*" element={<Navigate to={home} replace />} />
         </Routes>
         </PageFade>
         </div>

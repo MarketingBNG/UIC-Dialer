@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireSession } from "../auth/guards.js";
+import { requirePage } from "../auth/pages.js";
 import type { Prisma, User } from "../generated/prisma/client.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { audit } from "../audit.js";
@@ -43,6 +44,8 @@ export function perfRange(q: { from?: string; to?: string }, now = new Date()) {
  */
 export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
   const admins = { preHandler: requireSession(deps, ["ADMIN"]) };
+  // Admins only: the page shows every rep in every department, so a page grant must not open it to others.
+  const page = { preHandler: requirePage(deps, "performance", ["ADMIN"]) };
 
   /** The reps the signed-in user may see on the Performance page; 403 when none. */
   const viewable = async (req: FastifyRequest) =>
@@ -55,13 +58,13 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
   };
 
 
-  app.get("/api/performance/reps", admins, async (req) => ({ items: await viewable(req) }));
+  app.get("/api/performance/reps", page, async (req) => ({ items: await viewable(req) }));
 
   /**
    * What was discussed: the rep's calls newest first, each with the outcome and note they saved and the AI summary
    * (recorded calls), plus calls logged only by an outcome (no call row). Paged with `before`.
    */
-  app.get("/api/performance/:userId/calls", admins, async (req) => {
+  app.get("/api/performance/:userId/calls", page, async (req) => {
     const repId = z.uuid().parse((req.params as { userId: string }).userId);
     await assertViewable(currentUser(req), repId);
     const q = CallsQuery.parse(req.query);
@@ -111,7 +114,7 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
     return { items: rows, nextBefore: more ? rows.at(-1)!.at.toISOString() : null };
   });
 
-  app.get("/api/performance/settings", admins, async () => {
+  app.get("/api/performance/settings", page, async () => {
     return getPerfSettings(deps.db);
   });
   app.put("/api/performance/settings", admins, async (req) => {
@@ -126,7 +129,7 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
    * the new leads given to the rep in the period with how long until their first call / message (none yet = still
    * untouched), flagged once over Settings' leadUntouchedMin.
    */
-  app.get("/api/performance/:userId/delays", admins, async (req) => {
+  app.get("/api/performance/:userId/delays", page, async (req) => {
     const repId = z.uuid().parse((req.params as { userId: string }).userId);
     await assertViewable(currentUser(req), repId);
     const { from, to } = perfRange(RangeQuery.parse(req.query));
@@ -182,7 +185,7 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
    * replied (and after how long), forwarded, archived / deleted without a reply, or still waiting; a reply later
    * than Settings' replyLateHours, or no reply yet past it, is late. Plus mails sent and how many people.
    */
-  app.get("/api/performance/:userId/email", admins, async (req) => {
+  app.get("/api/performance/:userId/email", page, async (req) => {
     const repId = z.uuid().parse((req.params as { userId: string }).userId);
     await assertViewable(currentUser(req), repId);
     const { from, to, days } = perfRange(RangeQuery.parse(req.query));
@@ -243,7 +246,7 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /** Per India day: calls, answered, talk time and the outcomes picked; plus the period's totals. */
-  app.get("/api/performance/:userId/summary", admins, async (req) => {
+  app.get("/api/performance/:userId/summary", page, async (req) => {
     const repId = z.uuid().parse((req.params as { userId: string }).userId);
     await assertViewable(currentUser(req), repId);
     const { from, to, days } = perfRange(RangeQuery.parse(req.query));
