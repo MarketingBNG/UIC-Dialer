@@ -14,11 +14,11 @@ export interface GmailStatus {
   needsReconnect: boolean;
 }
 
-/** Shown to reps watched on the Performance page until they connect their Gmail (full-page trip to Google and back). */
+/** Shown to everyone until they connect their Gmail (full-page trip to Google and back). */
 export function GmailConnectBanner() {
   const q = useQuery({ queryKey: ["me", "gmail"], queryFn: () => api<GmailStatus>("/api/me/gmail"), staleTime: 5 * 60_000 });
   const d = q.data;
-  if (!d?.available || !d.wanted || d.connected) return null;
+  if (!d?.available || d.connected) return null;
   return (
     <Alert variant={d.needsReconnect ? "destructive" : "default"} role="status" className="mb-4">
       {d.needsReconnect ? <TriangleAlert /> : <Mail />}
