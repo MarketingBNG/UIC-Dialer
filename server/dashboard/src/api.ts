@@ -14,6 +14,8 @@ export interface Me {
   pictureUrl: string | null;
   /** Settings > Calling: a connected call's outcome must be picked (older servers leave it out: optional). */
   outcomeRequired?: boolean;
+  /** An admin gave this user reps to watch on the Performance page. */
+  perfViewer?: boolean;
 }
 export interface UserRef {
   id: string;
@@ -132,6 +134,8 @@ export interface User {
   _count?: { calls: number };
   targetCallsPerDay?: number | null;
   targetTalkMinPerDay?: number | null;
+  /** Performance page: the reps this user may see there (empty = no access). */
+  perfViewIds?: string[];
 }
 export interface DeviceSim {
   key: string;

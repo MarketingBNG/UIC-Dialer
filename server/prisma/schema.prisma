@@ -124,6 +124,8 @@ model User {
   // Daily targets (stage 3); null = no target.
   targetCallsPerDay   Int?  @map("target_calls_per_day")
   targetTalkMinPerDay Int?  @map("target_talk_min_per_day")
+  // Performance page: the reps this user may see there (empty = no access). Admin sets it in Users.
+  perfViewIds String[] @default([]) @map("perf_view_ids") @db.Uuid
   createdAt       DateTime  @default(now()) @map("created_at")
   updatedAt       DateTime  @updatedAt @map("updated_at")
 
