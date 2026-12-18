@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { setupTestApp, uniqueEmail } from "./helpers.js";
 
@@ -48,5 +49,29 @@ describe("performance page access", () => {
     expect((await put(a, [])).statusCode).toBe(200);
     const v3 = await t.sessionFor(viewer.email);
     expect((await t.app.inject({ method: "GET", url: "/api/performance/reps", headers: v3 })).statusCode).toBe(403);
+  });
+
+  it("summary: calls and outcomes per India day (a 00:15 call lands on its own day); other reps are 403", async () => {
+    const viewer = await mk("MANAGER");
+    const rep = await t.loginDevice(uniqueEmail("perfrep"));
+    const outsider = await mk("AGENT");
+    await t.db.user.update({ where: { id: viewer.id }, data: { perfViewIds: [rep.user.id] } });
+    const v = await t.sessionFor(viewer.email);
+    const post = (at: string, outcome: string) =>
+      t.app.inject({
+        method: "POST", url: "/v1/activities", headers: rep.headers,
+        payload: { clientId: randomUUID(), type: "CALL", phone: `9${String(Math.floor(Math.random() * 1e9)).padStart(9, "0")}`, occurredAt: at, outcome, durationS: outcome === "NO_ANSWER" ? 0 : 60 },
+      });
+    expect((await post("2026-12-10T18:45:00.000Z", "INTERESTED")).statusCode).toBe(200); // 11 Dec 00:15 IST
+    expect((await post("2026-12-10T18:20:00.000Z", "NO_ANSWER")).statusCode).toBe(200); // 10 Dec 23:50 IST
+    const res = await t.app.inject({ method: "GET", url: `/api/performance/${rep.user.id}/summary?from=2026-12-10&to=2026-12-11`, headers: v });
+    expect(res.statusCode, res.body).toBe(200);
+    const b = res.json();
+    expect(b.days.map((d: { day: string }) => d.day)).toEqual(["2026-12-10", "2026-12-11"]);
+    expect(b.days[0]).toMatchObject({ calls: 1, connected: 0, outcomes: { "No answer": 1 } });
+    expect(b.days[1]).toMatchObject({ calls: 1, connected: 1, outcomes: { Interested: 1 } });
+    expect(b.totals).toMatchObject({ calls: 2, connected: 1, talkTimeS: 60, outcomes: { Interested: 1, "No answer": 1 } });
+    expect((await t.app.inject({ method: "GET", url: `/api/performance/${outsider.id}/summary`, headers: v })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: "GET", url: `/api/performance/${rep.user.id}/summary?from=2026-12-12&to=2026-12-10`, headers: v })).statusCode).toBe(400);
   });
 });
