@@ -191,7 +191,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     const u = currentUser(req);
     // The web dialer reads this for its outcome prompt (Settings > Calling).
     const { outcomeRequired } = await getCallingSettings(deps.db);
-    return { id: u.id, email: u.email, name: u.name, role: u.role, team: u.team, isHead: u.isHead, pictureUrl: u.pictureUrl, outcomeRequired, perfViewer: true };
+    return { id: u.id, email: u.email, name: u.name, role: u.role, team: u.team, isHead: u.isHead, pictureUrl: u.pictureUrl, outcomeRequired, perfViewer: u.role === "ADMIN" };
   });
 
   /** The call list's filters (role scope, fields, transcript search) as a Prisma where. Audits searches. */

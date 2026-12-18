@@ -14,41 +14,31 @@ afterAll(async () => {
 const mk = (role: "ADMIN" | "MANAGER" | "AGENT", name?: string) => t.db.user.create({ data: { email: uniqueEmail("perf"), role, name: name ?? null } });
 
 describe("performance page access", () => {
-  it("everyone sees by role (member: self, manager: department, admin: all) plus extra people an admin adds", async () => {
-    const team = `PerfT${randomUUID().slice(0, 6)}`;
+  it("admins only: they see every active rep and manager; nobody else gets in", async () => {
     const admin = await mk("ADMIN");
-    const viewer = await t.db.user.create({ data: { email: uniqueEmail("perf"), role: "MANAGER", name: "Amit", team } });
-    const r1 = await t.db.user.create({ data: { email: uniqueEmail("perf"), role: "AGENT", name: "Narpat", team } });
-    const r2 = await mk("AGENT", "Devesh"); // another department
-    const other = await mk("AGENT", "Other");
-    const ids = async (email: string) =>
-      (await t.app.inject({ method: "GET", url: "/api/performance/reps", headers: await t.sessionFor(email) })).json().items.map((u: { id: string }) => u.id);
-
-    expect((await t.app.inject({ method: "GET", url: "/api/me", headers: await t.sessionFor(r1.email) })).json().perfViewer).toBe(true);
-    expect(await ids(r1.email)).toEqual([r1.id]);
-    expect((await ids(viewer.email)).sort()).toEqual([viewer.id, r1.id].sort());
-    expect(await ids(admin.email)).toEqual(expect.arrayContaining([admin.id, viewer.id, r1.id, r2.id, other.id]));
-    // A member can't open someone else.
-    expect((await t.app.inject({ method: "GET", url: `/api/performance/${r2.id}/summary`, headers: await t.sessionFor(r1.email) })).statusCode).toBe(403);
-
-    // Only an admin adds extra people; they show up next to the department.
-    const put = (h: Record<string, string>, list: string[]) =>
-      t.app.inject({ method: "PUT", url: `/api/users/${viewer.id}/performance-view`, headers: h, payload: { userIds: list } });
+    const mgr = await mk("MANAGER", "Amit");
+    const rep = await mk("AGENT", "Narpat");
+    const gone = await t.db.user.create({ data: { email: uniqueEmail("perf"), role: "AGENT", active: false } });
     const a = await t.sessionFor(admin.email);
-    expect((await put(await t.sessionFor(viewer.email), [r2.id])).statusCode).toBe(403);
-    expect((await put(a, [r2.id, "00000000-0000-7000-8000-000000000000"])).statusCode).toBe(400);
-    expect((await put(a, [r2.id, r2.id])).json().perfViewIds).toEqual([r2.id]);
-    expect((await ids(viewer.email)).sort()).toEqual([viewer.id, r1.id, r2.id].sort());
-    expect(await ids(viewer.email)).not.toContain(other.id);
-    expect((await put(a, [])).statusCode).toBe(200);
-    expect(await ids(viewer.email)).not.toContain(r2.id);
+    expect((await t.app.inject({ method: "GET", url: "/api/me", headers: a })).json().perfViewer).toBe(true);
+    const ids = (await t.app.inject({ method: "GET", url: "/api/performance/reps", headers: a })).json().items.map((u: { id: string }) => u.id);
+    expect(ids).toEqual(expect.arrayContaining([mgr.id, rep.id]));
+    expect(ids).not.toContain(gone.id);
+    expect(ids).not.toContain(admin.id);
+    for (const u of [mgr, rep]) {
+      const h = await t.sessionFor(u.email);
+      expect((await t.app.inject({ method: "GET", url: "/api/me", headers: h })).json().perfViewer).toBe(false);
+      expect((await t.app.inject({ method: "GET", url: "/api/performance/reps", headers: h })).statusCode).toBe(403);
+      expect((await t.app.inject({ method: "GET", url: `/api/performance/${rep.id}/summary`, headers: h })).statusCode).toBe(403);
+    }
+    // Admins can't open an admin's page (not a rep or manager).
+    expect((await t.app.inject({ method: "GET", url: `/api/performance/${admin.id}/summary`, headers: a })).statusCode).toBe(403);
   });
 
-  it("summary: calls and outcomes per India day (a 00:15 call lands on its own day); other reps are 403", async () => {
-    const viewer = await mk("MANAGER");
+  it("summary: calls and outcomes per India day (a 00:15 call lands on its own day); admins themselves are not listed", async () => {
+    const viewer = await mk("ADMIN");
     const rep = await t.loginDevice(uniqueEmail("perfrep"));
-    const outsider = await mk("AGENT");
-    await t.db.user.update({ where: { id: viewer.id }, data: { perfViewIds: [rep.user.id] } });
+    const outsider = await mk("ADMIN");
     const v = await t.sessionFor(viewer.email);
     const post = (at: string, outcome: string) =>
       t.app.inject({
@@ -69,9 +59,8 @@ describe("performance page access", () => {
   });
 
   it("calls: what was discussed, newest first, with outcome, note and AI summary; paged; scoped", async () => {
-    const viewer = await mk("MANAGER");
+    const viewer = await mk("ADMIN");
     const rep = await t.loginDevice(uniqueEmail("perfrep"));
-    await t.db.user.update({ where: { id: viewer.id }, data: { perfViewIds: [rep.user.id] } });
     const v = await t.sessionFor(viewer.email);
     const phone = `+9197${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
     const call = await t.db.call.create({
@@ -109,9 +98,8 @@ describe("performance page access", () => {
   });
 
   it("delays: late follow-ups (most late first) and new leads untouched past the threshold; viewers set it", async () => {
-    const viewer = await mk("MANAGER");
+    const viewer = await mk("ADMIN");
     const rep = await t.loginDevice(uniqueEmail("perfrep"));
-    await t.db.user.update({ where: { id: viewer.id }, data: { perfViewIds: [rep.user.id] } });
     const v = await t.sessionFor(viewer.email);
     const now = Date.now();
     const ph = () => `+9196${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
@@ -156,10 +144,9 @@ describe("performance page access", () => {
   });
 
   it("email: what was done with each mail, reply time, late ones flagged; newsletters left out", async () => {
-    const viewer = await mk("MANAGER");
+    const viewer = await mk("ADMIN");
     const repEmail = uniqueEmail("perfmail");
     const rep = await t.db.user.create({ data: { email: repEmail, role: "AGENT" } });
-    await t.db.user.update({ where: { id: viewer.id }, data: { perfViewIds: [rep.id] } });
     const v = await t.sessionFor(viewer.email);
     await t.db.gmailConnection.create({ data: { userId: rep.id, email: repEmail, refreshTokenEnc: "x", lastSyncAt: new Date() } });
     const now = Date.now();

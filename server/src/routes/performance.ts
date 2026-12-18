@@ -2,13 +2,11 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireSession } from "../auth/guards.js";
 import type { Prisma, User } from "../generated/prisma/client.js";
-import { repUserScope } from "../activity/service.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { audit } from "../audit.js";
 import { loadGroup, saveGroup } from "../adminSettings/index.js";
 import { activityNumbers, callAnswered, followUpsDone, istKey, type DayPoint } from "../activity/stats.js";
 
-const PerfView = z.object({ userIds: z.array(z.uuid()).max(200) });
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 /** India days, both ends included (default: the last 7 days up to today). */
 const RangeQuery = z.object({ from: day.optional(), to: day.optional() });
@@ -41,11 +39,9 @@ export function perfRange(q: { from?: string; to?: string }, now = new Date()) {
 }
 
 /**
- * Performance page: only for users an admin has given reps to watch (users.perf_view_ids). Not role-based on
- * purpose: other admins don't get it unless given reps too.
+ * Performance page: admins only. Shows each active rep and manager: calls, outcomes, discussions, delays, email.
  */
 export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
-  const anyone = { preHandler: requireSession(deps) };
   const admins = { preHandler: requireSession(deps, ["ADMIN"]) };
 
   /** The reps the signed-in user may see on the Performance page; 403 when none. */
@@ -58,24 +54,14 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
     }
   };
 
-  app.put("/api/users/:id/performance-view", admins, async (req) => {
-    const id = z.uuid().parse((req.params as { id: string }).id);
-    const { userIds } = PerfView.parse(req.body);
-    const ids = [...new Set(userIds)];
-    if (!(await deps.db.user.findUnique({ where: { id }, select: { id: true } }))) throw new HttpError(404, "User not found");
-    if ((await deps.db.user.count({ where: { id: { in: ids } } })) !== ids.length) throw new HttpError(400, "Unknown user in the list");
-    const u = await deps.db.user.update({ where: { id }, data: { perfViewIds: ids }, select: { id: true, perfViewIds: true } });
-    await audit(deps, req, "USER_CHANGE", { userId: id, performanceView: ids });
-    return u;
-  });
 
-  app.get("/api/performance/reps", anyone, async (req) => ({ items: await viewable(req) }));
+  app.get("/api/performance/reps", admins, async (req) => ({ items: await viewable(req) }));
 
   /**
    * What was discussed: the rep's calls newest first, each with the outcome and note they saved and the AI summary
    * (recorded calls), plus calls logged only by an outcome (no call row). Paged with `before`.
    */
-  app.get("/api/performance/:userId/calls", anyone, async (req) => {
+  app.get("/api/performance/:userId/calls", admins, async (req) => {
     const repId = z.uuid().parse((req.params as { userId: string }).userId);
     await assertViewable(currentUser(req), repId);
     const q = CallsQuery.parse(req.query);
@@ -125,12 +111,10 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
     return { items: rows, nextBefore: more ? rows.at(-1)!.at.toISOString() : null };
   });
 
-  app.get("/api/performance/settings", anyone, async () => {
+  app.get("/api/performance/settings", admins, async () => {
     return getPerfSettings(deps.db);
   });
-  app.put("/api/performance/settings", anyone, async (req) => {
-    const u = currentUser(req);
-    if (u.role !== "ADMIN" && !(u.perfViewIds ?? []).length) throw new HttpError(403, "Only admins and Performance viewers change these limits");
+  app.put("/api/performance/settings", admins, async (req) => {
     const body = PerfSettings.parse(req.body);
     await saveGroup(deps.db, "performance", body);
     await audit(deps, req, "SETTINGS_CHANGE", { performance: body });
@@ -142,7 +126,7 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
    * the new leads given to the rep in the period with how long until their first call / message (none yet = still
    * untouched), flagged once over Settings' leadUntouchedMin.
    */
-  app.get("/api/performance/:userId/delays", anyone, async (req) => {
+  app.get("/api/performance/:userId/delays", admins, async (req) => {
     const repId = z.uuid().parse((req.params as { userId: string }).userId);
     await assertViewable(currentUser(req), repId);
     const { from, to } = perfRange(RangeQuery.parse(req.query));
@@ -198,7 +182,7 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
    * replied (and after how long), forwarded, archived / deleted without a reply, or still waiting; a reply later
    * than Settings' replyLateHours, or no reply yet past it, is late. Plus mails sent and how many people.
    */
-  app.get("/api/performance/:userId/email", anyone, async (req) => {
+  app.get("/api/performance/:userId/email", admins, async (req) => {
     const repId = z.uuid().parse((req.params as { userId: string }).userId);
     await assertViewable(currentUser(req), repId);
     const { from, to, days } = perfRange(RangeQuery.parse(req.query));
@@ -259,7 +243,7 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /** Per India day: calls, answered, talk time and the outcomes picked; plus the period's totals. */
-  app.get("/api/performance/:userId/summary", anyone, async (req) => {
+  app.get("/api/performance/:userId/summary", admins, async (req) => {
     const repId = z.uuid().parse((req.params as { userId: string }).userId);
     await assertViewable(currentUser(req), repId);
     const { from, to, days } = perfRange(RangeQuery.parse(req.query));
@@ -292,11 +276,7 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
   });
 }
 
-/**
- * Who a user sees on the Performance page: the same people as elsewhere (admins everyone, managers their
- * department, members themselves; active users only), plus anyone an admin gave them in Users > Edit.
- */
-export function perfScope(viewer: User): Prisma.UserWhereInput {
-  const extra = viewer.perfViewIds ?? [];
-  return { OR: [{ AND: [repUserScope(viewer), { active: true }] }, ...(extra.length ? [{ id: { in: extra } }] : [])] };
+/** Who admins see on the Performance page: active reps and managers. */
+export function perfScope(_viewer: User): Prisma.UserWhereInput {
+  return { active: true, role: { in: ["AGENT", "MANAGER"] } };
 }

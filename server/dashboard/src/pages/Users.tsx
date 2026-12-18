@@ -16,7 +16,6 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { BlockedEmails } from "../components/BlockedEmails";
-import { UserMultiSelect } from "../components/UserPicker";
 
 const ROLES: Role[] = ["AGENT", "MANAGER", "ADMIN"];
 const roleLabel = (r: Role) => r.charAt(0) + r.slice(1).toLowerCase();
@@ -224,14 +223,10 @@ function EditUserDialog({ user, isSelf, onClose }: { user: User; isSelf: boolean
     .map((s) => s.trim())
     .filter(Boolean);
   const numbersOk = numbers.length <= 500 && numbers.every((n) => n.length <= 40);
-  const all = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/api/users") });
-  const [perf, setPerf] = useState<string[]>(user.perfViewIds ?? []);
-  const perfChanged = [...perf].sort().join() !== [...(user.perfViewIds ?? [])].sort().join();
 
   const save = useMutation({
-    mutationFn: async () => {
-      if (perfChanged) await api(`/api/users/${user.id}/performance-view`, { method: "PUT", body: { userIds: perf } });
-      return api<User>(`/api/users/${user.id}`, {
+    mutationFn: () =>
+      api<User>(`/api/users/${user.id}`, {
         method: "PATCH",
         body: {
           name: name.trim() || null,
@@ -240,8 +235,7 @@ function EditUserDialog({ user, isSelf, onClose }: { user: User; isSelf: boolean
           active,
           excludedNumbers: numbers,
         },
-      });
-    },
+      }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["users"] });
       void qc.invalidateQueries({ queryKey: ["me"] });
@@ -294,13 +288,6 @@ function EditUserDialog({ user, isSelf, onClose }: { user: User; isSelf: boolean
             Calls with these numbers are never uploaded. {numbers.length}/500
           </Hint>
         </div>
-        <UserMultiSelect
-          label="Performance page: extra people this user can see"
-          users={(all.data ?? []).filter((u) => u.id !== user.id && (u.active || perf.includes(u.id)))}
-          value={perf}
-          onChange={setPerf}
-        />
-        <Hint>Everyone already sees their own Performance; managers see their department, admins everyone. Tick people outside that here.</Hint>
         <FormError error={save.error} />
       </form>
         <DialogFooter>
