@@ -173,9 +173,12 @@ function Shell({ me }: { me: Me }) {
           </div>
         </header>
         <div id="main" className="mx-auto w-full max-w-6xl px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:px-8">
-        {isManager(me.role) && <FirefliesBanner />}
-        <ZohoConnectBanner />
-        <GmailConnectBanner />
+        {/* Today is a narrow centred column; keep the banners the same width so they line up. */}
+        <div className={pathname.startsWith("/today") ? "mx-auto max-w-3xl" : undefined}>
+          {isManager(me.role) && <FirefliesBanner />}
+          <ZohoConnectBanner />
+          <GmailConnectBanner />
+        </div>
         <PageFade pathname={pathname}>
         <Routes>
           <Route path="/" element={<Navigate to={home} replace />} />
