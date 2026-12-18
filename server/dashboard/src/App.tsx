@@ -6,7 +6,7 @@ import { useReducedMotion } from "motion/react";
 import { animate } from "motion/mini";
 import { BASE } from "@/lib/motion";
 import type * as React from "react";
-import { Download, History, ListChecks, LogOut, PhoneCall, Settings2, Sparkles, Users, type LucideIcon } from "lucide-react";
+import { Download, Gauge, History, ListChecks, LogOut, PhoneCall, Settings2, Sparkles, Users, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import {
   Sidebar,
@@ -45,6 +45,7 @@ import { DepartmentsPage } from "./pages/Departments";
 import { SignInPage } from "./pages/SignIn";
 import { TodayPage } from "./pages/Today";
 import { UsersPage } from "./pages/Users";
+import { PerformancePage } from "./pages/Performance";
 import { ErrorBox, Spinner } from "./ui";
 import { LiveUpdates } from "./components/LiveUpdates";
 
@@ -93,6 +94,8 @@ function navItems(me: Me) {
     { to: "/calls", label: "Calls" },
     { to: "/lists", label: "Call lists" },
   ];
+  // Only for users an admin gave reps to watch (Users > Edit), whatever their role.
+  if (me.perfViewer) items.push({ to: "/performance", label: "Performance" });
   if (isManager(me.role)) items.push({ to: "/admin", label: "Admin", also: ADMIN_PATHS });
   return items;
 }
@@ -100,7 +103,7 @@ function navItems(me: Me) {
 /** Pages that live under Admin (the Admin entry stays highlighted on them). */
 const ADMIN_PATHS = ["/team", "/health", "/users", "/departments", "/settings", "/audit", "/spending"];
 
-const NAV_ICON: Record<string, LucideIcon> = { "/today": PhoneCall, "/contacts": Users, "/calls": History, "/lists": ListChecks, "/admin": Settings2 };
+const NAV_ICON: Record<string, LucideIcon> = { "/today": PhoneCall, "/contacts": Users, "/calls": History, "/lists": ListChecks, "/performance": Gauge, "/admin": Settings2 };
 
 /** Old /activity links (bookmarks, other pages) keep working: same page under /contacts, filters kept. */
 function ActivityRedirect() {
@@ -183,6 +186,7 @@ function Shell({ me }: { me: Me }) {
           <Route path="/features" element={<FeaturesPage />} />
           <Route path="/lists/:id" element={<ListDetailPage />} />
           <Route path="/lists/:id/work" element={<ListSessionPage />} />
+          {me.perfViewer && <Route path="/performance" element={<PerformancePage />} />}
           {isManager(me.role) && <Route path="/admin" element={<AdminPage />} />}
           {isManager(me.role) && <Route path="/team" element={<TeamPage />} />}
           {isManager(me.role) && <Route path="/activity/reps" element={<Navigate to="/team" replace />} />}
