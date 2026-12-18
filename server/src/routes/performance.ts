@@ -3,13 +3,14 @@ import { z } from "zod";
 import { requireSession } from "../auth/guards.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { audit } from "../audit.js";
-import { activityNumbers, followUpsDone, istKey, type DayPoint } from "../activity/stats.js";
+import { activityNumbers, callAnswered, followUpsDone, istKey, type DayPoint } from "../activity/stats.js";
 
 const PerfView = z.object({ userIds: z.array(z.uuid()).max(200) });
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 /** India days, both ends included (default: the last 7 days up to today). */
 const RangeQuery = z.object({ from: day.optional(), to: day.optional() });
 const DAY_MS = 86_400_000;
+const CallsQuery = RangeQuery.extend({ before: z.iso.datetime({ offset: true }).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
 const istStart = (d: string) => new Date(`${d}T00:00:00+05:30`);
 
 /** [from, to) as moments plus the list of India days, from "YYYY-MM-DD" days (inclusive). */
@@ -52,6 +53,60 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.get("/api/performance/reps", anyone, async (req) => ({ items: await viewable(req) }));
+
+  /**
+   * What was discussed: the rep's calls newest first, each with the outcome and note they saved and the AI summary
+   * (recorded calls), plus calls logged only by an outcome (no call row). Paged with `before`.
+   */
+  app.get("/api/performance/:userId/calls", anyone, async (req) => {
+    const repId = z.uuid().parse((req.params as { userId: string }).userId);
+    assertViewable(currentUser(req), repId);
+    const q = CallsQuery.parse(req.query);
+    const { from, to } = perfRange(q);
+    const end = q.before && new Date(q.before) < to ? new Date(q.before) : to;
+    const [calls, loose] = await Promise.all([
+      deps.db.call.findMany({
+        where: { userId: repId, startedAt: { gte: from, lt: end } },
+        orderBy: { startedAt: "desc" },
+        take: q.limit,
+        select: {
+          id: true, startedAt: true, phoneE164: true, contactName: true, direction: true, status: true, durationS: true, logType: true,
+          transcript: { select: { tag: true, summary: true, sentiment: true } },
+          activities: { orderBy: { occurredAt: "desc" }, take: 1, select: { outcome: true, note: true, outcomeDef: { select: { label: true } } } },
+        },
+      }),
+      deps.db.activity.findMany({
+        where: { userId: repId, type: "CALL", callId: null, occurredAt: { gte: from, lt: end } },
+        orderBy: { occurredAt: "desc" },
+        take: q.limit,
+        select: { id: true, occurredAt: true, durationS: true, outcome: true, note: true, outcomeDef: { select: { label: true } }, contact: { select: { phoneE164: true, name: true } } },
+      }),
+    ]);
+    const phones = [...new Set(calls.map((c) => c.phoneE164).filter((p): p is string => !!p))];
+    const names = new Map(
+      (await deps.db.contact.findMany({ where: { phoneE164: { in: phones } }, select: { phoneE164: true, name: true } })).map((c) => [c.phoneE164, c.name]),
+    );
+    const rows = [
+      ...calls.map((c) => {
+        const a = c.activities[0];
+        return {
+          kind: "call" as const, id: c.id, at: c.startedAt, phone: c.phoneE164, name: (c.phoneE164 && names.get(c.phoneE164)) || c.contactName,
+          direction: c.direction, durationS: c.durationS, answered: callAnswered(c),
+          outcome: a ? (a.outcomeDef?.label ?? a.outcome) : null, note: a?.note ?? null,
+          summary: c.transcript?.summary ?? null, sentiment: c.transcript?.sentiment ?? null,
+        };
+      }),
+      ...loose.map((a) => ({
+        kind: "activity" as const, id: a.id, at: a.occurredAt, phone: a.contact.phoneE164, name: a.contact.name,
+        direction: "OUTGOING", durationS: a.durationS, answered: (a.durationS ?? 0) > 0,
+        outcome: a.outcomeDef?.label ?? a.outcome, note: a.note, summary: null, sentiment: null,
+      })),
+    ]
+      .sort((x, y) => y.at.getTime() - x.at.getTime())
+      .slice(0, q.limit);
+    const more = rows.length === q.limit;
+    return { items: rows, nextBefore: more ? rows.at(-1)!.at.toISOString() : null };
+  });
 
   /** Per India day: calls, answered, talk time and the outcomes picked; plus the period's totals. */
   app.get("/api/performance/:userId/summary", anyone, async (req) => {

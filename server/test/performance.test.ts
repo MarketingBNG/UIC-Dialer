@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { setupTestApp, uniqueEmail } from "./helpers.js";
 
@@ -73,5 +73,45 @@ describe("performance page access", () => {
     expect(b.totals).toMatchObject({ calls: 2, connected: 1, talkTimeS: 60, outcomes: { Interested: 1, "No answer": 1 } });
     expect((await t.app.inject({ method: "GET", url: `/api/performance/${outsider.id}/summary`, headers: v })).statusCode).toBe(403);
     expect((await t.app.inject({ method: "GET", url: `/api/performance/${rep.user.id}/summary?from=2026-12-12&to=2026-12-10`, headers: v })).statusCode).toBe(400);
+  });
+
+  it("calls: what was discussed, newest first, with outcome, note and AI summary; paged; scoped", async () => {
+    const viewer = await mk("MANAGER");
+    const rep = await t.loginDevice(uniqueEmail("perfrep"));
+    await t.db.user.update({ where: { id: viewer.id }, data: { perfViewIds: [rep.user.id] } });
+    const v = await t.sessionFor(viewer.email);
+    const phone = `+9197${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
+    const call = await t.db.call.create({
+      data: {
+        id: randomUUID(), userId: rep.user.id, source: "LIVE", startedAt: new Date("2026-12-11T06:00:00Z"), originalSha256: createHash("sha256").update(randomBytes(8)).digest("hex"),
+        status: "TRANSCRIBED", phoneE164: phone, direction: "OUTGOING", durationS: 120, filePath: "x/y.m4a",
+      },
+    });
+    await t.db.transcript.create({ data: { callId: call.id, text: "hi", provider: "p", summary: "Wants GST filing quote", sentiment: "positive" } });
+    const linked = await t.app.inject({
+      method: "POST", url: "/v1/activities", headers: rep.headers,
+      payload: { clientId: randomUUID(), type: "CALL", phone, callId: call.id, occurredAt: "2026-12-11T06:00:30Z", outcome: "INTERESTED", note: "Send quote", name: "Ravi Shah" },
+    });
+    expect(linked.statusCode, linked.body).toBe(200);
+    const loose = await t.app.inject({
+      method: "POST", url: "/v1/activities", headers: rep.headers,
+      payload: { clientId: randomUUID(), type: "CALL", phone: "9812345670", occurredAt: "2026-12-11T09:00:00Z", outcome: "NO_ANSWER", note: "Rang out" },
+    });
+    expect(loose.statusCode).toBe(200);
+
+    const url = `/api/performance/${rep.user.id}/calls?from=2026-12-11&to=2026-12-11`;
+    const all = (await t.app.inject({ method: "GET", url, headers: v })).json();
+    expect(all.items).toHaveLength(2);
+    expect(all.items[0]).toMatchObject({ kind: "activity", outcome: "No answer", note: "Rang out", summary: null });
+    expect(all.items[1]).toMatchObject({ kind: "call", id: call.id, name: "Ravi Shah", outcome: "Interested", note: "Send quote", summary: "Wants GST filing quote", sentiment: "positive", answered: true });
+    expect(all.nextBefore).toBeNull();
+
+    const p1 = (await t.app.inject({ method: "GET", url: `${url}&limit=1`, headers: v })).json();
+    expect(p1.items.map((i: { kind: string }) => i.kind)).toEqual(["activity"]);
+    const p2 = (await t.app.inject({ method: "GET", url: `${url}&limit=1&before=${encodeURIComponent(p1.nextBefore)}`, headers: v })).json();
+    expect(p2.items.map((i: { id: string }) => i.id)).toEqual([call.id]);
+
+    const other = await t.sessionFor((await mk("ADMIN")).email);
+    expect((await t.app.inject({ method: "GET", url, headers: other })).statusCode).toBe(403);
   });
 });
