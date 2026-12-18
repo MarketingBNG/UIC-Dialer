@@ -156,10 +156,11 @@ export function Reminders() {
     }
   };
 
+  // Desktop only (md:flex): on a phone the app gives reminders, and this pop-up covered a quarter of the screen.
   return (
     <AnimatePresence>
       {show && (
-    <m.div key="reminder-banner" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={BASE} className="fixed inset-x-4 bottom-4 z-50 flex flex-wrap items-center gap-3 rounded-lg border bg-background p-3 shadow-lg sm:inset-x-auto sm:right-4 sm:max-w-[calc(100vw-2rem)] sm:flex-nowrap">
+    <m.div key="reminder-banner" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 8 }} transition={BASE} className="fixed inset-x-4 bottom-4 z-50 hidden flex-wrap items-center gap-3 rounded-lg border bg-background p-3 shadow-lg md:flex sm:inset-x-auto sm:right-4 sm:max-w-[calc(100vw-2rem)] sm:flex-nowrap">
       <BellRing className="size-5 shrink-0 text-primary" />
       <div className="min-w-0 flex-1 text-sm">
         <div className="font-medium">Get a pop-up when a follow-up is due</div>

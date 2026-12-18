@@ -106,20 +106,23 @@ export function OutcomesTab() {
                   </Button>
                 </div>
                 <OutcomeChip label={o.label} color={o.color} />
-                <span className="min-w-0 flex-1 text-sm text-muted-foreground">
+                {/* On a phone the description takes its own line below, so the buttons stay on one row. */}
+                <span className="min-w-0 flex-1 text-sm text-muted-foreground max-sm:order-last max-sm:basis-full max-sm:pl-2">
                   {OUTCOME_LABEL[o.baseOutcome]} · {RULE_LABEL[o.rule]}
                   {o.rule === "RETRY" && o.retryHours ? ` ${retryText(o.retryHours)}` : ""}
                   {o.addToDnc ? " · adds to Do not call" : ""}
                 </span>
                 {!o.active && <Badge variant="gray">Inactive</Badge>}
-                <Button variant="ghost" onClick={() => setEditing(o)} aria-label={`Edit ${o.label}`}>
+                <div className="ml-auto flex">
+                <Button variant="ghost" size="sm" onClick={() => setEditing(o)} aria-label={`Edit ${o.label}`}>
                   <Pencil aria-hidden />
                   Edit
                 </Button>
-                <Button variant="ghost" disabled={toggle.isPending} onClick={() => toggle.mutate(o)}>
+                <Button variant="ghost" size="sm" disabled={toggle.isPending} onClick={() => toggle.mutate(o)}>
                   <Power aria-hidden />
                   {o.active ? "Deactivate" : "Activate"}
                 </Button>
+                </div>
               </li>
             ))}
           </ol>

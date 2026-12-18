@@ -33,7 +33,7 @@ export function GroupCard<G extends Group>({
   const q = useGroup(group);
   return (
     <Card className="p-4 sm:p-6">
-      <h2 className="font-semibold">{title}</h2>
+      <h2 className="text-h2 font-semibold">{title}</h2>
       {intro && <p className="mt-1 text-sm text-muted-foreground">{intro}</p>}
       {q.isPending ? (
         <Spinner label={`Loading ${title.toLowerCase()}`} />
