@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { DateInput } from "@/components/ui/date-input";
+import { RankedBars, StackedBars } from "../components/Charts";
 
 type Rep = { id: string; name: string | null; email: string; active: boolean };
 type Summary = {
@@ -145,6 +146,22 @@ function SummaryCard({ repId, from, to }: { repId: string; from: string; to: str
               <Stat label="Talk time" value={formatDuration(q.data.totals.talkTimeS)} />
               <Stat label="WhatsApps" value={q.data.totals.messages} />
               <Stat label="Follow-ups done" value={q.data.totals.followUpsDone} />
+            </div>
+            <div className="mb-4 grid gap-6 lg:grid-cols-2">
+              <StackedBars
+                label="Calls per day, answered and not answered"
+                xKey="day"
+                formatX={(d) => dayLabel(d).replace(/^\w+, /, "")}
+                data={q.data.days.map((d) => ({ day: d.day, answered: d.connected, missed: d.calls - d.connected }))}
+                series={[
+                  { key: "answered", name: "Answered" },
+                  { key: "missed", name: "Not answered" },
+                ]}
+              />
+              <div>
+                <h3 className="mb-1 text-sm font-medium">Outcomes picked</h3>
+                <RankedBars label="Outcomes" data={Object.entries(q.data.totals.outcomes).map(([name, value]) => ({ name, value }))} />
+              </div>
             </div>
             <Table>
               <TableHeader>
@@ -306,6 +323,13 @@ function EmailCard({ repId, from, to }: { repId: string; from: string; to: strin
           <Stat label="Late" value={d.totals.late} />
           <Stat label="Mails sent" value={d.totals.sent} />
           <Stat label="People emailed" value={d.totals.peopleEmailed} />
+        </div>
+        <div>
+          <h3 className="mb-1 text-sm font-medium">What they did with each mail</h3>
+          <RankedBars
+            label="Mails"
+            data={(Object.keys(ACTION_LABEL) as Mail["action"][]).map((a) => ({ name: ACTION_LABEL[a], value: d.mails.filter((m) => m.action === a).length }))}
+          />
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" variant={onlyLate ? "default" : "outline"} onClick={() => setOnlyLate(!onlyLate)}>

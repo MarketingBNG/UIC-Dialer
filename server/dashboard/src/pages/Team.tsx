@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { Tip } from "@/components/ui/tooltip";
 import { DateInput } from "@/components/ui/date-input";
+import { StackedBars } from "../components/Charts";
 
 type Range = "today" | "7d" | "30d" | "custom";
 const RANGES: [Range, string][] = [
@@ -117,7 +118,7 @@ export function TeamPage() {
 
           {d.items.length > 0 && <LiveNow items={d.items} />}
           {d.daily && d.daily.length > 1 && d.daily.some((p) => p.calls > 0) && <DailyTrend days={d.daily} />}
-          {d.items.some((r) => r.calls > 0) && <CallsByRep items={d.items} />}
+          {d.items.some((r) => r.outgoing + r.incoming + r.missed > 0) && <CallsByRep items={d.items} />}
 
           {d.items.length === 0 ? (
             <Empty icon={<Users />}>No reps to show yet. Add reps on the Users page and give them a team.</Empty>
@@ -220,72 +221,40 @@ const mmss = (ms: number) => {
 /** At-a-glance chart: each rep's calls as one bar, split into outgoing / incoming / missed. Busiest first. */
 /** Calls per day: one bar per day, the answered part darker. */
 function DailyTrend({ days }: { days: NonNullable<TeamStats["daily"]> }) {
-  const max = Math.max(...days.map((p) => p.calls), 1);
   const label = (k: string) => new Date(`${k}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-  const every = Math.ceil(days.length / 8);
   return (
     <Card className="mb-4 p-4">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">Calls per day</h2>
-        <ul className="flex flex-wrap gap-3 text-xs text-muted-foreground" aria-label="Legend">
-          <li className="flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-sm bg-primary" />Answered</li>
-          <li className="flex items-center gap-1.5"><span aria-hidden className="size-2.5 rounded-sm bg-primary/30" />Not answered</li>
-        </ul>
-      </div>
-      <div className="flex h-36 items-end gap-1" role="img" aria-label={`Calls per day: ${days.map((p) => `${label(p.day)} ${p.calls}`).join(", ")}`}>
-        {days.map((p) => (
-          <Tip key={p.day} content={`${label(p.day)}: ${p.calls} calls, ${p.connected} answered`}>
-            <div className="flex h-full min-w-0 flex-1 flex-col justify-end">
-              <div className="flex flex-col justify-end overflow-hidden rounded-t-sm bg-primary/30" style={{ height: `${(100 * p.calls) / max}%` }}>
-                <div className="bg-primary" style={{ height: p.calls ? `${(100 * p.connected) / p.calls}%` : 0 }} />
-              </div>
-            </div>
-          </Tip>
-        ))}
-      </div>
-      <div className="mt-1 flex gap-1 text-[0.7rem] text-muted-foreground">
-        {days.map((p, i) => (
-          <span key={p.day} className="min-w-0 flex-1 truncate text-center">{i % every === 0 ? label(p.day) : ""}</span>
-        ))}
-      </div>
+      <h2 className="mb-2 font-semibold">Calls per day</h2>
+      <StackedBars
+        label="Calls per day, answered and not answered"
+        xKey="day"
+        formatX={label}
+        data={days.map((p) => ({ day: p.day, answered: p.connected, missed: p.calls - p.connected }))}
+        series={[
+          { key: "answered", name: "Answered" },
+          { key: "missed", name: "Not answered" },
+        ]}
+      />
     </Card>
   );
 }
 
 function CallsByRep({ items }: { items: TeamStatsRow[] }) {
   const rows = [...items].filter((r) => r.calls > 0).sort((a, b) => b.calls - a.calls).slice(0, 12);
-  const max = Math.max(...rows.map((r) => r.outgoing + r.incoming + r.missed), 1);
-  const parts = [
-    { key: "outgoing", label: "Outgoing", cls: "bg-primary" },
-    { key: "incoming", label: "Incoming", cls: "bg-call" },
-    { key: "missed", label: "Missed", cls: "bg-overdue" },
-  ] as const;
   return (
     <Card className="mb-4 p-4">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">Calls by rep</h2>
-        <ul className="flex flex-wrap gap-3 text-xs text-muted-foreground" aria-label="Legend">
-          {parts.map((p) => (
-            <li key={p.key} className="flex items-center gap-1.5">
-              <span aria-hidden className={`size-2.5 rounded-sm ${p.cls}`} />
-              {p.label}
-            </li>
-          ))}
-        </ul>
-      </div>
-      <ul className="space-y-2">
-        {rows.map((r) => (
-          <li key={r.user.id} className="grid grid-cols-[minmax(0,8rem)_1fr_2.5rem] items-center gap-3 text-sm">
-            <span className="truncate">{personName(r.user)}</span>
-            <Tip content={`${r.outgoing} out · ${r.incoming} in · ${r.missed} missed`}>
-              <div className="flex h-3 overflow-hidden rounded-full bg-muted" role="img" aria-label={`${personName(r.user)}: ${r.outgoing} outgoing, ${r.incoming} incoming, ${r.missed} missed`}>
-                {parts.map((p) => (r[p.key] > 0 ? <div key={p.key} className={p.cls} style={{ width: `${(100 * r[p.key]) / max}%` }} /> : null))}
-              </div>
-            </Tip>
-            <span className="text-right tabular-nums text-muted-foreground">{r.calls}</span>
-          </li>
-        ))}
-      </ul>
+      <h2 className="mb-2 font-semibold">Calls by rep</h2>
+      <StackedBars
+        label="Calls by rep: outgoing, incoming, missed"
+        xKey="name"
+        height={260}
+        data={rows.map((r) => ({ name: personName(r.user), outgoing: r.outgoing, incoming: r.incoming, missed: r.missed }))}
+        series={[
+          { key: "outgoing", name: "Outgoing" },
+          { key: "incoming", name: "Incoming" },
+          { key: "missed", name: "Missed" },
+        ]}
+      />
     </Card>
   );
 }

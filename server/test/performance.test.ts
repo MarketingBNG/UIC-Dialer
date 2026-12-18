@@ -191,4 +191,13 @@ describe("performance page access", () => {
     const other = await t.sessionFor((await mk("AGENT")).email);
     expect((await t.app.inject({ method: "GET", url: `/api/performance/${rep.id}/email`, headers: other })).statusCode).toBe(403);
   });
+
+  it("/api/me/days: the user's own last 7 India days for the Today chart", async () => {
+    const rep = await t.loginDevice(uniqueEmail("perfme"));
+    await t.app.inject({ method: "POST", url: "/v1/activities", headers: rep.headers, payload: { clientId: randomUUID(), type: "CALL", phone: "9811122233", occurredAt: new Date().toISOString(), outcome: "INTERESTED", durationS: 40 } });
+    const r = (await t.app.inject({ method: "GET", url: "/api/me/days", headers: await t.sessionFor(rep.user.email) })).json();
+    expect(r.days).toHaveLength(7);
+    expect(r.days.at(-1)).toMatchObject({ calls: 1, connected: 1 });
+    expect(r.days.slice(0, 6).every((d: { calls: number }) => d.calls === 0)).toBe(true);
+  });
 });

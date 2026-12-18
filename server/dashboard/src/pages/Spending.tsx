@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ErrorBox, PageHeader, Spinner } from "../ui";
+import { RankedBars, SERIES } from "../components/Charts";
 
 interface SpendLine {
   vendor: string;
@@ -120,8 +121,30 @@ export function SpendingPage() {
           </p>
         </Card>
       )}
+      {d && d.lines.length > 0 && <SpendCharts d={d} />}
       {d && d.lines.length > 0 && <WhereItWent d={d} />}
     </>
+  );
+}
+
+/** Cost by feature and by rep as bars (the tables keep the exact figures). */
+function SpendCharts({ d }: { d: SpendView }) {
+  const money = (v: number) => `$${v.toFixed(2)}`;
+  const features = d.lines.filter((l) => l.usd != null).map((l) => ({ name: FEATURE[l.feature] ?? l.feature, value: Math.round(l.usd! * 100) / 100 }));
+  const reps = (d.byRep ?? []).map((r) => ({ name: r.name, value: Math.round(r.usd * 100) / 100 }));
+  return (
+    <div className="mt-4 grid gap-4 lg:grid-cols-2">
+      <Card className="p-4">
+        <h2 className="mb-2 font-semibold">Cost by feature</h2>
+        <RankedBars label="Cost" format={money} data={features} />
+      </Card>
+      {reps.length > 0 && (
+        <Card className="p-4">
+          <h2 className="mb-2 font-semibold">Claude cost by rep (top 8)</h2>
+          <RankedBars label="Cost" color={SERIES[1]} max={8} format={money} data={reps} />
+        </Card>
+      )}
+    </div>
   );
 }
 

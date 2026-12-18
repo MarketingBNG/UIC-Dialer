@@ -6,6 +6,11 @@
 
 /* UIC design tokens (same values as the Android theme). Red (danger) only for "someone must act". */
 :root {
+  /* Charts: validated categorical palette (dataviz reference), fixed order. */
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #6a4ce2;
   --radius: 0.75rem; /* cards 12px; inputs/buttons use radius-md (8px), dialogs radius-xl (16px) */
   --background: #f8fafc;
   --foreground: #0f172a;
@@ -54,6 +59,10 @@
 }
 
 .dark {
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #9887ef;
   --background: #0b1220;
   --foreground: #e5e7eb;
   --card: #111827;

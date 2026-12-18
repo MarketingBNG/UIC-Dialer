@@ -4,7 +4,8 @@ import { requireDevice, requireSession } from "../auth/guards.js";
 import { requirePage } from "../auth/pages.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { repUserScope } from "../activity/service.js";
-import { daysBetween, meToday, rangeBounds, teamStats } from "../activity/stats.js";
+import { activityNumbers, daysBetween, meToday, rangeBounds, teamStats, type DayPoint } from "../activity/stats.js";
+import { perfRange } from "./performance.js";
 import { queueScoreBackfill } from "../jobs/queue.js";
 import { audit } from "../audit.js";
 import { getAlertSettings } from "../adminSettings/alerts.js";
@@ -72,6 +73,14 @@ export async function teamRoutes(app: FastifyInstance, deps: Deps) {
     report: (await getAlertSettings(deps.db, deps.config)).repReport.enabled ? await meReport(deps.db, currentUser(req)) : null,
   }));
   app.get("/api/me/today", anyone, async (req) => meToday(deps.db, currentUser(req)));
+  /** The signed-in user's own last 7 India days (calls, answered), for the chart on Today. */
+  app.get("/api/me/days", anyone, async (req) => {
+    const u = currentUser(req);
+    const { from, to, days } = perfRange({});
+    const daily = new Map<string, DayPoint>();
+    await activityNumbers(deps.db, [u.id], from, to, daily);
+    return { days: days.map((d) => ({ day: d, calls: daily.get(d)?.calls ?? 0, connected: daily.get(d)?.connected ?? 0 })) };
+  });
 
   app.put("/api/targets", admins, async (req) => {
     const body = BulkTargets.parse(req.body);

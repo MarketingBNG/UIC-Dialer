@@ -36,6 +36,7 @@ import { CardSkeleton, ContactStatusBadge, EmptyState, ErrorBox, FormError, Hint
 import { listErrorText, progressText, useReopenAt } from "./Lists";
 import { DayView } from "../components/DayView";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { StackedBars } from "../components/Charts";
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const dateFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "short" });
@@ -180,6 +181,7 @@ export function TodayPage() {
       <div className="space-y-6">
         <DialBox />
         <TargetsStrip />
+      <MyWeek />
         <ToggleGroup type="single" className="gap-1" aria-label="Show" value={view} onValueChange={(v) => v && setView(v as TodayView)}>
           <ToggleGroupItem value="queue" className="min-h-11 rounded-full px-4 sm:min-h-9">
             Call queue
@@ -730,6 +732,29 @@ function StatTile({ label, value, target, pct }: { label: string; value: number;
       {pct != null && (
         <Progress className="mt-1 h-1.5" value={pct} aria-label={label} indicatorClassName={pct >= 100 ? "bg-success" : undefined} />
       )}
+    </Card>
+  );
+}
+
+/** My last 7 days of calls (answered and not), under the day's numbers. Hidden until there is a call to show. */
+function MyWeek() {
+  const q = useQuery({ queryKey: ["me-days"], queryFn: () => api<{ days: { day: string; calls: number; connected: number }[] }>("/api/me/days"), staleTime: 5 * 60_000 });
+  if (!q.data || !q.data.days.some((d) => d.calls > 0)) return null;
+  const label = (k: string) => new Date(`${k}T12:00:00+05:30`).toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
+  return (
+    <Card className="p-4">
+      <h2 className="mb-1 text-sm font-medium">Your last 7 days</h2>
+      <StackedBars
+        label="Your calls in the last 7 days, answered and not answered"
+        xKey="day"
+        height={160}
+        formatX={label}
+        data={q.data.days.map((d) => ({ day: d.day, answered: d.connected, missed: d.calls - d.connected }))}
+        series={[
+          { key: "answered", name: "Answered" },
+          { key: "missed", name: "Not answered" },
+        ]}
+      />
     </Card>
   );
 }
