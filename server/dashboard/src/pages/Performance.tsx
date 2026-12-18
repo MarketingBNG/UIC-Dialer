@@ -41,6 +41,15 @@ type Delays = {
   newLeads: { id: string; name: string | null; phone: string | null; source: string | null; at: string; touchedAt: string | null; responseMin: number | null; untouched: boolean; late: boolean }[];
 };
 type PerfSettings = { leadUntouchedMin: number; replyLateHours: number };
+type Mail = { id: string; from: string; fromName: string | null; subject: string | null; at: string; action: "REPLIED" | "FORWARDED" | "DELETED" | "ARCHIVED" | "WAITING"; replyMin: number | null; waitingMin: number | null; late: boolean; unread: boolean };
+type EmailStats = {
+  connection: { connected: boolean; email: string | null; lastSyncAt: string | null; needsReconnect: boolean };
+  replyLateHours: number;
+  totals: { received: number; sent: number; peopleEmailed: number; replied: number; medianReplyMin: number | null; late: number; waiting: number };
+  days: { day: string; received: number; sent: number }[];
+  mails: Mail[];
+};
+const ACTION_LABEL: Record<Mail["action"], string> = { REPLIED: "Replied", FORWARDED: "Forwarded", DELETED: "Deleted, no reply", ARCHIVED: "Archived, no reply", WAITING: "Not replied yet" };
 
 const DAY_MS = 86_400_000;
 const repName = (r: Rep) => r.name || r.email;
@@ -95,6 +104,7 @@ export function PerformancePage() {
       {repId && (
         <>
           <DelaysCard repId={repId} from={from} to={to} />
+          <EmailCard repId={repId} from={from} to={to} />
           <SummaryCard repId={repId} from={from} to={to} />
           <CallsCard repId={repId} from={from} to={to} />
           <SettingsCard />
@@ -259,6 +269,87 @@ function DelaysCard({ repId, from, to }: { repId: string; from: string; to: stri
   );
 }
 
+function EmailCard({ repId, from, to }: { repId: string; from: string; to: string }) {
+  const q = useQuery({ queryKey: ["perf-email", repId, from, to], queryFn: () => api<EmailStats>(`/api/performance/${repId}/email${qs({ from, to })}`) });
+  const [onlyLate, setOnlyLate] = useState(false);
+  if (q.isPending) return <Spinner label="Loading email" />;
+  if (q.isError) return <ErrorBox error={q.error} onRetry={() => void q.refetch()} />;
+  const d = q.data;
+  if (!d.connection.connected) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Email</CardTitle>
+          <CardDescription>
+            {d.connection.needsReconnect
+              ? "Google stopped accepting this rep's Gmail sign-in. They see a Connect Gmail button when they open UIC Dialer."
+              : "This rep hasn't connected their Gmail yet. They see a Connect Gmail button when they open UIC Dialer."}
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    );
+  }
+  const shown = onlyLate ? d.mails.filter((m) => m.late) : d.mails;
+  return (
+    <Card className={d.totals.late ? "border-warning" : ""}>
+      <CardHeader>
+        <CardTitle>Email</CardTitle>
+        <CardDescription>
+          {d.connection.email} · updated {d.connection.lastSyncAt ? formatWhen(d.connection.lastSyncAt) : "not yet"}. Late = no reply within {d.replyLateHours} h. Newsletters and notifications are left out.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <Stat label="Mails received" value={d.totals.received} />
+          <Stat label="Replied" value={d.totals.replied} />
+          <Stat label="Usual reply time" value={d.totals.medianReplyMin == null ? "—" : minutesText(d.totals.medianReplyMin)} />
+          <Stat label="Late" value={d.totals.late} />
+          <Stat label="Mails sent" value={d.totals.sent} />
+          <Stat label="People emailed" value={d.totals.peopleEmailed} />
+        </div>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant={onlyLate ? "default" : "outline"} onClick={() => setOnlyLate(!onlyLate)}>
+            {onlyLate ? "Showing late only" : `Show late only (${d.totals.late})`}
+          </Button>
+        </div>
+        {shown.length === 0 ? (
+          <Hint>{onlyLate ? "Nothing late." : "No mail in these dates."}</Hint>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>From</TableHead>
+                <TableHead>Subject</TableHead>
+                <TableHead>Received</TableHead>
+                <TableHead className="text-right">What they did</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {shown.map((m) => (
+                <TableRow key={m.id}>
+                  <TableCell className={m.late ? "font-medium" : ""}>
+                    {m.fromName || m.from}
+                    {m.fromName && <div className="text-xs text-muted-foreground">{m.from}</div>}
+                  </TableCell>
+                  <TableCell className="max-w-72 truncate">{m.subject ?? "(no subject)"}</TableCell>
+                  <TableCell>{formatWhen(m.at)}</TableCell>
+                  <TableCell className="text-right">
+                    <Pill tone={m.late ? "danger" : m.action === "REPLIED" || m.action === "FORWARDED" ? "success" : "neutral"}>
+                      {ACTION_LABEL[m.action]}
+                      {m.replyMin != null && ` after ${minutesText(m.replyMin)}`}
+                      {m.action === "WAITING" && m.waitingMin != null && ` · ${minutesText(m.waitingMin)}`}
+                    </Pill>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function CallsCard({ repId, from, to }: { repId: string; from: string; to: string }) {
   const q = useInfiniteQuery({
     queryKey: ["perf-calls", repId, from, to],
@@ -316,16 +407,23 @@ function SettingsCard() {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["perf-settings"], queryFn: () => api<PerfSettings>("/api/performance/settings") });
   const [lead, setLead] = useState("");
+  const [reply, setReply] = useState("");
   useEffect(() => {
-    if (q.data) setLead(String(q.data.leadUntouchedMin));
+    if (q.data) {
+      setLead(String(q.data.leadUntouchedMin));
+      setReply(String(q.data.replyLateHours));
+    }
   }, [q.data]);
   const n = Number(lead);
+  const h = Number(reply);
   const ok = /^\d+$/.test(lead) && n >= 5 && n <= 1440;
+  const okReply = /^\d+$/.test(reply) && h >= 1 && h <= 168;
   const save = useMutation({
-    mutationFn: () => api<PerfSettings>("/api/performance/settings", { method: "PUT", body: { ...q.data!, leadUntouchedMin: n } }),
+    mutationFn: () => api<PerfSettings>("/api/performance/settings", { method: "PUT", body: { leadUntouchedMin: n, replyLateHours: h } }),
     onSuccess: (r) => {
       qc.setQueryData(["perf-settings"], r);
       void qc.invalidateQueries({ queryKey: ["perf-delays"] });
+      void qc.invalidateQueries({ queryKey: ["perf-email"] });
       toast.success("Saved.");
     },
   });
@@ -342,10 +440,14 @@ function SettingsCard() {
           <Label htmlFor="pf-lead">New lead not touched within (minutes)</Label>
           <Input id="pf-lead" inputMode="numeric" className="w-32" value={lead} aria-invalid={!ok} onChange={(e) => setLead(e.target.value)} />
         </div>
-        <Button disabled={!ok || n === q.data.leadUntouchedMin || save.isPending} onClick={() => save.mutate()}>
+        <div>
+          <Label htmlFor="pf-reply">Email not replied within (hours)</Label>
+          <Input id="pf-reply" inputMode="numeric" className="w-32" value={reply} aria-invalid={!okReply} onChange={(e) => setReply(e.target.value)} />
+        </div>
+        <Button disabled={!ok || !okReply || (n === q.data.leadUntouchedMin && h === q.data.replyLateHours) || save.isPending} onClick={() => save.mutate()}>
           {save.isPending ? "Saving…" : "Save"}
         </Button>
-        <Hint className="w-full">5 to 1440 minutes.</Hint>
+        <Hint className="w-full">Leads: 5 to 1440 minutes. Email: 1 to 168 hours.</Hint>
         <FormError error={save.error} />
       </CardContent>
     </Card>

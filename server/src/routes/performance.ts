@@ -188,6 +188,71 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
     return { leadUntouchedMin, followUps, newLeads };
   });
 
+  /**
+   * Email (connected Gmail, gmail/sync.ts): mails received (newsletters left out) with what the rep did with each:
+   * replied (and after how long), forwarded, archived / deleted without a reply, or still waiting; a reply later
+   * than Settings' replyLateHours, or no reply yet past it, is late. Plus mails sent and how many people.
+   */
+  app.get("/api/performance/:userId/email", anyone, async (req) => {
+    const repId = z.uuid().parse((req.params as { userId: string }).userId);
+    assertViewable(currentUser(req), repId);
+    const { from, to, days } = perfRange(RangeQuery.parse(req.query));
+    const now = new Date();
+    const [{ replyLateHours }, conn] = await Promise.all([getPerfSettings(deps.db), deps.db.gmailConnection.findUnique({ where: { userId: repId } })]);
+    const connection = { connected: !!conn && !conn.failedAt, email: conn?.email ?? null, lastSyncAt: conn?.lastSyncAt ?? null, needsReconnect: !!conn?.failedAt };
+    const [inbound, sent] = await Promise.all([
+      deps.db.emailMessage.findMany({
+        where: { userId: repId, direction: "IN", bulk: false, sentAt: { gte: from, lt: to } },
+        orderBy: { sentAt: "desc" },
+        take: 500,
+        select: { id: true, threadId: true, fromAddr: true, fromName: true, subject: true, sentAt: true, labels: true },
+      }),
+      deps.db.emailMessage.findMany({ where: { userId: repId, direction: "OUT", sentAt: { gte: from, lt: to } }, select: { toAddrs: true, sentAt: true } }),
+    ]);
+    // The rep's mails in those threads from the first inbound on (a reply can fall after the period ends).
+    const outs = inbound.length
+      ? await deps.db.emailMessage.findMany({
+          where: { userId: repId, direction: "OUT", threadId: { in: [...new Set(inbound.map((m) => m.threadId))] }, sentAt: { gte: from } },
+          orderBy: { sentAt: "asc" },
+          select: { threadId: true, sentAt: true, subject: true },
+        })
+      : [];
+    const lateMin = replyLateHours * 60;
+    const mins = (a: Date, b: Date) => Math.max(0, Math.round((b.getTime() - a.getTime()) / 60_000));
+    const mails = inbound.map((m) => {
+      const out = outs.find((o) => o.threadId === m.threadId && o.sentAt > m.sentAt);
+      const forwarded = !!out && /^\s*(fwd?|fw)\s*:/i.test(out.subject ?? "");
+      let action: "REPLIED" | "FORWARDED" | "DELETED" | "ARCHIVED" | "WAITING";
+      if (out) action = forwarded ? "FORWARDED" : "REPLIED";
+      else if (m.labels.includes("TRASH")) action = "DELETED";
+      else if (!m.labels.includes("INBOX")) action = "ARCHIVED";
+      else action = "WAITING";
+      const replyMin = out ? mins(m.sentAt, out.sentAt) : null;
+      const late = out ? replyMin! > lateMin : action === "WAITING" && mins(m.sentAt, now) > lateMin;
+      return { id: m.id, from: m.fromAddr, fromName: m.fromName, subject: m.subject, at: m.sentAt, action, replyMin, waitingMin: out ? null : mins(m.sentAt, now), late, unread: m.labels.includes("UNREAD") };
+    });
+    const replied = mails.filter((m) => m.replyMin != null).map((m) => m.replyMin!).sort((a, b) => a - b);
+    const people = new Set(sent.flatMap((s) => s.toAddrs).filter((a) => a !== conn?.email));
+    const perDay = new Map(days.map((d) => [d, { day: d, received: 0, sent: 0 }]));
+    for (const m of inbound) perDay.get(istKey(m.sentAt))!.received++;
+    for (const s of sent) perDay.get(istKey(s.sentAt))!.sent++;
+    return {
+      connection,
+      replyLateHours,
+      totals: {
+        received: inbound.length,
+        sent: sent.length,
+        peopleEmailed: people.size,
+        replied: replied.length,
+        medianReplyMin: replied.length ? replied[Math.floor((replied.length - 1) / 2)]! : null,
+        late: mails.filter((m) => m.late).length,
+        waiting: mails.filter((m) => m.action === "WAITING").length,
+      },
+      days: [...perDay.values()],
+      mails,
+    };
+  });
+
   /** Per India day: calls, answered, talk time and the outcomes picked; plus the period's totals. */
   app.get("/api/performance/:userId/summary", anyone, async (req) => {
     const repId = z.uuid().parse((req.params as { userId: string }).userId);

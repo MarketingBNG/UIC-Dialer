@@ -161,4 +161,54 @@ describe("performance page access", () => {
       await t.db.setting.updateMany({ where: { id: 1 }, data: { performance: null as never } });
     }
   });
+
+  it("email: what was done with each mail, reply time, late ones flagged; newsletters left out", async () => {
+    const viewer = await mk("MANAGER");
+    const repEmail = uniqueEmail("perfmail");
+    const rep = await t.db.user.create({ data: { email: repEmail, role: "AGENT" } });
+    await t.db.user.update({ where: { id: viewer.id }, data: { perfViewIds: [rep.id] } });
+    const v = await t.sessionFor(viewer.email);
+    await t.db.gmailConnection.create({ data: { userId: rep.id, email: repEmail, refreshTokenEnc: "x", lastSyncAt: new Date() } });
+    const now = Date.now();
+    let n = 0;
+    const msg = (dir: "IN" | "OUT", thread: string, hoursAgo: number, o: { labels?: string[]; subject?: string; bulk?: boolean; to?: string[]; from?: string } = {}) =>
+      t.db.emailMessage.create({
+        data: {
+          userId: rep.id, gmailId: `g${++n}`, threadId: thread, direction: dir, fromAddr: o.from ?? (dir === "IN" ? `c${n}@client.com` : repEmail),
+          fromName: dir === "IN" ? `Client ${thread}` : null, toAddrs: o.to ?? [], subject: o.subject ?? `About ${thread}`,
+          sentAt: new Date(now - hoursAgo * 3600_000), labels: o.labels ?? (dir === "IN" ? ["INBOX"] : ["SENT"]), bulk: o.bulk ?? false,
+        },
+      });
+    await msg("IN", "A", 10);
+    await msg("OUT", "A", 9, { to: ["c1@client.com"] });
+    await msg("IN", "B", 30);
+    await msg("OUT", "B", 20, { to: ["b@client.com", "c1@client.com"] });
+    await msg("IN", "C", 6);
+    await msg("IN", "D", 1);
+    await msg("IN", "E", 5, { labels: [] });
+    await msg("IN", "F", 8, { labels: ["TRASH"] });
+    await msg("IN", "G", 3, { bulk: true });
+    await msg("IN", "H", 7);
+    await msg("OUT", "H", 6.5, { subject: "Fwd: About H", to: ["boss@usaindiacfo.com"] });
+
+    const today = new Date(now + 330 * 60_000).toISOString().slice(0, 10);
+    const from = new Date(now + 330 * 60_000 - 3 * 86400_000).toISOString().slice(0, 10);
+    const res = await t.app.inject({ method: "GET", url: `/api/performance/${rep.id}/email?from=${from}&to=${today}`, headers: v });
+    expect(res.statusCode, res.body).toBe(200);
+    const b = res.json();
+    expect(b.connection).toMatchObject({ connected: true, email: repEmail });
+    const by = Object.fromEntries(b.mails.map((m: { fromName: string }) => [m.fromName.replace("Client ", ""), m]));
+    expect(Object.keys(by).sort()).toEqual(["A", "B", "C", "D", "E", "F", "H"]); // G (newsletter) left out
+    expect(by.A).toMatchObject({ action: "REPLIED", replyMin: 60, late: false });
+    expect(by.B).toMatchObject({ action: "REPLIED", replyMin: 600, late: true });
+    expect(by.C).toMatchObject({ action: "WAITING", late: true });
+    expect(by.D).toMatchObject({ action: "WAITING", late: false });
+    expect(by.E).toMatchObject({ action: "ARCHIVED", late: false });
+    expect(by.F).toMatchObject({ action: "DELETED", late: false });
+    expect(by.H).toMatchObject({ action: "FORWARDED", replyMin: 30 });
+    expect(b.totals).toMatchObject({ received: 7, sent: 3, peopleEmailed: 3, replied: 3, medianReplyMin: 60, late: 2, waiting: 2 });
+
+    const other = await t.sessionFor((await mk("ADMIN")).email);
+    expect((await t.app.inject({ method: "GET", url: `/api/performance/${rep.id}/email`, headers: other })).statusCode).toBe(403);
+  });
 });
