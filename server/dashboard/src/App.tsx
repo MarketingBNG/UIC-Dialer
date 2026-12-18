@@ -95,7 +95,7 @@ function navItems(me: Me) {
     { to: "/calls", label: "Calls" },
     { to: "/lists", label: "Call lists" },
   ];
-  // Only for users an admin gave reps to watch (Users > Edit), whatever their role.
+  // Everyone: members see themselves, managers their department, admins everyone (plus any extra people from Users > Edit).
   if (me.perfViewer) items.push({ to: "/performance", label: "Performance" });
   if (isManager(me.role)) items.push({ to: "/admin", label: "Admin", also: ADMIN_PATHS });
   return items;

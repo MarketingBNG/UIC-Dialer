@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireSession } from "../auth/guards.js";
+import type { Prisma, User } from "../generated/prisma/client.js";
+import { repUserScope } from "../activity/service.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { audit } from "../audit.js";
 import { loadGroup, saveGroup } from "../adminSettings/index.js";
@@ -47,10 +49,13 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
   const admins = { preHandler: requireSession(deps, ["ADMIN"]) };
 
   /** The reps the signed-in user may see on the Performance page; 403 when none. */
-  const viewable = async (req: FastifyRequest) => {
-    const ids = currentUser(req).perfViewIds ?? [];
-    if (!ids.length) throw new HttpError(403, "You don't have access to the Performance page");
-    return deps.db.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, email: true, active: true }, orderBy: { name: "asc" } });
+  const viewable = async (req: FastifyRequest) =>
+    deps.db.user.findMany({ where: perfScope(currentUser(req)), select: { id: true, name: true, email: true, active: true }, orderBy: { name: "asc" } });
+  /** 403 unless the signed-in user may see this rep here. */
+  const assertViewable = async (viewer: User, repId: string) => {
+    if (!(await deps.db.user.findFirst({ where: { AND: [{ id: repId }, perfScope(viewer)] }, select: { id: true } }))) {
+      throw new HttpError(403, "Not one of your reps on the Performance page");
+    }
   };
 
   app.put("/api/users/:id/performance-view", admins, async (req) => {
@@ -72,7 +77,7 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
    */
   app.get("/api/performance/:userId/calls", anyone, async (req) => {
     const repId = z.uuid().parse((req.params as { userId: string }).userId);
-    assertViewable(currentUser(req), repId);
+    await assertViewable(currentUser(req), repId);
     const q = CallsQuery.parse(req.query);
     const { from, to } = perfRange(q);
     const end = q.before && new Date(q.before) < to ? new Date(q.before) : to;
@@ -120,12 +125,12 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
     return { items: rows, nextBefore: more ? rows.at(-1)!.at.toISOString() : null };
   });
 
-  app.get("/api/performance/settings", anyone, async (req) => {
-    await viewable(req);
+  app.get("/api/performance/settings", anyone, async () => {
     return getPerfSettings(deps.db);
   });
   app.put("/api/performance/settings", anyone, async (req) => {
-    await viewable(req);
+    const u = currentUser(req);
+    if (u.role !== "ADMIN" && !(u.perfViewIds ?? []).length) throw new HttpError(403, "Only admins and Performance viewers change these limits");
     const body = PerfSettings.parse(req.body);
     await saveGroup(deps.db, "performance", body);
     await audit(deps, req, "SETTINGS_CHANGE", { performance: body });
@@ -139,7 +144,7 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
    */
   app.get("/api/performance/:userId/delays", anyone, async (req) => {
     const repId = z.uuid().parse((req.params as { userId: string }).userId);
-    assertViewable(currentUser(req), repId);
+    await assertViewable(currentUser(req), repId);
     const { from, to } = perfRange(RangeQuery.parse(req.query));
     const now = new Date();
     const { leadUntouchedMin } = await getPerfSettings(deps.db);
@@ -195,7 +200,7 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
    */
   app.get("/api/performance/:userId/email", anyone, async (req) => {
     const repId = z.uuid().parse((req.params as { userId: string }).userId);
-    assertViewable(currentUser(req), repId);
+    await assertViewable(currentUser(req), repId);
     const { from, to, days } = perfRange(RangeQuery.parse(req.query));
     const now = new Date();
     const [{ replyLateHours }, conn] = await Promise.all([getPerfSettings(deps.db), deps.db.gmailConnection.findUnique({ where: { userId: repId } })]);
@@ -256,7 +261,7 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
   /** Per India day: calls, answered, talk time and the outcomes picked; plus the period's totals. */
   app.get("/api/performance/:userId/summary", anyone, async (req) => {
     const repId = z.uuid().parse((req.params as { userId: string }).userId);
-    assertViewable(currentUser(req), repId);
+    await assertViewable(currentUser(req), repId);
     const { from, to, days } = perfRange(RangeQuery.parse(req.query));
     const daily = new Map<string, DayPoint>();
     const [nums, done, acts] = await Promise.all([
@@ -287,7 +292,11 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
   });
 }
 
-/** For other routes of this page: the rep ids this viewer may see (403 when none or not allowed). */
-export function assertViewable(viewer: { perfViewIds?: string[] | null }, repId: string) {
-  if (!(viewer.perfViewIds ?? []).includes(repId)) throw new HttpError(403, "Not one of your reps on the Performance page");
+/**
+ * Who a user sees on the Performance page: the same people as elsewhere (admins everyone, managers their
+ * department, members themselves; active users only), plus anyone an admin gave them in Users > Edit.
+ */
+export function perfScope(viewer: User): Prisma.UserWhereInput {
+  const extra = viewer.perfViewIds ?? [];
+  return { OR: [{ AND: [repUserScope(viewer), { active: true }] }, ...(extra.length ? [{ id: { in: extra } }] : [])] };
 }

@@ -295,12 +295,12 @@ function EditUserDialog({ user, isSelf, onClose }: { user: User; isSelf: boolean
           </Hint>
         </div>
         <UserMultiSelect
-          label="Performance page: reps this user can see (none = no access)"
+          label="Performance page: extra people this user can see"
           users={(all.data ?? []).filter((u) => u.id !== user.id && (u.active || perf.includes(u.id)))}
           value={perf}
           onChange={setPerf}
         />
-        <Hint>Only users given reps here can open Performance, admins included.</Hint>
+        <Hint>Everyone already sees their own Performance; managers see their department, admins everyone. Tick people outside that here.</Hint>
         <FormError error={save.error} />
       </form>
         <DialogFooter>

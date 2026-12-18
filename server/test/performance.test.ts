@@ -14,41 +14,34 @@ afterAll(async () => {
 const mk = (role: "ADMIN" | "MANAGER" | "AGENT", name?: string) => t.db.user.create({ data: { email: uniqueEmail("perf"), role, name: name ?? null } });
 
 describe("performance page access", () => {
-  it("only users given reps get in, and only to those reps; other admins don't", async () => {
+  it("everyone sees by role (member: self, manager: department, admin: all) plus extra people an admin adds", async () => {
+    const team = `PerfT${randomUUID().slice(0, 6)}`;
     const admin = await mk("ADMIN");
-    const viewer = await mk("MANAGER", "Amit");
-    const r1 = await mk("AGENT", "Narpat");
-    const r2 = await mk("AGENT", "Devesh");
+    const viewer = await t.db.user.create({ data: { email: uniqueEmail("perf"), role: "MANAGER", name: "Amit", team } });
+    const r1 = await t.db.user.create({ data: { email: uniqueEmail("perf"), role: "AGENT", name: "Narpat", team } });
+    const r2 = await mk("AGENT", "Devesh"); // another department
     const other = await mk("AGENT", "Other");
+    const ids = async (email: string) =>
+      (await t.app.inject({ method: "GET", url: "/api/performance/reps", headers: await t.sessionFor(email) })).json().items.map((u: { id: string }) => u.id);
+
+    expect((await t.app.inject({ method: "GET", url: "/api/me", headers: await t.sessionFor(r1.email) })).json().perfViewer).toBe(true);
+    expect(await ids(r1.email)).toEqual([r1.id]);
+    expect((await ids(viewer.email)).sort()).toEqual([viewer.id, r1.id].sort());
+    expect(await ids(admin.email)).toEqual(expect.arrayContaining([admin.id, viewer.id, r1.id, r2.id, other.id]));
+    // A member can't open someone else.
+    expect((await t.app.inject({ method: "GET", url: `/api/performance/${r2.id}/summary`, headers: await t.sessionFor(r1.email) })).statusCode).toBe(403);
+
+    // Only an admin adds extra people; they show up next to the department.
+    const put = (h: Record<string, string>, list: string[]) =>
+      t.app.inject({ method: "PUT", url: `/api/users/${viewer.id}/performance-view`, headers: h, payload: { userIds: list } });
     const a = await t.sessionFor(admin.email);
-    const v = await t.sessionFor(viewer.email);
-
-    // Nobody is a viewer yet: even an admin gets 403.
-    expect((await t.app.inject({ method: "GET", url: "/api/performance/reps", headers: a })).statusCode).toBe(403);
-    expect((await t.app.inject({ method: "GET", url: "/api/me", headers: v })).json().perfViewer).toBe(false);
-
-    // Only an admin can give access.
-    const put = (h: Record<string, string>, ids: string[]) =>
-      t.app.inject({ method: "PUT", url: `/api/users/${viewer.id}/performance-view`, headers: h, payload: { userIds: ids } });
-    expect((await put(v, [r1.id])).statusCode).toBe(403);
-    expect((await put(a, [r1.id, "00000000-0000-7000-8000-000000000000"])).statusCode).toBe(400);
-    const ok = await put(a, [r1.id, r2.id, r1.id]);
-    expect(ok.statusCode, ok.body).toBe(200);
-    expect(ok.json().perfViewIds.sort()).toEqual([r1.id, r2.id].sort());
-
-    const v2 = await t.sessionFor(viewer.email);
-    expect((await t.app.inject({ method: "GET", url: "/api/me", headers: v2 })).json().perfViewer).toBe(true);
-    const reps = await t.app.inject({ method: "GET", url: "/api/performance/reps", headers: v2 });
-    expect(reps.statusCode).toBe(200);
-    expect(reps.json().items.map((u: { id: string }) => u.id).sort()).toEqual([r1.id, r2.id].sort());
-    expect(reps.json().items.map((u: { id: string }) => u.id)).not.toContain(other.id);
-    // The admin who granted it still has no access themselves.
-    expect((await t.app.inject({ method: "GET", url: "/api/performance/reps", headers: a })).statusCode).toBe(403);
-
-    // Taking it away closes the page.
+    expect((await put(await t.sessionFor(viewer.email), [r2.id])).statusCode).toBe(403);
+    expect((await put(a, [r2.id, "00000000-0000-7000-8000-000000000000"])).statusCode).toBe(400);
+    expect((await put(a, [r2.id, r2.id])).json().perfViewIds).toEqual([r2.id]);
+    expect((await ids(viewer.email)).sort()).toEqual([viewer.id, r1.id, r2.id].sort());
+    expect(await ids(viewer.email)).not.toContain(other.id);
     expect((await put(a, [])).statusCode).toBe(200);
-    const v3 = await t.sessionFor(viewer.email);
-    expect((await t.app.inject({ method: "GET", url: "/api/performance/reps", headers: v3 })).statusCode).toBe(403);
+    expect(await ids(viewer.email)).not.toContain(r2.id);
   });
 
   it("summary: calls and outcomes per India day (a 00:15 call lands on its own day); other reps are 403", async () => {
@@ -111,7 +104,7 @@ describe("performance page access", () => {
     const p2 = (await t.app.inject({ method: "GET", url: `${url}&limit=1&before=${encodeURIComponent(p1.nextBefore)}`, headers: v })).json();
     expect(p2.items.map((i: { id: string }) => i.id)).toEqual([call.id]);
 
-    const other = await t.sessionFor((await mk("ADMIN")).email);
+    const other = await t.sessionFor((await mk("AGENT")).email);
     expect((await t.app.inject({ method: "GET", url, headers: other })).statusCode).toBe(403);
   });
 
@@ -149,8 +142,8 @@ describe("performance page access", () => {
     expect(byName["Called Chetan"]).toMatchObject({ untouched: false, late: false, responseMin: 10 });
     expect(byName["Fresh Farah"]).toMatchObject({ untouched: true, late: false });
 
-    // A viewer lowers the threshold: the fresh lead is now late too. Non-viewers can't change it.
-    const admin = await t.sessionFor((await mk("ADMIN")).email);
+    // A viewer lowers the threshold: the fresh lead is now late too. A member can't change it.
+    const admin = await t.sessionFor((await mk("AGENT")).email);
     expect((await t.app.inject({ method: "PUT", url: "/api/performance/settings", headers: admin, payload: { leadUntouchedMin: 5, replyLateHours: 4 } })).statusCode).toBe(403);
     const put = await t.app.inject({ method: "PUT", url: "/api/performance/settings", headers: v, payload: { leadUntouchedMin: 5, replyLateHours: 4 } });
     expect(put.statusCode, put.body).toBe(200);
@@ -208,7 +201,7 @@ describe("performance page access", () => {
     expect(by.H).toMatchObject({ action: "FORWARDED", replyMin: 30 });
     expect(b.totals).toMatchObject({ received: 7, sent: 3, peopleEmailed: 3, replied: 3, medianReplyMin: 60, late: 2, waiting: 2 });
 
-    const other = await t.sessionFor((await mk("ADMIN")).email);
+    const other = await t.sessionFor((await mk("AGENT")).email);
     expect((await t.app.inject({ method: "GET", url: `/api/performance/${rep.id}/email`, headers: other })).statusCode).toBe(403);
   });
 });
