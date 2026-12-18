@@ -147,6 +147,7 @@ model User {
   leadsAssigned    LeadEvent[]
   salesOsCallbackMarks SalesOsCallbackMark[]
   zohoConnection   ZohoConnection?
+  gmailConnection  GmailConnection?
 
   @@index([managerId])
   @@map("users")
@@ -994,4 +995,22 @@ model ZohoConnection {
   lastError       String?   @map("last_error")
 
   @@map("zoho_connections")
+}
+
+// Each watched rep's own Gmail sign-in (gmail/auth.ts): metadata scope only, refresh token encrypted.
+model GmailConnection {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  userId          String    @unique @map("user_id") @db.Uuid
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email           String
+  refreshTokenEnc String    @map("refresh_token_enc")
+  connectedAt     DateTime  @default(now()) @map("connected_at")
+  // Gmail history id the last sync reached; null = first sync not done yet.
+  historyId       String?   @map("history_id")
+  lastSyncAt      DateTime? @map("last_sync_at")
+  // Google refused the token: the rep must connect again.
+  failedAt        DateTime? @map("failed_at")
+  lastError       String?   @map("last_error")
+
+  @@map("gmail_connections")
 }

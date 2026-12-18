@@ -22,6 +22,7 @@ import { getCrmSettings } from "./adminSettings/crm.js";
 import { CrmLoop, crmFromConfig, startCrmLoop, startFieldsBackfill } from "./crm/sync.js";
 import { ZohoClient } from "./crm/zoho.js";
 import { RepZoho } from "./crm/repZoho.js";
+import { GmailAuth } from "./gmail/auth.js";
 import { SalesOsLoop } from "./salesos/sync.js";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -84,6 +85,10 @@ const deps: Deps = {
   crm,
   crmLoop,
   repZoho,
+  // Performance page email: the same Google web client as the dashboard sign-in.
+  gmailAuth: config.GOOGLE_WEB_CLIENT_SECRET
+    ? new GmailAuth(db, { clientId: config.GOOGLE_WEB_CLIENT_ID, clientSecret: config.GOOGLE_WEB_CLIENT_SECRET, secret: config.SESSION_SECRET })
+    : undefined,
 };
 deps.salesOs = new SalesOsLoop(deps, {
   onError: (err) => logWarn(`Sales OS sync: ${err instanceof Error ? err.message : String(err)}`),

@@ -46,6 +46,7 @@ import { SignInPage } from "./pages/SignIn";
 import { TodayPage } from "./pages/Today";
 import { UsersPage } from "./pages/Users";
 import { PerformancePage } from "./pages/Performance";
+import { GmailConnectBanner } from "./components/GmailConnect";
 import { ErrorBox, Spinner } from "./ui";
 import { LiveUpdates } from "./components/LiveUpdates";
 
@@ -171,6 +172,7 @@ function Shell({ me }: { me: Me }) {
         <div id="main" className="mx-auto w-full max-w-6xl px-4 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] md:px-8">
         {isManager(me.role) && <FirefliesBanner />}
         <ZohoConnectBanner />
+        <GmailConnectBanner />
         <PageFade pathname={pathname}>
         <Routes>
           <Route path="/" element={<Navigate to="/today" replace />} />

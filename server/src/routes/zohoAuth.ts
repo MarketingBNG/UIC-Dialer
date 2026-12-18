@@ -191,7 +191,7 @@ export async function zohoAuthRoutes(app: FastifyInstance, deps: Deps) {
   });
 }
 
-function resultPage(title: string, text: string, ok: boolean, back?: string): string {
+export function resultPage(title: string, text: string, ok: boolean, back?: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${escapeHtml(title)} · UIC Dialer</title>
 <style>
