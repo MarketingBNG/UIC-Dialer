@@ -420,6 +420,8 @@ model Setting {
   data         Json?
   // Settings > Sales OS (see src/adminSettings/salesOs.ts).
   salesOs      Json?    @map("sales_os")
+  // Performance page thresholds (routes/performance.ts).
+  performance  Json?
   updatedAt    DateTime @updatedAt @map("updated_at")
 
   @@map("settings")

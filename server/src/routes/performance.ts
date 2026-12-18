@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireSession } from "../auth/guards.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { audit } from "../audit.js";
+import { loadGroup, saveGroup } from "../adminSettings/index.js";
 import { activityNumbers, callAnswered, followUpsDone, istKey, type DayPoint } from "../activity/stats.js";
 
 const PerfView = z.object({ userIds: z.array(z.uuid()).max(200) });
@@ -10,6 +11,17 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 /** India days, both ends included (default: the last 7 days up to today). */
 const RangeQuery = z.object({ from: day.optional(), to: day.optional() });
 const DAY_MS = 86_400_000;
+
+/** Thresholds for what counts as late on this page; its viewers set them there. */
+export const PerfSettings = z.object({
+  // A new lead not called / messaged within this many minutes is flagged.
+  leadUntouchedMin: z.number().int().min(5).max(1440),
+  // An email not replied to within this many hours is flagged (email section).
+  replyLateHours: z.number().int().min(1).max(168),
+});
+export type PerfSettings = z.infer<typeof PerfSettings>;
+export const defaultsPerf: PerfSettings = { leadUntouchedMin: 30, replyLateHours: 4 };
+export const getPerfSettings = (db: Deps["db"]) => loadGroup(db, "performance", PerfSettings.shape, defaultsPerf);
 const CallsQuery = RangeQuery.extend({ before: z.iso.datetime({ offset: true }).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
 const istStart = (d: string) => new Date(`${d}T00:00:00+05:30`);
 
@@ -106,6 +118,74 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
       .slice(0, q.limit);
     const more = rows.length === q.limit;
     return { items: rows, nextBefore: more ? rows.at(-1)!.at.toISOString() : null };
+  });
+
+  app.get("/api/performance/settings", anyone, async (req) => {
+    await viewable(req);
+    return getPerfSettings(deps.db);
+  });
+  app.put("/api/performance/settings", anyone, async (req) => {
+    await viewable(req);
+    const body = PerfSettings.parse(req.body);
+    await saveGroup(deps.db, "performance", body);
+    await audit(deps, req, "SETTINGS_CHANGE", { performance: body });
+    return body;
+  });
+
+  /**
+   * Delays, as of now: follow-ups past due (contacts the rep owns, and open follow-up tasks), most late first; and
+   * the new leads given to the rep in the period with how long until their first call / message (none yet = still
+   * untouched), flagged once over Settings' leadUntouchedMin.
+   */
+  app.get("/api/performance/:userId/delays", anyone, async (req) => {
+    const repId = z.uuid().parse((req.params as { userId: string }).userId);
+    assertViewable(currentUser(req), repId);
+    const { from, to } = perfRange(RangeQuery.parse(req.query));
+    const now = new Date();
+    const { leadUntouchedMin } = await getPerfSettings(deps.db);
+    const [contacts, tasks, leads] = await Promise.all([
+      deps.db.contact.findMany({
+        where: { ownerId: repId, nextFollowUpAt: { lt: now } },
+        orderBy: { nextFollowUpAt: "asc" },
+        take: 200,
+        select: { id: true, name: true, phoneE164: true, nextFollowUpAt: true },
+      }),
+      deps.db.followUpTask.findMany({
+        where: { userId: repId, state: "OPEN", dueAt: { lt: now } },
+        orderBy: { dueAt: "asc" },
+        take: 200,
+        select: { id: true, kind: true, phoneE164: true, callerName: true, dueAt: true, contact: { select: { name: true } } },
+      }),
+      deps.db.$queryRaw<{ id: string; created_at: Date; start: Date; phone: string | null; name: string | null; source: string | null; touched: Date | null }[]>`
+        SELECT le."id", le."created_at", coalesce(le."assigned_at", le."created_at") AS "start", c."phone_e164" AS "phone", c."name",
+               coalesce(ls."name", le."payload"->>'source') AS "source",
+               (SELECT min(t) FROM (
+                  SELECT min(a."occurred_at") AS t FROM "activities" a
+                   WHERE a."contact_id" = le."contact_id" AND a."user_id" = ${repId}::uuid AND a."type" IN ('CALL','WHATSAPP')
+                     AND a."occurred_at" >= coalesce(le."assigned_at", le."created_at")
+                  UNION ALL
+                  SELECT min(k."started_at") FROM "calls" k
+                   WHERE k."phone_e164" = c."phone_e164" AND k."user_id" = ${repId}::uuid AND k."direction" = 'OUTGOING'
+                     AND k."started_at" >= coalesce(le."assigned_at", le."created_at")) x) AS "touched"
+          FROM "lead_events" le
+          LEFT JOIN "contacts" c ON c."id" = le."contact_id"
+          LEFT JOIN "lead_sources" ls ON ls."id" = le."source_id"
+         WHERE le."assigned_to_id" = ${repId}::uuid AND le."status" IN ('ASSIGNED','EXISTING_OWNER')
+           AND le."created_at" >= ${from} AND le."created_at" < ${to}
+         ORDER BY le."created_at" DESC
+         LIMIT 500`,
+    ]);
+    const mins = (a: Date, b: Date) => Math.max(0, Math.round((b.getTime() - a.getTime()) / 60_000));
+    const followUps = [
+      ...contacts.map((c) => ({ kind: "FOLLOW_UP", contactId: c.id, name: c.name, phone: c.phoneE164, dueAt: c.nextFollowUpAt!, lateMin: mins(c.nextFollowUpAt!, now) })),
+      ...tasks.map((k) => ({ kind: k.kind, contactId: null, name: k.contact?.name ?? k.callerName, phone: k.phoneE164, dueAt: k.dueAt, lateMin: mins(k.dueAt, now) })),
+    ].sort((a, b) => b.lateMin - a.lateMin);
+    const newLeads = leads.map((l) => {
+      const responseMin = l.touched ? mins(l.start, l.touched) : null;
+      const waitedMin = responseMin ?? mins(l.start, now);
+      return { id: l.id, name: l.name, phone: l.phone, source: l.source, at: l.start, touchedAt: l.touched, responseMin, untouched: !l.touched, late: waitedMin > leadUntouchedMin };
+    });
+    return { leadUntouchedMin, followUps, newLeads };
   });
 
   /** Per India day: calls, answered, talk time and the outcomes picked; plus the period's totals. */

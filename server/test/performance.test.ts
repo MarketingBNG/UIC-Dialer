@@ -114,4 +114,51 @@ describe("performance page access", () => {
     const other = await t.sessionFor((await mk("ADMIN")).email);
     expect((await t.app.inject({ method: "GET", url, headers: other })).statusCode).toBe(403);
   });
+
+  it("delays: late follow-ups (most late first) and new leads untouched past the threshold; viewers set it", async () => {
+    const viewer = await mk("MANAGER");
+    const rep = await t.loginDevice(uniqueEmail("perfrep"));
+    await t.db.user.update({ where: { id: viewer.id }, data: { perfViewIds: [rep.user.id] } });
+    const v = await t.sessionFor(viewer.email);
+    const now = Date.now();
+    const ph = () => `+9196${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
+    const late = await t.db.contact.create({ data: { phoneE164: ph(), name: "Late Lata", ownerId: rep.user.id, nextFollowUpAt: new Date(now - 2 * 3600_000) } });
+    await t.db.followUpTask.create({ data: { clientId: `missed:${randomUUID()}`, userId: rep.user.id, phoneE164: ph(), callerName: "Missed Mohan", occurredAt: new Date(now - 3600_000), dueAt: new Date(now - 3600_000) } });
+    const lead = async (name: string, agoMin: number) => {
+      const c = await t.db.contact.create({ data: { phoneE164: ph(), name, ownerId: rep.user.id } });
+      await t.db.leadEvent.create({ data: { contactId: c.id, assignedToId: rep.user.id, status: "ASSIGNED", payload: { source: "manual" }, createdAt: new Date(now - agoMin * 60_000) } });
+      return c;
+    };
+    await lead("Untouched Uma", 120);
+    const called = await lead("Called Chetan", 120);
+    await lead("Fresh Farah", 10);
+    const touch = await t.app.inject({
+      method: "POST", url: "/v1/activities", headers: rep.headers,
+      payload: { clientId: randomUUID(), type: "CALL", phone: called.phoneE164, occurredAt: new Date(now - 110 * 60_000).toISOString(), outcome: "INTERESTED", durationS: 30 },
+    });
+    expect(touch.statusCode).toBe(200);
+
+    const get = async () => (await t.app.inject({ method: "GET", url: `/api/performance/${rep.user.id}/delays`, headers: v })).json();
+    const d = await get();
+    expect(d.leadUntouchedMin).toBe(30);
+    expect(d.followUps.map((f: { name: string }) => f.name)).toEqual(["Late Lata", "Missed Mohan"]);
+    expect(d.followUps[0]).toMatchObject({ kind: "FOLLOW_UP", contactId: late.id });
+    expect(d.followUps[0].lateMin).toBeGreaterThanOrEqual(119);
+    const byName = Object.fromEntries(d.newLeads.map((l: { name: string }) => [l.name, l]));
+    expect(byName["Untouched Uma"]).toMatchObject({ untouched: true, late: true, responseMin: null });
+    expect(byName["Called Chetan"]).toMatchObject({ untouched: false, late: false, responseMin: 10 });
+    expect(byName["Fresh Farah"]).toMatchObject({ untouched: true, late: false });
+
+    // A viewer lowers the threshold: the fresh lead is now late too. Non-viewers can't change it.
+    const admin = await t.sessionFor((await mk("ADMIN")).email);
+    expect((await t.app.inject({ method: "PUT", url: "/api/performance/settings", headers: admin, payload: { leadUntouchedMin: 5, replyLateHours: 4 } })).statusCode).toBe(403);
+    const put = await t.app.inject({ method: "PUT", url: "/api/performance/settings", headers: v, payload: { leadUntouchedMin: 5, replyLateHours: 4 } });
+    expect(put.statusCode, put.body).toBe(200);
+    try {
+      const d2 = await get();
+      expect(d2.newLeads.find((l: { name: string }) => l.name === "Fresh Farah")).toMatchObject({ late: true });
+    } finally {
+      await t.db.setting.updateMany({ where: { id: 1 }, data: { performance: null as never } });
+    }
+  });
 });
