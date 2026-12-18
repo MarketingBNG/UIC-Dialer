@@ -148,6 +148,7 @@ model User {
   salesOsCallbackMarks SalesOsCallbackMark[]
   zohoConnection   ZohoConnection?
   gmailConnection  GmailConnection?
+  emailMessages    EmailMessage[]
 
   @@index([managerId])
   @@map("users")
@@ -1013,4 +1014,29 @@ model GmailConnection {
   lastError       String?   @map("last_error")
 
   @@map("gmail_connections")
+}
+
+// Gmail message metadata of connected reps (gmail/sync.ts): who, when, subject, labels. Never the body.
+model EmailMessage {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  gmailId   String   @map("gmail_id")
+  threadId  String   @map("thread_id")
+  direction String // IN | OUT
+  fromAddr  String   @map("from_addr")
+  fromName  String?  @map("from_name")
+  toAddrs   String[] @default([]) @map("to_addrs")
+  subject   String?
+  sentAt    DateTime @map("sent_at")
+  labels    String[] @default([])
+  // Newsletters, notifications, promotions: left out of the reply numbers.
+  bulk      Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([userId, gmailId])
+  @@index([userId, sentAt])
+  @@index([userId, threadId])
+  @@map("email_messages")
 }

@@ -26,7 +26,7 @@ export function GmailConnectBanner() {
         <span className="min-w-0 break-words">
           {d.needsReconnect
             ? "Google stopped accepting your Gmail sign-in. Connect Gmail again."
-            : "Connect your work Gmail once, so your email replies show next to your calls. UIC Dialer sees who and when, never what the mail says."}
+            : "Connect your work Gmail once, so your email replies show next to your calls. UIC Dialer sees who, when and the subject, never what the mail says."}
         </span>
         <Button size="sm" onClick={() => (window.location.href = "/auth/gmail")}>
           Connect Gmail

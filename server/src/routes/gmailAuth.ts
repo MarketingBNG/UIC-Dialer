@@ -80,7 +80,7 @@ export async function gmailAuthRoutes(app: FastifyInstance, deps: Deps) {
     try {
       const row = await deps.gmailAuth.connect(user.id, q.code, gmailRedirectUri(deps.config.PUBLIC_URL), user.email);
       await log("connected", { email: row.email });
-      return page(reply, "Gmail connected", `UIC Dialer can now see when you get and answer email in ${escapeHtml(row.email)} (who and when, never what it says).`, true);
+      return page(reply, "Gmail connected", `UIC Dialer can now see when you get and answer email in ${escapeHtml(row.email)} (who, when and the subject, never what it says).`, true);
     } catch (e) {
       if (e instanceof WrongGoogleUser) {
         await log("wrong_account", { email: e.email });

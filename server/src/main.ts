@@ -23,6 +23,7 @@ import { CrmLoop, crmFromConfig, startCrmLoop, startFieldsBackfill } from "./crm
 import { ZohoClient } from "./crm/zoho.js";
 import { RepZoho } from "./crm/repZoho.js";
 import { GmailAuth } from "./gmail/auth.js";
+import { GmailSync } from "./gmail/sync.js";
 import { SalesOsLoop } from "./salesos/sync.js";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -201,6 +202,24 @@ const feedPools = () => {
 feedPools();
 const poolTimer = setInterval(feedPools, 5 * 60_000);
 poolTimer.unref();
+
+// Performance page email: connected reps' Gmail metadata every 5 minutes, one pass at a time.
+const gmailSync = deps.gmailAuth ? new GmailSync(db, deps.gmailAuth) : undefined;
+let mailing = false;
+const syncMail = () => {
+  if (!gmailSync || mailing) return;
+  mailing = true;
+  void gmailSync
+    .runAll()
+    .then(
+      (r) => r.failed > 0 && app.log.warn(r, "gmail sync"),
+      (err: unknown) => app.log.error({ err }, "gmail sync failed"),
+    )
+    .finally(() => (mailing = false));
+};
+syncMail();
+const mailTimer = setInterval(syncMail, 5 * 60_000);
+mailTimer.unref();
 
 const shutdown = async () => {
   stopAlerts();
