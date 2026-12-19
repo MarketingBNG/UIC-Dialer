@@ -1,5 +1,6 @@
 import { PhoneStatusCard } from "./components/PhoneLinkSetup";
 import { ConnectPage } from "./pages/Connect";
+import { ConnectDevicePage } from "./pages/ConnectDevice";
 import { useKeyboardDial } from "./useKeyboardDial";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
@@ -78,13 +79,13 @@ export function App() {
     );
   if (!me.data) {
     // One-click connect: come back to the app's request after signing in.
-    if (window.location.pathname.replace(/\/+$/, "") === "/connect") sessionStorage.setItem("afterSignIn", window.location.pathname + window.location.search);
+    if (/^\/connect(\/device)?$/.test(window.location.pathname.replace(/\/+$/, ""))) sessionStorage.setItem("afterSignIn", window.location.pathname + window.location.search);
     return <SignInPage />;
   }
   const back = sessionStorage.getItem("afterSignIn");
   if (back) {
     sessionStorage.removeItem("afterSignIn");
-    if (back.startsWith("/connect?") && window.location.pathname !== "/connect") {
+    if (/^\/connect(\/device)?(\?|$)/.test(back) && window.location.pathname + window.location.search !== back) {
       window.location.replace(back);
       return <Spinner />;
     }
@@ -206,6 +207,7 @@ function Shell({ me }: { me: Me }) {
           {canOpen(me, "lists") && <Route path="/lists" element={<ListsPage />} />}
           <Route path="/features" element={<FeaturesPage />} />
           <Route path="/connect" element={<ConnectPage />} />
+          <Route path="/connect/device" element={<ConnectDevicePage />} />
           {canOpen(me, "lists") && <Route path="/lists/:id" element={<ListDetailPage />} />}
           {canOpen(me, "lists") && <Route path="/lists/:id/work" element={<ListSessionPage />} />}
           {canOpen(me, "performance") && <Route path="/performance" element={<PerformancePage />} />}

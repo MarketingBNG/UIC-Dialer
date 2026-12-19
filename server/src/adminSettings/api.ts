@@ -19,6 +19,10 @@ export const ApiSettings = z.object({
   webhookPauseAfterFailures: z.number().int().min(5, "At least 5").max(1000, "At most 1000"),
   // One-click connect: other apps may ask an admin to approve a connection (/connect).
   connectEnabled: z.boolean(),
+  // Lead-source tokens (X-UIC-Lead-Token) and the Sales OS token from before API keys. Off: they stop (401).
+  legacyTokensEnabled: z.boolean(),
+  // New keys stop working after this many days (0 = never). Each key can be changed on its own.
+  defaultKeyExpiryDays: z.number().int().min(0, "Can't be negative").max(730, "At most 730 days (2 years)"),
 });
 export type ApiSettings = z.infer<typeof ApiSettings>;
 
@@ -31,6 +35,8 @@ export const DEFAULT_API: ApiSettings = {
   webhookTimeoutSec: 10,
   webhookPauseAfterFailures: 50,
   connectEnabled: true,
+  legacyTokensEnabled: true,
+  defaultKeyExpiryDays: 0,
 };
 
 export const getApiSettings = (db: Tx, opts?: GetOpts) => loadGroup(db, "api", ApiSettings.shape, { ...DEFAULT_API }, opts);

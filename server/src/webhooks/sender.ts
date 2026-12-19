@@ -102,10 +102,12 @@ export class WebhookSender {
       // later, if the permission came back, would be out of date).
       await this.db.$executeRaw`
         UPDATE "webhook_deliveries" d SET "status" = 'FAILED', "locked_at" = NULL,
-          "last_error" = CASE WHEN k."revoked_at" IS NOT NULL THEN 'The app''s key was revoked' ELSE 'The app no longer has the permission for this update' END
+          "last_error" = CASE WHEN k."revoked_at" IS NOT NULL THEN 'The app''s key was revoked'
+            WHEN k."expires_at" IS NOT NULL AND k."expires_at" <= now() THEN 'The app''s key expired' ELSE 'The app no longer has the permission for this update' END
         FROM "webhook_endpoints" e JOIN "api_keys" k ON k."id" = e."api_key_id"
         WHERE e."id" = d."endpoint_id" AND d."status" = 'PENDING'
-          AND (k."revoked_at" IS NOT NULL OR (d."type" <> 'ping' AND NOT ((${scopeOf("d")}) = ANY(k."scopes"))))`;
+          AND (k."revoked_at" IS NOT NULL OR (k."expires_at" IS NOT NULL AND k."expires_at" <= now())
+            OR (d."type" <> 'ping' AND NOT ((${scopeOf("d")}) = ANY(k."scopes"))))`;
       // A server that died on the last try leaves a row with no tries left: it has failed.
       await this.db.$executeRaw`
         UPDATE "webhook_deliveries" SET "status" = 'FAILED', "last_error" = coalesce("last_error", 'Out of tries')
@@ -119,6 +121,7 @@ export class WebhookSender {
           JOIN "api_keys" k ON k."id" = e2."api_key_id"
           WHERE d2."status" = 'PENDING' AND d2."next_attempt_at" <= now()
             AND e2."enabled" AND e2."paused_at" IS NULL AND k."revoked_at" IS NULL
+            AND (k."expires_at" IS NULL OR k."expires_at" > now())
             AND d2."attempts" < ${settings.webhookMaxAttempts}
             AND (d2."type" = 'ping' OR (${scopeOfType}) = ANY(k."scopes"))
           ORDER BY d2."next_attempt_at"

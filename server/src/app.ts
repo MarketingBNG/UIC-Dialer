@@ -35,7 +35,7 @@ import { dayRoutes } from "./routes/day.js";
 import { apiKeyRoutes } from "./routes/apiKeys.js";
 import { publicApiRoutes } from "./routes/publicApi.js";
 import { webhookAdminRoutes } from "./routes/webhooks.js";
-import { connectAdminRoutes } from "./routes/connect.js";
+import { connectAdminRoutes, deviceAdminRoutes } from "./routes/connect.js";
 
 export async function buildApp(deps: Deps, opts: FastifyServerOptions = {}) {
   const app = Fastify({
@@ -145,6 +145,7 @@ export async function buildApp(deps: Deps, opts: FastifyServerOptions = {}) {
   await app.register(async (s) => apiKeyRoutes(s, deps));
   await app.register(async (s) => webhookAdminRoutes(s, deps));
   await app.register(async (s) => connectAdminRoutes(s, deps));
+  await app.register(async (s) => deviceAdminRoutes(s, deps));
   await app.register(async (s) => publicApiRoutes(s, deps));
   await app.register(async (s) => clientErrorRoutes(s, deps));
 

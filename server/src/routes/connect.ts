@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requirePage } from "../auth/pages.js";
 import { SCOPES, isScope, newApiKey } from "../auth/apiKey.js";
@@ -45,7 +45,7 @@ export function redirectProblem(raw: string): string | null {
 const Request = z.object({
   app_name: z.string().trim().min(1, "app_name is missing").max(80, "app_name is too long"),
   scopes: z.unknown(),
-  redirect_uri: z.string().trim().min(1, "redirect_uri is missing"),
+  redirect_uri: z.string().trim().optional(),
   state: z.string().max(500, "state is too long").optional(),
   webhook_url: z.string().trim().max(2000).optional(),
   events: z.unknown().optional(),
@@ -54,10 +54,14 @@ const Request = z.object({
 });
 
 /** Checks the app's request; throws 400 with a plain message (the page shows it, and never redirects on a bad one). */
-function parseRequest(deps: Deps, raw: unknown) {
+/** `device`: connect by code (no browser to send back, so no redirect_uri). */
+function parseRequest(deps: Deps, raw: unknown, device = false) {
   const r = Request.parse(raw);
-  const redirect = redirectProblem(r.redirect_uri);
-  if (redirect) throw new HttpError(400, redirect);
+  if (!device) {
+    if (!r.redirect_uri) throw new HttpError(400, "redirect_uri is missing");
+    const redirect = redirectProblem(r.redirect_uri);
+    if (redirect) throw new HttpError(400, redirect);
+  }
   const scopes = [...new Set(list(r.scopes))];
   if (!scopes.length) throw new HttpError(400, "The app asked for no permissions (scopes)");
   const bad = scopes.filter((s) => !isScope(s));
@@ -74,7 +78,7 @@ function parseRequest(deps: Deps, raw: unknown) {
     if (missing.length) throw new HttpError(400, `Events ${missing.join(", ")} need permissions the app didn't ask for`);
     webhook = { url: r.webhook_url, events };
   } else if (events.length) throw new HttpError(400, "events need a webhook_url");
-  return { appName: r.app_name, scopes, redirectUri: r.redirect_uri, state: r.state ?? null, webhook, codeChallenge: r.code_challenge ?? null };
+  return { appName: r.app_name, scopes, redirectUri: r.redirect_uri ?? "", state: r.state ?? null, webhook, codeChallenge: r.code_challenge ?? null };
 }
 
 const Approve = z.object({ request: z.record(z.string(), z.unknown()), leadSourceId: z.uuid().nullable().optional() });
@@ -148,11 +152,25 @@ export async function connectAdminRoutes(app: FastifyInstance, deps: Deps) {
 export const CONNECT_ENDPOINTS: Endpoint[] = [
   {
     method: "POST",
+    path: "/v1/connect/device",
+    summary: "Connect by code (no browser)",
+    description:
+      "For apps that can't send a browser back (desktop tools, scripts). Show `user_code` and `verification_uri` to the user; an admin opens it, types the code and approves. " +
+      "Then poll `POST /v1/connect/token` with `grant_type: device_code` every `interval` seconds. Codes last 15 minutes. No key needed.",
+    scope: null,
+    noAuth: true,
+    status: 201,
+    body: { description: "What the app asks for", example: { app_name: "Office sync tool", scopes: "contacts:read,calls:read", webhook_url: "https://sync.example.com/uic", events: "call.transcribed" } },
+    response: { device_code: "uicd_…", user_code: "BCDF-GHJK", verification_uri: "https://dialer.example.com/connect/device", verification_uri_complete: "https://dialer.example.com/connect/device?code=BCDF-GHJK", expires_in: 900, interval: 5 },
+  },
+  {
+    method: "POST",
     path: "/v1/connect/token",
     summary: "Swap a connect code for a key",
     description:
       "Step 2 of one-click connect (see Connect in one click above). Send the `code` we added to your redirect_uri, and the same `redirect_uri`. " +
-      "Codes work once, for 10 minutes. If you sent a `code_challenge`, send its `code_verifier`. No key needed for this call.",
+      "Codes work once, for 10 minutes. If you sent a `code_challenge`, send its `code_verifier`. No key needed for this call. " +
+      "Connect by code: send `{ \"grant_type\": \"device_code\", \"device_code\": \"uicd_…\" }` instead; until the admin answers you get `AUTHORIZATION_PENDING` (or `SLOW_DOWN` if you poll too fast), then the key, `ACCESS_DENIED` or `EXPIRED_TOKEN`.",
     scope: null,
     noAuth: true,
     body: { description: "The code", example: { code: "uicc_…", redirect_uri: "https://crm.example.com/uic/callback" } },
@@ -168,13 +186,187 @@ export const CONNECT_ENDPOINTS: Endpoint[] = [
 ];
 
 /** App side: the code swap (inside the public API plugin, so errors have the API's format). */
+/** What an approved connection turns into: a key (and its webhook). Shared by both ways of connecting. */
+async function issueKey(
+  deps: Deps,
+  req: FastifyRequest,
+  c: { appName: string; scopes: string[]; leadSourceId: string | null; webhookUrl: string | null; webhookEvents: string[]; approvedById: string },
+  via: "connect" | "device",
+) {
+  const s = await getApiSettings(deps.db, { fresh: true });
+  const base = deps.config.PUBLIC_URL.replace(/\/$/, "");
+  const k = newApiKey();
+  const key = await deps.db.apiKey.create({
+    data: {
+      name: c.appName,
+      prefix: k.prefix,
+      hash: k.hash,
+      hint: k.hint,
+      scopes: c.scopes,
+      leadSourceId: c.leadSourceId,
+      rateLimitPerMin: s.defaultRateLimitPerMin,
+      expiresAt: s.defaultKeyExpiryDays ? new Date(Date.now() + s.defaultKeyExpiryDays * 86_400_000) : null,
+      createdById: c.approvedById,
+    },
+  });
+  let webhook: { id: string; url: string; events: string[]; secret: string } | null = null;
+  if (c.webhookUrl) {
+    const w = await createWebhook(deps, key.id, key.scopes, { url: c.webhookUrl, events: c.webhookEvents }, c.approvedById);
+    webhook = { id: w.webhook.id, url: w.webhook.url, events: w.webhook.events, secret: w.secret };
+  }
+  await deps.db.auditLog
+    .create({ data: { userId: c.approvedById, action: "API_KEY_CHANGE", ip: req.ip, detail: { created: { id: key.id, name: key.name, prefix: key.prefix, scopes: key.scopes, via } } } })
+    .catch((err: unknown) => req.log.error({ err }, "audit write failed"));
+  return { key, body: { apiKey: k.key, prefix: key.prefix, scopes: key.scopes, expiresAt: key.expiresAt, baseUrl: base, docsUrl: `${base}/docs`, webhook } };
+}
+
+/** Before a key is made: the approver must still be an active admin, and the webhook URL still allowed. */
+async function checkIssuable(deps: Deps, c: { approvedById: string | null; webhookUrl: string | null }, bad: () => HttpError) {
+  const approver = c.approvedById ? await deps.db.user.findUnique({ where: { id: c.approvedById }, select: { active: true, role: true } }) : null;
+  if (!approver?.active || approver.role !== "ADMIN") throw bad();
+  if (c.webhookUrl) {
+    const p = webhookUrlProblem(c.webhookUrl, deps.config.WEBHOOK_ALLOW_PRIVATE);
+    if (p) throw new HttpError(400, `webhook_url: ${p}. Ask the admin to connect again`, "INVALID_REQUEST");
+  }
+}
+
+// ---- Connect by code (no browser to come back to) ----
+
+const DEVICE_TTL_MS = 15 * 60_000;
+const POLL_EVERY_S = 5;
+/** No vowels or look-alikes, so codes are easy to read out and never spell words. */
+const CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
+function newUserCode() {
+  const b = randomBytes(8);
+  const c = [...b].map((x) => CODE_ALPHABET[x % CODE_ALPHABET.length]).join("");
+  return `${c.slice(0, 4)}-${c.slice(4)}`;
+}
+/** "bcdf ghjk", "BCDFGHJK" and "BCDF-GHJK" are the same code. */
+export const normalizeUserCode = (raw: string) => {
+  const c = raw.toUpperCase().replace(/[^A-Z]/g, "");
+  return c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : null;
+};
+const UserCode = z.object({ user_code: z.string().max(40) });
+
+export async function deviceAdminRoutes(app: FastifyInstance, deps: Deps) {
+  const admins = { preHandler: requirePage(deps, "settings", ["ADMIN"]) };
+  const find = async (raw: string) => {
+    const s = await getApiSettings(deps.db, { fresh: true });
+    if (!s.enabled) throw new HttpError(403, "The API is switched off in Settings > API & apps");
+    if (!s.connectEnabled) throw new HttpError(403, "Connecting apps this way is switched off in Settings > API & apps");
+    const userCode = normalizeUserCode(raw);
+    const d = userCode ? await deps.db.deviceCode.findUnique({ where: { userCode } }) : null;
+    if (!d || d.status !== "PENDING" || d.expiresAt <= new Date()) throw new HttpError(404, "No app is waiting with that code. Check it, or ask the app for a new one");
+    return d;
+  };
+
+  app.post("/api/connect/device/check", admins, async (req) => {
+    const d = await find(UserCode.parse(req.body).user_code);
+    const needsLeadSource = d.scopes.includes("leads:write");
+    return {
+      userCode: d.userCode,
+      appName: d.appName,
+      scopes: d.scopes.map((sc) => ({ scope: sc, label: SCOPES[sc as keyof typeof SCOPES] ?? sc })),
+      webhook: d.webhookUrl ? { url: d.webhookUrl, events: d.webhookEvents.map((e) => ({ type: e, label: EVENTS[e as keyof typeof EVENTS]?.label ?? e })) } : null,
+      needsLeadSource,
+      leadSources: needsLeadSource ? await deps.db.leadSource.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }) : [],
+      expiresAt: d.expiresAt,
+    };
+  });
+
+  app.post("/api/connect/device/approve", admins, async (req) => {
+    const body = z.object({ user_code: z.string().max(40), leadSourceId: z.uuid().nullable().optional() }).parse(req.body);
+    const d = await find(body.user_code);
+    if (d.scopes.includes("leads:write")) {
+      if (!body.leadSourceId) throw new HttpError(400, "Pick the lead source new leads go through");
+      if (!(await deps.db.leadSource.findFirst({ where: { id: body.leadSourceId, active: true }, select: { id: true } }))) {
+        throw new HttpError(400, "That lead source is switched off or gone. Pick another");
+      }
+    }
+    const { count } = await deps.db.deviceCode.updateMany({
+      where: { id: d.id, status: "PENDING" },
+      data: { status: "APPROVED", approvedById: currentUser(req).id, leadSourceId: d.scopes.includes("leads:write") ? (body.leadSourceId ?? null) : null },
+    });
+    if (!count) throw new HttpError(409, "This code was already answered", "CONFLICT");
+    await audit(deps, req, "API_KEY_CHANGE", { connectApproved: { app: d.appName, scopes: d.scopes, via: "device", webhook: d.webhookUrl } });
+    return { ok: true, appName: d.appName };
+  });
+
+  app.post("/api/connect/device/deny", admins, async (req) => {
+    const d = await find(UserCode.parse(req.body).user_code);
+    await deps.db.deviceCode.updateMany({ where: { id: d.id, status: "PENDING" }, data: { status: "DENIED", approvedById: currentUser(req).id } });
+    await audit(deps, req, "API_KEY_CHANGE", { connectDenied: { app: d.appName, via: "device" } });
+    return { ok: true };
+  });
+}
+
 export async function connectTokenRoutes(app: FastifyInstance, deps: Deps) {
   const base = deps.config.PUBLIC_URL.replace(/\/$/, "");
   const opts = { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } };
+  const enabled = async () => {
+    const s = await getApiSettings(deps.db, { fresh: true });
+    if (!s.enabled) throw new HttpError(403, "An admin switched the API off", "API_OFF");
+    if (!s.connectEnabled) throw new HttpError(403, "Connecting apps this way is switched off", "API_OFF");
+  };
+
+  /** Step 1 of connect by code: the app gets a code to show, and polls /v1/connect/token with device_code. */
+  app.post("/v1/connect/device", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
+    await enabled();
+    const r = parseRequest(deps, req.body, true);
+    const deviceCode = `uicd_${randomBytes(24).toString("base64url")}`;
+    let userCode = newUserCode();
+    for (let i = 0; i < 5 && (await deps.db.deviceCode.findUnique({ where: { userCode }, select: { id: true } })); i++) userCode = newUserCode();
+    await deps.db.deviceCode.create({
+      data: { deviceHash: sha(deviceCode), userCode, appName: r.appName, scopes: r.scopes, webhookUrl: r.webhook?.url ?? null, webhookEvents: r.webhook?.events ?? [], expiresAt: new Date(Date.now() + DEVICE_TTL_MS) },
+    });
+    await deps.db.deviceCode.deleteMany({ where: { expiresAt: { lt: new Date(Date.now() - 86_400_000) } } });
+    return reply.code(201).send({
+      device_code: deviceCode,
+      user_code: userCode,
+      verification_uri: `${base}/connect/device`,
+      verification_uri_complete: `${base}/connect/device?code=${userCode}`,
+      expires_in: DEVICE_TTL_MS / 1000,
+      interval: POLL_EVERY_S,
+    });
+  });
+
+  /** Step 2 of connect by code: the app polls until the admin answers. */
+  async function deviceToken(raw: Record<string, unknown>, req: FastifyRequest) {
+    await enabled();
+    const code = typeof raw["device_code"] === "string" ? raw["device_code"] : "";
+    if (!code) throw new HttpError(400, "device_code is missing", "INVALID_REQUEST");
+    const d = await deps.db.deviceCode.findUnique({ where: { deviceHash: sha(code) } });
+    if (!d || d.status === "USED") throw new HttpError(400, "This device_code is wrong or already used", "INVALID_GRANT");
+    if (d.expiresAt <= new Date()) throw new HttpError(400, "The code expired before an admin approved it. Start again", "EXPIRED_TOKEN");
+    if (d.status === "DENIED") throw new HttpError(400, "The admin didn't allow this app", "ACCESS_DENIED");
+    if (d.status === "PENDING") {
+      const now = new Date();
+      // Polling faster than `interval`: ask the app to slow down (and count this poll).
+      const { count } = await deps.db.deviceCode.updateMany({
+        where: { id: d.id, OR: [{ lastPollAt: null }, { lastPollAt: { lte: new Date(now.getTime() - (POLL_EVERY_S - 1) * 1000) } }] },
+        data: { lastPollAt: now },
+      });
+      if (!count) {
+        await deps.db.deviceCode.update({ where: { id: d.id }, data: { lastPollAt: now } });
+        throw new HttpError(400, `Polling too fast: wait ${POLL_EVERY_S} seconds between tries`, "SLOW_DOWN");
+      }
+      throw new HttpError(400, "Waiting for an admin to approve. Try again in a few seconds", "AUTHORIZATION_PENDING");
+    }
+    const bad = () => new HttpError(400, "The approval can't be used any more. Start again", "INVALID_GRANT");
+    await checkIssuable(deps, d, bad);
+    // Use it up first, so two polls at once can't both get a key.
+    const { count } = await deps.db.deviceCode.updateMany({ where: { id: d.id, status: "APPROVED" }, data: { status: "USED" } });
+    if (!count) throw bad();
+    const issued = await issueKey(deps, req, { ...d, approvedById: d.approvedById! }, "device");
+    await deps.db.deviceCode.update({ where: { id: d.id }, data: { apiKeyId: issued.key.id } });
+    return issued.body;
+  }
   app.post("/v1/connect/token", opts, async (req) => {
     const s = await getApiSettings(deps.db, { fresh: true });
     if (!s.enabled) throw new HttpError(403, "An admin switched the API off", "API_OFF");
     if (!s.connectEnabled) throw new HttpError(403, "Connecting apps this way is switched off", "API_OFF");
+    const raw = (req.body ?? {}) as Record<string, unknown>;
+    if (raw["grant_type"] === "device_code") return deviceToken(raw, req);
     const body = Token.parse(req.body);
     const bad = () => new HttpError(400, "This code is wrong, used or expired. Ask the admin to connect again", "INVALID_GRANT");
     const hash = sha(body.code);
@@ -189,35 +381,9 @@ export async function connectTokenRoutes(app: FastifyInstance, deps: Deps) {
       const want = Buffer.from(c.codeChallenge);
       if (got.length !== want.length || !timingSafeEqual(got, want)) throw bad();
     }
-    const approver = await deps.db.user.findUnique({ where: { id: c.approvedById }, select: { active: true, role: true } });
-    if (!approver?.active || approver.role !== "ADMIN") throw bad();
-    // Check the webhook first: failing after the key exists would leave the app with a used code and no key.
-    if (c.webhookUrl) {
-      const p = webhookUrlProblem(c.webhookUrl, deps.config.WEBHOOK_ALLOW_PRIVATE);
-      if (p) throw new HttpError(400, `webhook_url: ${p}. Ask the admin to connect again`, "INVALID_REQUEST");
-    }
-    const k = newApiKey();
-    const key = await deps.db.apiKey.create({
-      data: {
-        name: c.appName,
-        prefix: k.prefix,
-        hash: k.hash,
-        hint: k.hint,
-        scopes: c.scopes,
-        leadSourceId: c.leadSourceId,
-        rateLimitPerMin: s.defaultRateLimitPerMin,
-        createdById: c.approvedById,
-      },
-    });
-    await deps.db.connectCode.update({ where: { id: c.id }, data: { apiKeyId: key.id } });
-    let webhook: { id: string; url: string; events: string[]; secret: string } | null = null;
-    if (c.webhookUrl) {
-      const w = await createWebhook(deps, key.id, key.scopes, { url: c.webhookUrl, events: c.webhookEvents }, c.approvedById);
-      webhook = { id: w.webhook.id, url: w.webhook.url, events: w.webhook.events, secret: w.secret };
-    }
-    await deps.db.auditLog
-      .create({ data: { userId: c.approvedById, action: "API_KEY_CHANGE", ip: req.ip, detail: { created: { id: key.id, name: key.name, prefix: key.prefix, scopes: key.scopes, via: "connect" } } } })
-      .catch((err: unknown) => req.log.error({ err }, "audit write failed"));
-    return { apiKey: k.key, prefix: key.prefix, scopes: key.scopes, baseUrl: base, docsUrl: `${base}/docs`, webhook };
+    await checkIssuable(deps, c, bad);
+    const issued = await issueKey(deps, req, c, "connect");
+    await deps.db.connectCode.update({ where: { id: c.id }, data: { apiKeyId: issued.key.id } });
+    return issued.body;
   });
 }

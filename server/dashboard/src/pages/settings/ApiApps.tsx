@@ -13,6 +13,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
+import { DateInput } from "@/components/ui/date-input";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { api } from "../../api";
 import { formatShortWhen } from "../../format";
@@ -33,6 +35,9 @@ interface ApiKeyDto {
   lastUsedAt: string | null;
   lastUsedIp: string | null;
   oldKeyWorksUntil: string | null;
+  expiresAt: string | null;
+  expired: boolean;
+  allowedIps: string[];
   revokedAt: string | null;
   createdAt: string;
 }
@@ -41,6 +46,10 @@ interface KeyList {
   settings: ApiGroup;
   scopes: Record<string, string>;
   leadSources: { id: string; name: string }[];
+  legacy: {
+    leadSources: { id: string; name: string; active: boolean; tokenHint: string; lastLeadAt: string | null; hasKey: boolean }[];
+    salesOs: { tokenHint: string | null; lastUsedAt: string | null } | null;
+  };
   docsUrl: string;
   baseUrl: string;
 }
@@ -50,6 +59,49 @@ interface Connect {
   baseUrl: string;
   docsUrl: string;
   testUrl: string;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const toDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const daysLeft = (iso: string) => Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000));
+/** A quick check of IPv4/IPv6 with an optional /bits; the server checks properly. */
+const IP_RULE = /^(?:\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?|[0-9a-fA-F:]*:[0-9a-fA-F:.]*(?:\/\d{1,3})?)$/;
+
+/** Older lead-source and Sales OS tokens: what still uses them, and the switch to turn them off. */
+function LegacyCard({ legacy, on }: { legacy: KeyList["legacy"]; on: boolean }) {
+  const used = legacy.leadSources.filter((s) => s.active);
+  if (!used.length && !legacy.salesOs) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Older connections</CardTitle>
+        <CardDescription>
+          These use tokens from before API keys ({on ? "still working" : "switched off below"}). To move one over, connect the app above with "Send new leads" and the
+          same lead source, give it the key, and switch older tokens off in API settings once nothing below has been used for a while.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ul className="divide-y text-sm">
+          {used.map((s) => (
+            <li key={s.id} className="flex flex-wrap items-center gap-2 py-2">
+              <span className="font-medium">{s.name}</span>
+              <span className="font-mono text-xs text-muted-foreground">lead token …{s.tokenHint}</span>
+              {s.hasKey && <Badge variant="success">Has a key too</Badge>}
+              <span className="ml-auto text-muted-foreground">{s.lastLeadAt ? `last lead ${formatShortWhen(s.lastLeadAt)}` : "no leads yet"}</span>
+            </li>
+          ))}
+          {legacy.salesOs && (
+            <li className="flex flex-wrap items-center gap-2 py-2">
+              <span className="font-medium">Sales OS</span>
+              <span className="font-mono text-xs text-muted-foreground">token …{legacy.salesOs.tokenHint ?? "????"}</span>
+              <span className="ml-auto text-muted-foreground">{legacy.salesOs.lastUsedAt ? `last used ${formatShortWhen(legacy.salesOs.lastUsedAt)}` : "not used since this was added"}</span>
+            </li>
+          )}
+        </ul>
+        {legacy.salesOs && <Hint>Sales OS keeps its own link (Settings &gt; Sales OS); switching older tokens off also stops its updates to this app.</Hint>}
+      </CardContent>
+    </Card>
+  );
 }
 
 // Quick picks; "Custom" leaves the boxes as they are.
@@ -121,6 +173,9 @@ export function ApiAppsTab() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">{k.name}</span>
                       {k.revokedAt && <Badge variant="gray">Revoked</Badge>}
+                      {!k.revokedAt && k.expired && <Badge variant="danger">Expired</Badge>}
+                      {!k.revokedAt && !k.expired && k.expiresAt && daysLeft(k.expiresAt) <= 14 && <Badge variant="warning">Expires in {daysLeft(k.expiresAt)} days</Badge>}
+                      {k.allowedIps.length > 0 && <Badge variant="info">Only from {k.allowedIps.length === 1 ? k.allowedIps[0] : `${k.allowedIps.length} addresses`}</Badge>}
                       <span className="font-mono text-xs text-muted-foreground">
                         {k.prefix}…{k.hint}
                       </span>
@@ -130,6 +185,7 @@ export function ApiAppsTab() {
                       {k.leadSource ? ` · leads go through ${k.leadSource.name}` : ""} · {k.rateLimitPerMin}/min ·{" "}
                       {k.lastUsedAt ? `last used ${formatShortWhen(k.lastUsedAt)}${k.lastUsedIp ? ` from ${k.lastUsedIp}` : ""}` : "never used"}
                       {k.oldKeyWorksUntil ? ` · old key works until ${formatShortWhen(k.oldKeyWorksUntil)}` : ""}
+                      {k.expiresAt && !k.revokedAt ? ` · ${k.expired ? "expired" : "expires"} ${formatShortWhen(k.expiresAt)}` : ""}
                     </div>
                     {hooks.data && <AppWebhooks items={hooks.data.items.filter((w) => w.apiKeyId === k.id)} events={hooks.data.events} revoked={!!k.revokedAt} />}
                   </div>
@@ -158,6 +214,8 @@ export function ApiAppsTab() {
           )}
         </CardContent>
       </Card>
+
+      {list.data && <LegacyCard legacy={list.data.legacy} on={list.data.settings.legacyTokensEnabled} />}
 
       <GroupCard group="api" title="API settings" intro="Switches and limits for every connected app.">
         {(data) => <ApiSettingsForm initial={data} />}
@@ -230,10 +288,23 @@ function KeyDialog({
   const current = editing?.leadSource?.id;
   const [sourceId, setSourceId] = useState(current && list.leadSources.some((s) => s.id === current) ? current : editing ? "" : (list.leadSources[0]?.id ?? ""));
   const [limit, setLimit] = useState(editing?.rateLimitPerMin ?? list.settings.defaultRateLimitPerMin);
+  // Expiry as a day ("" = never); new keys start from Settings' default.
+  const initialExpiry = editing ? (editing.expiresAt ? toDay(new Date(editing.expiresAt)) : "") : list.settings.defaultKeyExpiryDays ? toDay(new Date(Date.now() + list.settings.defaultKeyExpiryDays * 86_400_000)) : "";
+  const [expiry, setExpiry] = useState(initialExpiry);
+  const [ips, setIps] = useState((editing?.allowedIps ?? []).join("\n"));
+  const ipList = ips.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
   const needsSource = scopes.includes("leads:write");
   const save = useMutation({
     mutationFn: () => {
-      const body = { name, scopes, leadSourceId: needsSource ? sourceId || null : null, rateLimitPerMin: limit };
+      const body = {
+        name,
+        scopes,
+        leadSourceId: needsSource ? sourceId || null : null,
+        rateLimitPerMin: limit,
+        allowedIps: ipList,
+        // Only sent when changed, so saving other fields never trips over a past expiry.
+        ...(expiry !== initialExpiry || !editing ? { expiresAt: expiry ? new Date(`${expiry}T23:59:59`).toISOString() : null } : {}),
+      };
       return editing ? api(`/api/api-keys/${editing.id}`, { method: "PATCH", body }) : api<Connect>("/api/api-keys", { method: "POST", body });
     },
     onSuccess: (r) => (editing ? onSaved() : onCreated(r as Connect)),
@@ -244,7 +315,9 @@ function KeyDialog({
       ? "Pick at least one thing the app may do."
       : needsSource && !sourceId
         ? "Pick the lead source new leads go through (add one in Settings > Leads first)."
-        : rangeError([["Requests a minute", limit, 10, 6000]]);
+        : ipList.some((r) => !IP_RULE.test(r))
+          ? `Not an IP address or range: ${ipList.filter((r) => !IP_RULE.test(r)).join(", ")}`
+          : rangeError([["Requests a minute", limit, 10, 6000]]);
   const toggle = (s: string, on: boolean) => setScopes((cur) => (on ? [...new Set([...cur, s])] : cur.filter((x) => x !== s)));
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -297,6 +370,23 @@ function KeyDialog({
             </div>
           )}
           <NumberField label="Requests a minute" min={10} max={6000} value={limit} onChange={setLimit} hint="More than this gets a 'try again' answer." />
+          <div>
+            <Label htmlFor="api-expiry">Stops working after</Label>
+            <div className="mt-1 flex items-center gap-2">
+              <DateInput id="api-expiry" value={expiry} min={toDay(new Date(Date.now() + 86_400_000))} onChange={(e) => setExpiry(e.target.value)} />
+              {expiry && (
+                <Button type="button" size="sm" variant="ghost" onClick={() => setExpiry("")}>
+                  Never
+                </Button>
+              )}
+            </div>
+            <Hint>{expiry ? "The key stops at the end of that day. Edit the app to extend it." : "Never expires. Pick a day for keys given to outside companies."}</Hint>
+          </div>
+          <div>
+            <Label htmlFor="api-ips">Only from these addresses (optional)</Label>
+            <Textarea id="api-ips" className="mt-1 font-mono text-xs" rows={2} value={ips} placeholder={"203.0.113.7\n198.51.100.0/24"} onChange={(e) => setIps(e.target.value)} />
+            <Hint>One IP or range per line. Empty: the key works from anywhere. Requests from other addresses are refused.</Hint>
+          </div>
           <FormError error={save.error} />
           {invalid && name && <p className="text-sm text-muted-foreground">{invalid}</p>}
           <DialogFooter>
@@ -349,6 +439,7 @@ function ApiSettingsForm({ initial }: { initial: ApiGroup }) {
     ["Tries per update", v.webhookMaxAttempts, 1, 15],
     ["Wait for an answer", v.webhookTimeoutSec, 2, 30],
     ["Pause after failures in a row", v.webhookPauseAfterFailures, 5, 1000],
+    ["New keys stop working after", v.defaultKeyExpiryDays, 0, 730],
   ]);
   return (
     <form
@@ -387,6 +478,21 @@ function ApiSettingsForm({ initial }: { initial: ApiGroup }) {
           hint="Apps may send an admin to an approval page instead of you copying a key by hand."
           checked={v.connectEnabled}
           onChange={(x) => set("connectEnabled", x)}
+        />
+        <SwitchRow
+          label="Older tokens work"
+          hint="Lead-source tokens (X-UIC-Lead-Token) and the Sales OS token from before API keys. Switch off once every app uses a key (Older connections above)."
+          checked={v.legacyTokensEnabled}
+          onChange={(x) => set("legacyTokensEnabled", x)}
+        />
+        <NumberField
+          label="New keys stop working after"
+          suffix="days"
+          min={0}
+          max={730}
+          value={v.defaultKeyExpiryDays}
+          onChange={(x) => set("defaultKeyExpiryDays", x)}
+          hint="0 = never. Each key's own date can be changed when you edit the app."
         />
         <SwitchRow
           label="Live updates (webhooks) switched on"

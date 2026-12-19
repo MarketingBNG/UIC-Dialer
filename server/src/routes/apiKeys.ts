@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requirePage } from "../auth/pages.js";
-import { SCOPES, isScope, keyHash, newApiKey } from "../auth/apiKey.js";
+import { SCOPES, isScope, keyHash, newApiKey, parseIpRule } from "../auth/apiKey.js";
+import { getSalesOsSettings } from "../adminSettings/salesOs.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { audit } from "../audit.js";
 import { applyPatch, saveGroup, storedGroup } from "../adminSettings/index.js";
@@ -15,7 +16,22 @@ const KeyBody = z.object({
   scopes: Scopes.min(1, "Pick at least one thing the app may do"),
   leadSourceId: z.uuid().nullable().optional(),
   rateLimitPerMin: z.number().int().min(10).max(6000).optional(),
+  // null = never expires.
+  expiresAt: z.iso.datetime({ offset: true, message: "Use a date and time" }).nullable().optional(),
+  allowedIps: z
+    .array(z.string().trim().min(1).max(60))
+    .max(50, "At most 50 addresses")
+    .superRefine((a, ctx) => {
+      const bad = a.filter((r) => !parseIpRule(r));
+      if (bad.length) ctx.addIssue({ code: "custom", message: `Not an IP address or range: ${bad.join(", ")}` });
+    })
+    .optional(),
 });
+/** An expiry in the past would make a key that never works. */
+const futureOrNull = (v: string | null | undefined) => {
+  if (v && new Date(v).getTime() <= Date.now()) throw new HttpError(400, "The expiry date must be in the future");
+  return v === undefined ? undefined : v ? new Date(v) : null;
+};
 const KeyPatch = KeyBody.partial();
 
 const idParam = (req: FastifyRequest) => z.uuid().parse((req.params as { id: string }).id);
@@ -33,6 +49,9 @@ function view(k: ApiKey & { leadSource?: { id: string; name: string } | null }) 
     lastUsedAt: k.lastUsedAt,
     lastUsedIp: k.lastUsedIp,
     oldKeyWorksUntil: k.prevUntil && k.prevUntil > new Date() ? k.prevUntil : null,
+    expiresAt: k.expiresAt,
+    expired: !!k.expiresAt && k.expiresAt <= new Date(),
+    allowedIps: k.allowedIps,
     revokedAt: k.revokedAt,
     createdAt: k.createdAt,
   };
@@ -53,19 +72,30 @@ export async function apiKeyRoutes(app: FastifyInstance, deps: Deps) {
   const connectInfo = (key: string) => ({ key, baseUrl: base, docsUrl: `${base}/docs`, testUrl: `${base}/v1/me` });
 
   app.get("/api/api-keys", admins, async () => {
-    const [keys, settings, sources] = await Promise.all([
+    const [keys, settings, sources, allSources, lastLeads, salesOs, salesOsStored] = await Promise.all([
       deps.db.apiKey.findMany({ include: withSource, orderBy: [{ revokedAt: { sort: "desc", nulls: "first" } }, { createdAt: "desc" }] }),
       getApiSettings(deps.db, { fresh: true }),
       deps.db.leadSource.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+      deps.db.leadSource.findMany({ select: { id: true, name: true, active: true, tokenHint: true, apiKeys: { where: { revokedAt: null }, select: { id: true } } }, orderBy: { name: "asc" } }),
+      deps.db.leadEvent.groupBy({ by: ["sourceId"], _max: { createdAt: true } }),
+      getSalesOsSettings(deps.db),
+      storedGroup(deps.db, "salesOs"),
     ]);
-    return { items: keys.map(view), settings, scopes: SCOPES, leadSources: sources, docsUrl: `${base}/docs`, baseUrl: base };
+    const last = new Map(lastLeads.map((l) => [l.sourceId, l._max.createdAt]));
+    // Older tokens, so an admin can see what still uses them before switching them off.
+    const legacy = {
+      leadSources: allSources.map((s) => ({ id: s.id, name: s.name, active: s.active, tokenHint: s.tokenHint, lastLeadAt: last.get(s.id) ?? null, hasKey: s.apiKeys.length > 0 })),
+      salesOs: salesOs.webhookTokenHash ? { tokenHint: (salesOsStored?.["webhookTokenHint"] as string | undefined) ?? null, lastUsedAt: (salesOsStored?.["tokenLastUsedAt"] as string | undefined) ?? null } : null,
+    };
+    return { items: keys.map(view), settings, scopes: SCOPES, leadSources: sources, legacy, docsUrl: `${base}/docs`, baseUrl: base };
   });
 
   app.post("/api/api-keys", admins, async (req, reply) => {
     const body = KeyBody.parse(req.body);
     if (body.scopes.includes("leads:write") && !body.leadSourceId) throw new HttpError(400, "Pick the lead source new leads go through");
     await checkSource(body.leadSourceId, body.scopes);
-    const { defaultRateLimitPerMin } = await getApiSettings(deps.db, { fresh: true });
+    const { defaultRateLimitPerMin, defaultKeyExpiryDays } = await getApiSettings(deps.db, { fresh: true });
+    const expiresAt = body.expiresAt !== undefined ? futureOrNull(body.expiresAt) : defaultKeyExpiryDays ? new Date(Date.now() + defaultKeyExpiryDays * 86_400_000) : null;
     const k = newApiKey();
     const row = await deps.db.apiKey.create({
       data: {
@@ -76,6 +106,8 @@ export async function apiKeyRoutes(app: FastifyInstance, deps: Deps) {
         scopes: body.scopes,
         leadSourceId: body.leadSourceId ?? null,
         rateLimitPerMin: body.rateLimitPerMin ?? defaultRateLimitPerMin,
+        expiresAt: expiresAt ?? null,
+        allowedIps: body.allowedIps ?? [],
         createdById: currentUser(req).id,
       },
       include: withSource,
@@ -100,6 +132,8 @@ export async function apiKeyRoutes(app: FastifyInstance, deps: Deps) {
         ...(body.scopes !== undefined ? { scopes: body.scopes } : {}),
         ...(body.leadSourceId !== undefined ? { leadSourceId: body.leadSourceId } : {}),
         ...(body.rateLimitPerMin !== undefined ? { rateLimitPerMin: body.rateLimitPerMin } : {}),
+        ...(body.expiresAt !== undefined ? { expiresAt: futureOrNull(body.expiresAt) ?? null } : {}),
+        ...(body.allowedIps !== undefined ? { allowedIps: body.allowedIps } : {}),
       },
       include: withSource,
     });

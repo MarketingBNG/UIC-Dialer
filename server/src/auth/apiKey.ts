@@ -1,4 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import net from "node:net";
+import { isPrivateAddress } from "../webhooks/send.js";
+import { saveGroup, storedGroup } from "../adminSettings/index.js";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { HttpError, type Deps } from "../context.js";
 import { getApiSettings } from "../adminSettings/api.js";
@@ -75,8 +78,54 @@ function overLimit(id: string, perMin: number): number | null {
   return null;
 }
 
+/**
+ * The caller's real address. Behind Coolify the proxy appends the address it saw to X-Forwarded-For, so the last
+ * entry is the one to trust (earlier ones are whatever the caller sent). Directly connected callers: the socket.
+ */
+export function clientIp(req: FastifyRequest): string {
+  const peer = (req.socket.remoteAddress ?? req.ip).replace(/^::ffff:/i, "");
+  const xff = req.headers["x-forwarded-for"];
+  const list = (Array.isArray(xff) ? xff.join(",") : (xff ?? "")).split(",").map((s) => s.trim()).filter(Boolean);
+  const viaProxy = net.isIP(peer) !== 0 && isPrivateAddress(peer);
+  const last = list.at(-1)?.replace(/^::ffff:/i, "");
+  return viaProxy && last && net.isIP(last) ? last : peer;
+}
+
+/** "203.0.113.7" or "203.0.113.0/24" (IPv4 or IPv6); null when not valid. */
+export function parseIpRule(rule: string): { ip: string; bits: number; family: "ipv4" | "ipv6" } | null {
+  const [ip, b] = rule.trim().split("/");
+  const v = net.isIP(ip ?? "");
+  if (!ip || !v) return null;
+  const family = v === 4 ? "ipv4" : "ipv6";
+  const max = v === 4 ? 32 : 128;
+  const bits = b === undefined ? max : /^\d+$/.test(b) ? Number(b) : NaN;
+  if (!(bits >= 0 && bits <= max)) return null;
+  return { ip, bits, family };
+}
+
+export function ipAllowed(ip: string, rules: string[]): boolean {
+  if (!rules.length) return true;
+  const list = new net.BlockList();
+  for (const r of rules) {
+    const p = parseIpRule(r);
+    if (p) list.addSubnet(p.ip, p.bits, p.family);
+  }
+  const v = net.isIP(ip);
+  return v !== 0 && list.check(ip, v === 4 ? "ipv4" : "ipv6");
+}
+
+const legacyUse = new Map<string, number>();
+/** When an older token was last used (lead sources: their last lead; Sales OS: noted here, saved now and then). */
+async function noteSalesOsUse(deps: Deps) {
+  const now = Date.now();
+  if (now - (legacyUse.get("sales-os") ?? 0) < 10 * 60_000) return;
+  legacyUse.set("sales-os", now);
+  const stored = (await storedGroup(deps.db, "salesOs")) ?? {};
+  await saveGroup(deps.db, "salesOs", { ...stored, tokenLastUsedAt: new Date(now).toISOString() }).catch(() => {});
+}
+
 /** Finds the caller for a key, or null. */
-export async function findApiCaller(deps: Deps, key: string): Promise<(ApiCaller & { rateLimitPerMin: number }) | null> {
+export async function findApiCaller(deps: Deps, key: string, ip?: string): Promise<(ApiCaller & { rateLimitPerMin: number }) | null> {
   if (!key) return null;
   const hash = keyHash(key);
   const k = await deps.db.apiKey.findFirst({
@@ -84,9 +133,16 @@ export async function findApiCaller(deps: Deps, key: string): Promise<(ApiCaller
   });
   if (k) {
     if (!(await getApiSettings(deps.db)).enabled) throw new HttpError(403, "The API is switched off in Settings > API & apps", "API_OFF");
+    if (k.expiresAt && k.expiresAt <= new Date()) {
+      throw new HttpError(401, `This key expired on ${k.expiresAt.toISOString().slice(0, 10)}. Ask an admin for a new one (Settings > API & apps)`, "KEY_EXPIRED");
+    }
+    if (ip !== undefined && !ipAllowed(ip, k.allowedIps)) {
+      throw new HttpError(403, `This key can't be used from ${ip}. An admin can add it to the key's allowed addresses`, "IP_NOT_ALLOWED");
+    }
     return { id: k.id, name: k.name, prefix: k.prefix, scopes: k.scopes, leadSourceId: k.leadSourceId, legacy: null, rateLimitPerMin: k.rateLimitPerMin };
   }
-  // Older tokens keep working exactly as before.
+  // Older tokens keep working exactly as before, unless an admin switched them off.
+  if (!(await getApiSettings(deps.db)).legacyTokensEnabled) return null;
   const source = await deps.db.leadSource.findUnique({ where: { tokenHash: hash } });
   if (source?.active) {
     const { defaultRateLimitPerMin } = await getApiSettings(deps.db);
@@ -94,6 +150,7 @@ export async function findApiCaller(deps: Deps, key: string): Promise<(ApiCaller
   }
   const so = await getSalesOsSettings(deps.db);
   if (so.webhookTokenHash && so.webhookTokenHash.length === hash.length && timingSafeEqual(Buffer.from(so.webhookTokenHash), Buffer.from(hash))) {
+    void noteSalesOsUse(deps);
     return { id: "sales-os", name: "Sales OS", prefix: null, scopes: ["reports:read", "salesos:events"], leadSourceId: null, legacy: "sales-os", rateLimitPerMin: 600 };
   }
   return null;
@@ -106,7 +163,7 @@ export async function findApiCaller(deps: Deps, key: string): Promise<(ApiCaller
  */
 export function requireApiKey(deps: Deps, scope?: Scope, opts: { legacyMessage?: string } = {}) {
   return async (req: FastifyRequest, reply?: FastifyReply) => {
-    const caller = await findApiCaller(deps, apiKeyOf(req));
+    const caller = await findApiCaller(deps, apiKeyOf(req), clientIp(req));
     if (!caller) throw new HttpError(401, opts.legacyMessage ?? "Missing or wrong API key. Send it as: Authorization: Bearer <key>", "UNAUTHORIZED");
     if (opts.legacyMessage && scope && !caller.scopes.includes(scope)) throw new HttpError(401, opts.legacyMessage, "UNAUTHORIZED");
     // Older tokens keep only their route's own per-IP limit, as before; keys get their own limit.
@@ -122,7 +179,7 @@ export function requireApiKey(deps: Deps, scope?: Scope, opts: { legacyMessage?:
       await deps.db.apiKey
         .updateMany({
           where: { id: caller.id, OR: [{ lastUsedAt: null }, { lastUsedAt: { lt: new Date(Date.now() - LAST_USED_EVERY_MS) } }] },
-          data: { lastUsedAt: new Date(), lastUsedIp: req.ip },
+          data: { lastUsedAt: new Date(), lastUsedIp: clientIp(req) },
         })
         .catch(() => {});
     }

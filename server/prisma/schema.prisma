@@ -1076,6 +1076,10 @@ model ApiKey {
   lastUsedAt      DateTime?   @map("last_used_at")
   lastUsedIp      String?     @map("last_used_ip")
   revokedAt       DateTime?   @map("revoked_at")
+  /// After this the key stops working (null = never).
+  expiresAt       DateTime?   @map("expires_at")
+  /// Addresses (IP or CIDR) the key may be used from; empty = anywhere.
+  allowedIps      String[]    @default([]) @map("allowed_ips")
   createdById     String?     @map("created_by_id") @db.Uuid
   webhooks        WebhookEndpoint[]
   createdAt       DateTime    @default(now()) @map("created_at")
@@ -1153,4 +1157,26 @@ model ConnectCode {
   createdAt     DateTime  @default(now()) @map("created_at")
 
   @@map("connect_codes")
+}
+
+/// Connect by code (src/routes/connect.ts): for apps that can't send a browser back (desktop tools, scripts, TVs).
+/// The app shows user_code; an admin types it at /connect/device and approves; the app polls with device_code.
+model DeviceCode {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  deviceHash    String    @unique @map("device_hash")
+  userCode      String    @unique @map("user_code")
+  appName       String    @map("app_name")
+  scopes        String[]  @default([])
+  webhookUrl    String?   @map("webhook_url")
+  webhookEvents String[]  @default([]) @map("webhook_events")
+  /// PENDING, APPROVED, DENIED or USED.
+  status        String    @default("PENDING")
+  leadSourceId  String?   @map("lead_source_id") @db.Uuid
+  approvedById  String?   @map("approved_by_id") @db.Uuid
+  expiresAt     DateTime  @map("expires_at")
+  lastPollAt    DateTime? @map("last_poll_at")
+  apiKeyId      String?   @map("api_key_id") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  @@map("device_codes")
 }

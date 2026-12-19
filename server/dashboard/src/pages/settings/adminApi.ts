@@ -107,6 +107,8 @@ export interface ApiGroup {
   webhookTimeoutSec: number;
   webhookPauseAfterFailures: number;
   connectEnabled: boolean;
+  legacyTokensEnabled: boolean;
+  defaultKeyExpiryDays: number;
 }
 
 export interface GroupTypes {

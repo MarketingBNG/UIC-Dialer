@@ -55,7 +55,7 @@ async function subscribers(db: Db): Promise<Sub[]> {
   const hit = subsCache.get(db);
   if (hit && Date.now() - hit.at < SUBS_TTL_MS) return hit.subs;
   const rows = await db.webhookEndpoint.findMany({
-    where: { enabled: true, pausedAt: null, apiKey: { revokedAt: null } },
+    where: { enabled: true, pausedAt: null, apiKey: { revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } },
     select: { id: true, events: true, apiKey: { select: { scopes: true } } },
   });
   const subs = rows.map((r) => ({ id: r.id, events: r.events, scopes: r.apiKey.scopes }));

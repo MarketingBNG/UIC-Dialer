@@ -75,6 +75,12 @@ const ERRORS: [string, number, string][] = [
   ["NOT_FOUND", 404, "No such endpoint or record"],
   ["CONFLICT", 409, "Can't be done right now; the message says why"],
   ["INVALID_GRANT", 400, "A connect code that is wrong, used or expired"],
+  ["KEY_EXPIRED", 401, "The key's expiry date has passed; ask an admin for a new one"],
+  ["IP_NOT_ALLOWED", 403, "The key is limited to certain addresses and this request came from another"],
+  ["AUTHORIZATION_PENDING", 400, "Connect by code: the admin hasn't answered yet; poll again"],
+  ["SLOW_DOWN", 400, "Connect by code: polling faster than `interval`"],
+  ["ACCESS_DENIED", 400, "Connect by code: the admin didn't allow the app"],
+  ["EXPIRED_TOKEN", 400, "Connect by code: the code expired; start again"],
   ["RATE_LIMITED", 429, "Too many requests; wait the Retry-After seconds"],
   ["INTERNAL", 500, "Our fault; try again later"],
 ];
@@ -198,6 +204,8 @@ table{border-collapse:collapse;width:100%}td{border-top:1px solid #eee;padding:.
 <li>We send them back to <code>redirect_uri?code=…&amp;state=…</code>. Check <code>state</code> is the one you sent.</li>
 <li>Your server swaps the code for a key with <code>POST /v1/connect/token</code> (below) and stores it; it is shown once.</li></ol>
 <p>Optional: <code>webhook_url</code> and <code>events</code> (comma-separated) set up live updates in the same step, and <code>code_challenge</code> (PKCE, S256) protects the code. <code>redirect_uri</code> must be https (http only for localhost).</p>
+<h2>Connect by code (no browser)</h2><p>For desktop tools and scripts: <code>POST /v1/connect/device</code> with <code>app_name</code> and <code>scopes</code>. Show the <code>user_code</code> (like <code>BCDF-GHJK</code>) and <code>verification_uri</code>; an admin opens it, types the code and approves. Meanwhile poll <code>POST /v1/connect/token</code> with <code>{"grant_type":"device_code","device_code":"…"}</code> every 5 seconds until you get the key.</p>
+<h2>Key limits</h2><p>An admin can give a key an <b>expiry date</b> (then <code>KEY_EXPIRED</code>) and a list of <b>allowed addresses</b> (IPs or ranges like <code>203.0.113.0/24</code>; others get <code>IP_NOT_ALLOWED</code>). The older <code>X-UIC-Lead-Token</code> and Sales OS tokens still work until an admin switches them off; move to a key from Settings &gt; API &amp; apps.</p>
 <h2>Live updates (webhooks)</h2><p>Add a webhook (<code>POST /v1/webhooks</code>, or an admin in Settings &gt; API &amp; apps) and we POST each event to it as JSON:</p>
 <pre>{ "id": "0193…", "type": "call.transcribed", "createdAt": "2026-12-19T10:00:00.000Z", "data": { …the same as GET /v1/data/calls/{id}… } }</pre>
 <table>${events}</table>
