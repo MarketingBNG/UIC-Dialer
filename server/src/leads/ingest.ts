@@ -1,4 +1,5 @@
 import type { FastifyRequest } from "fastify";
+import { contactData, emitEvent } from "../webhooks/events.js";
 import { HttpError, type Deps } from "../context.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
@@ -45,6 +46,16 @@ export async function ingestLead(deps: Deps, req: FastifyRequest): Promise<{ sta
   for (let attempt = 1; ; attempt++) {
     try {
       const r = await assignLead(deps, source, { ...f, phoneE164 }, body);
+      const contactId = r.contactId;
+      if (contactId) {
+        void emitEvent(deps.db, "lead.created", async () => ({
+          leadId: r.leadId,
+          status: r.status,
+          source: { id: source.id, name: source.name },
+          assignedTo: r.assignedTo,
+          contact: await contactData(deps.db, contactId),
+        }));
+      }
       return { status: 200, body: { ok: true, ...r } };
     } catch (e) {
       const code = e instanceof Prisma.PrismaClientKnownRequestError ? e.code : null;

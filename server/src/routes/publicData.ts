@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { contactData, emitEvent } from "../webhooks/events.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireApiKey, type ApiCaller } from "../auth/apiKey.js";
@@ -9,6 +10,7 @@ import { activityDto, addActivity, contactDtoOf, contactDtos, contactInclude, ou
 import { FollowUpPatch, patchTask } from "../activity/followups.js";
 import { LeadFields, leadUpdate } from "../leads/tags.js";
 import type { Endpoint } from "./publicApi.js";
+import { callDto, callSelect } from "../calls/dto.js";
 
 /**
  * Phase 2 of the public API: reading contacts, calls, recordings and activity, and a few safe writes.
@@ -46,41 +48,6 @@ async function actingRep(deps: Deps, caller: ApiCaller, repEmail: string | undef
   const u = key?.createdById ? await deps.db.user.findUnique({ where: { id: key.createdById }, select: { id: true, active: true } }) : null;
   if (!u?.active) throw new HttpError(400, "Say which rep this is for with repEmail", "INVALID_REQUEST");
   return u.id;
-}
-
-const callSelect = {
-  id: true,
-  phoneE164: true,
-  contactName: true,
-  direction: true,
-  startedAt: true,
-  durationS: true,
-  status: true,
-  filePath: true,
-  audioDeletedAt: true,
-  via: true,
-  user: { select: { id: true, name: true, email: true } },
-  transcript: { select: { summary: true, sentiment: true, tag: true } },
-} satisfies Prisma.CallSelect;
-type CallRow = Prisma.CallGetPayload<{ select: typeof callSelect }>;
-
-function callDto(c: CallRow) {
-  return {
-    id: c.id,
-    phone: c.phoneE164,
-    contactName: c.contactName,
-    direction: c.direction,
-    startedAt: c.startedAt,
-    durationSec: c.durationS,
-    status: c.status,
-    rep: c.user,
-    via: c.via,
-    hasRecording: !!c.filePath,
-    recordingDeletedAt: c.audioDeletedAt,
-    summary: c.transcript?.summary ?? null,
-    sentiment: c.transcript?.sentiment ?? null,
-    junk: c.transcript?.tag ?? null,
-  };
 }
 
 const ContactsQuery = z.object({
@@ -258,6 +225,7 @@ export async function publicDataRoutes(app: FastifyInstance, deps: Deps) {
       ...(body.nextFollowUpAt !== undefined ? { nextFollowUpAt: body.nextFollowUpAt ? new Date(body.nextFollowUpAt) : null } : {}),
     };
     const row = Object.keys(data).length ? await deps.db.contact.update({ where: { id }, data, include: contactInclude }) : cur;
+    if (Object.keys(data).length) void emitEvent(deps.db, "contact.updated", () => contactData(deps.db, id));
     if (Object.keys(data).length) {
       await auditKey(deps, req, "API_WRITE", { contactUpdate: { id, ...body } });
       await app.realtime.publish({ topic: "contacts", userId: null });

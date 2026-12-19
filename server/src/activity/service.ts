@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { activityData, emitEvent } from "../webhooks/events.js";
 import { z } from "zod";
 import { HttpError, type Deps } from "../context.js";
 import {
@@ -502,7 +503,7 @@ export async function addActivity(
   if (existing) return existing;
 
   try {
-    return await deps.db.$transaction(async (tx) => {
+    const created = await deps.db.$transaction(async (tx) => {
       // Row lock serialises activities on one contact: no lost contact update, no Call claimed twice.
       await tx.$executeRaw`SELECT 1 FROM contacts WHERE id = ${contactId}::uuid FOR UPDATE`;
       const contact = await tx.contact.findUniqueOrThrow({ where: { id: contactId } });
@@ -549,6 +550,8 @@ export async function addActivity(
       if (call && a.outcome) await requeueSyncedCall(tx, call.id);
       return activity;
     });
+    void emitEvent(deps.db, "activity.created", () => activityData(deps.db, created.id));
+    return created;
   } catch (e) {
     // A concurrent retry with the same clientId won the insert.
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {

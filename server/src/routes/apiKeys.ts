@@ -7,6 +7,7 @@ import { audit } from "../audit.js";
 import { applyPatch, saveGroup, storedGroup } from "../adminSettings/index.js";
 import { ApiSettings, getApiSettings } from "../adminSettings/api.js";
 import type { ApiKey } from "../generated/prisma/client.js";
+import { invalidateWebhooks } from "../webhooks/events.js";
 
 const Scopes = z.array(z.string()).max(20).refine((a) => a.every(isScope), "Unknown permission");
 const KeyBody = z.object({
@@ -102,6 +103,7 @@ export async function apiKeyRoutes(app: FastifyInstance, deps: Deps) {
       },
       include: withSource,
     });
+    invalidateWebhooks(deps.db);
     await audit(deps, req, "API_KEY_CHANGE", { changed: { id, prefix: before.prefix, ...body } });
     return { item: view(row) };
   });
@@ -143,6 +145,7 @@ export async function apiKeyRoutes(app: FastifyInstance, deps: Deps) {
       data: { revokedAt: before.revokedAt ?? new Date(), prevHash: null, prevUntil: null },
       include: withSource,
     });
+    invalidateWebhooks(deps.db);
     await audit(deps, req, "API_KEY_CHANGE", { revoked: { id, prefix: before.prefix, name: before.name } });
     return { item: view(row) };
   });

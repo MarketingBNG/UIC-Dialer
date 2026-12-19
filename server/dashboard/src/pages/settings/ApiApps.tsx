@@ -20,6 +20,7 @@ import { Empty, ErrorBox, FormError, Hint, Spinner, SwitchRow } from "../../ui";
 import type { ApiGroup } from "./adminApi";
 import { GroupCard, NumberField, SaveBar, rangeError, useDraft, useSaveGroup } from "./common";
 import { CopyBox } from "./LeadSources";
+import { AppWebhooks, WebhookDialog, useWebhooks } from "./Webhooks";
 
 interface ApiKeyDto {
   id: string;
@@ -65,6 +66,8 @@ export function ApiAppsTab() {
   const [editing, setEditing] = useState<ApiKeyDto | "new" | null>(null);
   const [shown, setShown] = useState<Connect | null>(null);
   const [confirm, setConfirm] = useState<{ kind: "rotate" | "revoke"; key: ApiKeyDto } | null>(null);
+  const hooks = useWebhooks();
+  const [hookFor, setHookFor] = useState<ApiKeyDto | null>(null);
   const refresh = () => void qc.invalidateQueries({ queryKey: ["api-keys"] });
   const act = useMutation({
     mutationFn: ({ kind, key }: { kind: "rotate" | "revoke"; key: ApiKeyDto }) => api<Connect>(`/api/api-keys/${key.id}/${kind}`, { method: "POST", body: {} }),
@@ -84,7 +87,8 @@ export function ApiAppsTab() {
             <CardTitle>Connected apps</CardTitle>
             <CardDescription>
               Any other app (website form, Zapier, a CRM, your own tools) connects with one key. Click Connect app, choose what it may do, and give the
-              key to whoever sets the app up. Nothing else to paste.
+              key to whoever sets the app up. Apps that support it can also connect in one click: they send you to an approval page. Add live updates to
+              have changes sent to the app as they happen.
             </CardDescription>
           </div>
           <div className="flex gap-2">
@@ -127,6 +131,7 @@ export function ApiAppsTab() {
                       {k.lastUsedAt ? `last used ${formatShortWhen(k.lastUsedAt)}${k.lastUsedIp ? ` from ${k.lastUsedIp}` : ""}` : "never used"}
                       {k.oldKeyWorksUntil ? ` · old key works until ${formatShortWhen(k.oldKeyWorksUntil)}` : ""}
                     </div>
+                    {hooks.data && <AppWebhooks items={hooks.data.items.filter((w) => w.apiKeyId === k.id)} events={hooks.data.events} />}
                   </div>
                   {!k.revokedAt && (
                     <DropdownMenu>
@@ -137,6 +142,9 @@ export function ApiAppsTab() {
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuItem onSelect={() => setEditing(k)}>Edit</DropdownMenuItem>
+                        <DropdownMenuItem disabled={!hooks.data} onSelect={() => setHookFor(k)}>
+                          Add live updates (webhook)
+                        </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => setConfirm({ kind: "rotate", key: k })}>New key (rotate)</DropdownMenuItem>
                         <DropdownMenuItem className="text-destructive" onSelect={() => setConfirm({ kind: "revoke", key: k })}>
                           Revoke
@@ -173,6 +181,9 @@ export function ApiAppsTab() {
         />
       )}
       {shown && <ConnectDialog c={shown} onClose={() => setShown(null)} />}
+      {hookFor && hooks.data && (
+        <WebhookDialog keyId={hookFor.id} appName={hookFor.name} scopes={hookFor.scopes} events={hooks.data.events} onClose={() => setHookFor(null)} />
+      )}
       {confirm && (
         <AlertDialog open onOpenChange={(o) => !o && setConfirm(null)}>
           <AlertDialogContent>
@@ -335,6 +346,9 @@ function ApiSettingsForm({ initial }: { initial: ApiGroup }) {
   const invalid = rangeError([
     ["Old key keeps working after a rotate", v.rotateGraceHours, 0, 168],
     ["Requests a minute for new apps", v.defaultRateLimitPerMin, 10, 6000],
+    ["Tries per update", v.webhookMaxAttempts, 1, 15],
+    ["Wait for an answer", v.webhookTimeoutSec, 2, 30],
+    ["Pause after failures in a row", v.webhookPauseAfterFailures, 5, 1000],
   ]);
   return (
     <form
@@ -367,6 +381,42 @@ function ApiSettingsForm({ initial }: { initial: ApiGroup }) {
           max={6000}
           value={v.defaultRateLimitPerMin}
           onChange={(x) => set("defaultRateLimitPerMin", x)}
+        />
+        <SwitchRow
+          label="One-click connect"
+          hint="Apps may send an admin to an approval page instead of you copying a key by hand."
+          checked={v.connectEnabled}
+          onChange={(x) => set("connectEnabled", x)}
+        />
+        <SwitchRow
+          label="Live updates (webhooks) switched on"
+          hint="Off: nothing is sent to apps, and changes made meanwhile are not sent later."
+          checked={v.webhooksEnabled}
+          onChange={(x) => set("webhooksEnabled", x)}
+        />
+        <NumberField
+          label="Tries per update"
+          min={1}
+          max={15}
+          value={v.webhookMaxAttempts}
+          onChange={(x) => set("webhookMaxAttempts", x)}
+          hint="When the app doesn't answer: again after 1 min, 5 min, 30 min, 2 h, then every 6 h."
+        />
+        <NumberField
+          label="Wait for the app to answer"
+          suffix="seconds"
+          min={2}
+          max={30}
+          value={v.webhookTimeoutSec}
+          onChange={(x) => set("webhookTimeoutSec", x)}
+        />
+        <NumberField
+          label="Pause a webhook after this many failures in a row"
+          min={5}
+          max={1000}
+          value={v.webhookPauseAfterFailures}
+          onChange={(x) => set("webhookPauseAfterFailures", x)}
+          hint="Stops sending to an app that is down. Switch it back on from its row above."
         />
       </div>
       <SaveBar dirty={dirty} pending={save.isPending} error={save.error} invalid={invalid} />

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { emitEvent, followUpData } from "../webhooks/events.js";
 import { HttpError, type Deps } from "../context.js";
 import { Prisma, type ContactStatus } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
@@ -347,6 +348,7 @@ export async function patchTask(deps: Deps, userId: string, taskId: string, body
   }
   const { count } = await deps.db.followUpTask.updateMany({ where: { id: task.id, state: "OPEN" }, data: data as Prisma.FollowUpTaskUpdateManyMutationInput });
   if (count === 0 && body.action === "snooze") throw new HttpError(409, "Follow-up is already closed");
+  if (count === 1 && body.action !== "snooze") void emitEvent(deps.db, "followup.closed", () => followUpData(deps.db, task.id));
   const updated = await deps.db.followUpTask.findUniqueOrThrow({ where: { id: task.id }, include: taskInclude });
   const notes = await lastNotes(deps.db, updated.contactId ? [updated.contactId] : []);
   return taskItem(updated, notes);

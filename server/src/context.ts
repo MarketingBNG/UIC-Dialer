@@ -24,6 +24,8 @@ export interface Deps {
   crmLoop?: import("./crm/sync.js").CrmLoop | undefined;
   /** Sales OS sync (Settings > Sales OS); routes make their own when absent (tests). */
   salesOs?: import("./salesos/sync.js").SalesOsLoop | undefined;
+  /** Sends queued webhook deliveries (src/webhooks); absent in tests unless one is made. */
+  webhooks?: import("./webhooks/sender.js").WebhookSender | undefined;
 }
 
 declare module "fastify" {

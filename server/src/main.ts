@@ -25,6 +25,7 @@ import { RepZoho } from "./crm/repZoho.js";
 import { GmailAuth } from "./gmail/auth.js";
 import { GmailSync } from "./gmail/sync.js";
 import { SalesOsLoop } from "./salesos/sync.js";
+import { WebhookSender } from "./webhooks/sender.js";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
 const config = loadConfig();
@@ -168,6 +169,14 @@ if (crmLoop) void startFieldsBackfill(db).catch((err) => app.log.error({ err }, 
 // Sales OS link (Settings > Sales OS): reps' open leads in, calls back out. Idle until an admin switches it on.
 const salesOsRunner = deps.salesOs.start();
 
+// Webhooks (Settings > API & apps): posts queued events to other apps, with retries.
+deps.webhooks = new WebhookSender(db, {
+  sessionSecret: config.SESSION_SECRET,
+  allowPrivate: config.WEBHOOK_ALLOW_PRIVATE,
+  log: (msg, err) => (err ? app.log.error({ err }, msg) : app.log.warn(msg)),
+});
+const webhookRunner = deps.webhooks.start();
+
 // Daily audio retention; a no-op until an admin sets retentionMonths (default: keep forever).
 const stopRetention = startRetentionLoop(
   db,
@@ -226,6 +235,7 @@ const shutdown = async () => {
   stopRetention();
   clearInterval(partialTimer);
   await salesOsRunner.stop();
+  await webhookRunner.stop();
   // Let a running CRM pass finish (it releases its claimed calls), but don't hang shutdown on Zoho.
   await Promise.race([crmRunner.stop(), new Promise((r) => setTimeout(r, 10_000))]);
   await app.close();

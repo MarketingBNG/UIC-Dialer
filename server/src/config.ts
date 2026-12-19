@@ -59,6 +59,12 @@ const schema = z.object({
     .default("false")
     .transform((v) => v === "true" || v === "1"),
 
+  // Development / tests only: lets webhooks reach localhost and private addresses (and plain http). Never in production.
+  WEBHOOK_ALLOW_PRIVATE: z
+    .enum(["true", "false", "1", "0", ""])
+    .default("false")
+    .transform((v) => v === "true" || v === "1"),
+
   DEFAULT_PHONE_REGION: z.string().length(2).default("IN"),
   // Initial default only (Settings > Privacy & data wins once saved): nightly repair of recordings attached to the
   // wrong call (src/calls/misattached.ts). Rewrites calls and deletes the wrong Zoho Calls/Notes (needs Zoho for those).

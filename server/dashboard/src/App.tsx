@@ -1,4 +1,5 @@
 import { PhoneStatusCard } from "./components/PhoneLinkSetup";
+import { ConnectPage } from "./pages/Connect";
 import { useKeyboardDial } from "./useKeyboardDial";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
@@ -75,7 +76,19 @@ export function App() {
         <ErrorBox error={me.error} onRetry={() => void me.refetch()} />
       </div>
     );
-  if (!me.data) return <SignInPage />;
+  if (!me.data) {
+    // One-click connect: come back to the app's request after signing in.
+    if (window.location.pathname.replace(/\/+$/, "") === "/connect") sessionStorage.setItem("afterSignIn", window.location.pathname + window.location.search);
+    return <SignInPage />;
+  }
+  const back = sessionStorage.getItem("afterSignIn");
+  if (back) {
+    sessionStorage.removeItem("afterSignIn");
+    if (back.startsWith("/connect?") && window.location.pathname !== "/connect") {
+      window.location.replace(back);
+      return <Spinner />;
+    }
+  }
 
   return (
     <MeContext.Provider value={me.data}>
@@ -192,6 +205,7 @@ function Shell({ me }: { me: Me }) {
           <Route path="/activity/contacts/:id" element={<ActivityRedirect />} />
           {canOpen(me, "lists") && <Route path="/lists" element={<ListsPage />} />}
           <Route path="/features" element={<FeaturesPage />} />
+          <Route path="/connect" element={<ConnectPage />} />
           {canOpen(me, "lists") && <Route path="/lists/:id" element={<ListDetailPage />} />}
           {canOpen(me, "lists") && <Route path="/lists/:id/work" element={<ListSessionPage />} />}
           {canOpen(me, "performance") && <Route path="/performance" element={<PerformancePage />} />}

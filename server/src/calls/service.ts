@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { callData, emitEvent } from "../webhooks/events.js";
 import type { FastifyRequest } from "fastify";
 import { z } from "zod";
 import { getDataSettings } from "../adminSettings/data.js";
@@ -197,7 +198,9 @@ async function attachOrCreate(deps: Deps, userId: string, sha: string, data: Cal
       } else {
         // Keep the call-log key on a new row so the call-log entry sent later finds it. A second file of an
         // already recorded call (split recording) gets its own row without a key.
-        return await deps.db.call.create({ data: { ...data, userId, originalSha256: sha, callLogKey: logRow ? null : logKey } });
+        const row = await deps.db.call.create({ data: { ...data, userId, originalSha256: sha, callLogKey: logRow ? null : logKey } });
+        void emitEvent(deps.db, "call.created", () => callData(deps.db, row.id));
+        return row;
       }
     } catch (e) {
       if (!isUniqueViolation(e) || attempt >= 3) throw e;
@@ -361,6 +364,7 @@ export async function recordCallLog(
           logType: e.type,
         },
       });
+      void emitEvent(deps.db, "call.created", () => callData(deps.db, created.id));
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
       // The same entry (or its recording) arrived at the same moment.

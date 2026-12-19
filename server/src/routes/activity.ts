@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { contactData, emitEvent } from "../webhooks/events.js";
 import { salesOsResearch } from "../salesos/research.js";
 import { z } from "zod";
 import { callScope, requireDevice, requireSession } from "../auth/guards.js";
@@ -445,6 +446,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       data: { name: blankToNull(body.name), company: blankToNull(body.company), city: blankToNull(body.city), ...lead },
       include: contactInclude,
     });
+    void emitEvent(deps.db, "contact.updated", () => contactData(deps.db, c.id));
     return contactDtoOf(deps.db, c);
   });
 
@@ -497,6 +499,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
         },
         include: contactInclude,
       });
+      void emitEvent(deps.db, "contact.updated", () => contactData(deps.db, c.id));
       return { contact: await contactDtoOf(deps.db, c), leadId: null, assignedTo: null };
     }
     let assignTo: string | null | "auto";
@@ -649,6 +652,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       },
       include: contactInclude,
     });
+    void emitEvent(deps.db, "contact.updated", () => contactData(deps.db, c.id));
     return contactDtoOf(deps.db, c);
   });
 

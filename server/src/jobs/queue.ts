@@ -5,6 +5,7 @@ import { dncExistsSql } from "../activity/dnc.js";
 import { ON_TAP, classifyTranscript } from "../calls/junk.js";
 import { getGateSettings } from "../adminSettings/ai.js";
 import { ON_CLICK_PRIORITY } from "../fireflies/waiting.js";
+import { callData, emitEvent } from "../webhooks/events.js";
 
 export const MAX_ATTEMPTS = 5;
 export const STALE_LOCK_MINUTES = 10;
@@ -115,7 +116,8 @@ export async function completeJob(
 ) {
   // Settings > AI > Transcription gate: when tagging is off nothing is tagged.
   const tagOn = (await getGateSettings(db)).tagJunkTranscripts;
-  return db.$transaction(async (tx) => {
+  let callId: string | null = null;
+  const ok = await db.$transaction(async (tx) => {
     const job = await tx.job.findFirst({ where: { id: jobId, status: "RUNNING", lockedBy: workerId, kind: "transcribe" } });
     if (!job) return false;
     // The server decides the tag for every provider (Fireflies sends none); the worker's tag is ignored.
@@ -172,8 +174,12 @@ export async function completeJob(
       await queueAfterText(tx, job.callId, job.priority, opts);
     }
     if (opts.compress) await queueCompression(tx, job.callId);
+    callId = job.callId;
     return true;
   });
+  const done: string | null = callId;
+  if (ok && done) void emitEvent(db, "call.transcribed", () => callData(db, done));
+  return ok;
 }
 
 export interface TranslationUsage {

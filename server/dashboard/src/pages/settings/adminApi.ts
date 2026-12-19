@@ -102,6 +102,11 @@ export interface ApiGroup {
   enabled: boolean;
   rotateGraceHours: number;
   defaultRateLimitPerMin: number;
+  webhooksEnabled: boolean;
+  webhookMaxAttempts: number;
+  webhookTimeoutSec: number;
+  webhookPauseAfterFailures: number;
+  connectEnabled: boolean;
 }
 
 export interface GroupTypes {
