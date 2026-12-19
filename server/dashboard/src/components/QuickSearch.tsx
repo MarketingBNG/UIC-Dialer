@@ -159,7 +159,8 @@ export function QuickSearch({
                       {[c.name && c.company, c.phoneE164].filter(Boolean).join(" · ")}
                     </div>
                   </div>
-                  <span className="hidden text-xs text-muted-foreground group-data-[selected=true]:inline">Enter to call</span>
+                  {/* Hint hidden on phones, where it squeezed the name to "Ravi …". */}
+                  <span className="hidden text-xs text-muted-foreground sm:group-data-[selected=true]:inline">Enter to call</span>
                   <Tip content="Open contact (Ctrl+Enter)"><Button
                     variant="ghost"
                     size="sm"
