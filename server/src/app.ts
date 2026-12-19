@@ -37,13 +37,13 @@ import { publicApiRoutes } from "./routes/publicApi.js";
 import { webhookAdminRoutes } from "./routes/webhooks.js";
 import { connectAdminRoutes, deviceAdminRoutes } from "./routes/connect.js";
 
-import { isPrivateAddress } from "./webhooks/send.js";
+import { trustedProxy } from "./auth/proxy.js";
 
 export async function buildApp(deps: Deps, opts: FastifyServerOptions = {}) {
   const app = Fastify({
-    // Behind Coolify's reverse proxy: trust only private-network hops, so req.ip is the address the proxy saw
-    // (the right-most public X-Forwarded-For entry), never one the caller wrote at the start of the header.
-    trustProxy: (addr: string) => isPrivateAddress(addr.replace(/^::ffff:/i, "")),
+    // Behind Cloudflare and Coolify's proxy: trust only those hops, so req.ip is the real visitor, never an address
+    // the caller wrote at the start of X-Forwarded-For (src/auth/proxy.ts).
+    trustProxy: trustedProxy(deps.config.TRUSTED_PROXIES),
     bodyLimit: 1024 * 1024, // JSON bodies; audio is streamed separately
     ...opts,
   });

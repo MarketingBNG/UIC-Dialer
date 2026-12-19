@@ -59,6 +59,12 @@ const schema = z.object({
     .default("false")
     .transform((v) => v === "true" || v === "1"),
 
+  // Extra proxy addresses to trust in X-Forwarded-For besides Cloudflare and private networks (comma-separated CIDRs).
+  TRUSTED_PROXIES: z
+    .string()
+    .default("")
+    .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean)),
+
   // Development / tests only: lets webhooks reach localhost and private addresses (and plain http). Never in production.
   WEBHOOK_ALLOW_PRIVATE: z
     .enum(["true", "false", "1", "0", ""])

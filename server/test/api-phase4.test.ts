@@ -108,6 +108,16 @@ describe("caller address", () => {
     const row = await t.db.auditLog.findFirstOrThrow({ where: { action: "API_KEY_CHANGE" }, orderBy: { createdAt: "desc" } });
     expect(row.ip).toBe(real);
   });
+
+  it("behind Cloudflare: the visitor Cloudflare reports is the caller, not Cloudflare and not a made-up first entry", async () => {
+    const res = await newKey({ allowedIps: ["198.51.100.0/24"] });
+    const key = res.json().key as string;
+    // visitor wrote 6.6.6.6; Cloudflare appended the visitor 198.51.100.20; Coolify's proxy appended Cloudflare's 104.16.1.1.
+    const ok = await t.app.inject({ method: "GET", url: "/v1/me", headers: bearer(key, "6.6.6.6, 198.51.100.20, 104.16.1.1") });
+    expect(ok.statusCode, ok.body).toBe(200);
+    const no = await t.app.inject({ method: "GET", url: "/v1/me", headers: bearer(key, "198.51.100.20, 203.0.113.9, 104.16.1.1") });
+    expect(no.statusCode).toBe(403);
+  });
 });
 
 describe("older tokens", () => {
