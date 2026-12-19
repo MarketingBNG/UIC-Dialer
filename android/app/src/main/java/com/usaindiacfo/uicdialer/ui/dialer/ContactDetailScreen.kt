@@ -259,11 +259,11 @@ class ContactDetailViewModel(private val c: AppContainer, val phone: String) : V
         }
     }
 
-    /** POST /v1/dnc, then refresh the local hashes so every screen warns at once. */
+    /** POST /v1/dnc, then forget this number's group so every screen asks again and warns at once. */
     fun markDnc(reason: String) = viewModelScope.launch {
         try {
             c.apiClient.markDnc(_state.value.contact?.phoneE164 ?: phone, reason)
-            c.deviceConfigRepository.syncDnc()
+            c.dncCheck.forget(_state.value.contact?.phoneE164 ?: phone)
             _state.update { it.copy(message = "Marked do-not-call") }
             load()
         } catch (e: IOException) {

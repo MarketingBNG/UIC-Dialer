@@ -42,10 +42,16 @@ class AppContainer(private val context: Context) {
     val db by lazy { AppDatabase.build(context) }
     val googleSignIn by lazy { GoogleSignIn(BuildConfig.GOOGLE_WEB_CLIENT_ID) }
     val authRepository by lazy { AuthRepository(context, apiClient, tokenStore, db, googleSignIn) }
-    val deviceConfigRepository by lazy { DeviceConfigRepository(context, apiClient, db.clientHashes(), db.dncHashes()) }
+    val deviceConfigRepository by lazy { DeviceConfigRepository(context, apiClient) }
+    /** Client / do-not-call checks by number group; the lists themselves never come to the phone. */
+    val numberLists by lazy {
+        com.usaindiacfo.uicdialer.sync.NumberLists(db.numberBuckets(), { prefixes ->
+            apiClient.numberLookup(prefixes).buckets.mapValues { (_, b) -> b.client to b.dnc }
+        })
+    }
     val contactCache by lazy { com.usaindiacfo.uicdialer.dialer.ContactCache(context) }
     val outcomeCatalog by lazy { com.usaindiacfo.uicdialer.dialer.OutcomeCatalog(context) { apiClient } }
-    val dncCheck by lazy { com.usaindiacfo.uicdialer.dialer.DncCheck(db.dncHashes()) }
+    val dncCheck by lazy { com.usaindiacfo.uicdialer.dialer.DncCheck(numberLists) }
     val liveEvents by lazy {
         com.usaindiacfo.uicdialer.dialer.LiveEvents(apiClient, appScope) { tokenStore.user.value != null }
             .apply { onDial = { com.usaindiacfo.uicdialer.dialer.RemoteDialService.handleDial(context, it) } }
@@ -67,8 +73,6 @@ class AppContainer(private val context: Context) {
                 com.usaindiacfo.uicdialer.reminders.Notifications.cancel(context, com.usaindiacfo.uicdialer.reminders.Notifications.SIGNED_OUT_ID)
                 // Sign-out stops "Calls from PC"; without this it stayed off until the app was opened again.
                 com.usaindiacfo.uicdialer.dialer.RemoteDialService.startIfEnabled(context)
-                // The do-not-call list is wiped at sign-out: fetch it now, not at the first sync.
-                appScope.launch { runCatching { deviceConfigRepository.syncDnc() } }
             }
             else {
                 com.usaindiacfo.uicdialer.reminders.Reminders.clearSession(context)

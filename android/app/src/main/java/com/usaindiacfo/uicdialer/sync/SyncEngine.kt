@@ -47,7 +47,7 @@ class SyncEngine(private val context: Context, private val c: AppContainer) {
     private val prefs = SyncPrefs(context)
     /** Calls the rep started from the app (last 24 h): those recordings are reported as via=APP. */
     private val appDials by lazy { DialPrefs(context).recentAppDials }
-    private val contacts: ContactCheck by lazy { AndroidContactCheck(context, c.db.clientHashes()) }
+    private val contacts: ContactCheck by lazy { AndroidContactCheck(context, c.numberLists) }
 
     /** Set by a phone-wide stop (server 429, missing Contacts permission): end this run, WorkManager retries later. */
     @Volatile private var stopRun = false

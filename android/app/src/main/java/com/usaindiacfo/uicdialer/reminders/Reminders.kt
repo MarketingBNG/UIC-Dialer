@@ -168,11 +168,12 @@ object Reminders {
         val entries = CallLogMatcher.query(context, from, now)
         val found = MissedCallLogic.newMissed(entries, from, now)
         val cfg = c.deviceConfigRepository.current()
-        val contacts = AndroidContactCheck(context, c.db.clientHashes())
+        val contacts = AndroidContactCheck(context, c.numberLists)
         val dao = c.db.pendingMissed()
         val known = c.deviceConfigRepository.settingsKnown()
         val fresh = ArrayList<MissedCall>()
         var heldAt: Long? = null
+        if (cfg.businessOnly && known) contacts.prefetch(found.map { it.number })
         for (m in found) { // oldest first
             // Same privacy rules as recordings: excluded numbers and personal contacts (business-only) never leave the phone.
             when (PrivacyFilter.decide(m.number, cfg, contacts, settingsKnown = known)) {

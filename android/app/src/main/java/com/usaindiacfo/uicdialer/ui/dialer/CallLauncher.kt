@@ -158,12 +158,11 @@ fun rememberCaller(): Caller {
                 checking = true
                 scope.launch {
                     try {
-                        // Any trouble in the freshness check falls back to the list already on the phone.
-                        val haveList = runCatching { container.deviceConfigRepository.dncReadyForDial(container.appScope) }.getOrDefault(true)
-                        when {
-                            dncCheck.isDnc(r.number) -> warn = r
-                            !haveList -> unchecked = r
-                            else -> placeNow(r)
+                        // A fresh answer for this number (waits briefly); unknown = offline and never checked before.
+                        when (dncCheck.check(r.number, com.usaindiacfo.uicdialer.dialer.DncCheck.DIAL_MAX_AGE_MS)) {
+                            true -> warn = r
+                            null -> unchecked = r
+                            false -> placeNow(r)
                         }
                     } finally {
                         checking = false

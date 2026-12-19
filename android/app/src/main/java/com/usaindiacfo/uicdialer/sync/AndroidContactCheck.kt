@@ -6,12 +6,11 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
-import com.usaindiacfo.uicdialer.data.db.ClientHashDao
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Business-only lookups: the phone's contacts (PhoneLookup) and the cached, hashed client list. */
-class AndroidContactCheck(private val context: Context, private val clients: ClientHashDao) : ContactCheck {
+/** Business-only lookups: the phone's contacts (PhoneLookup) and the client list, checked by group (NumberLists). */
+class AndroidContactCheck(private val context: Context, private val lists: NumberLists) : ContactCheck {
     override suspend fun isSavedContact(phone: String): Boolean? = withContext(Dispatchers.IO) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
             return@withContext null
@@ -27,7 +26,15 @@ class AndroidContactCheck(private val context: Context, private val clients: Cli
         }
     }
 
-    override suspend fun isClientHash(hash: String): Boolean = clients.contains(hash)
+    override suspend fun isClientHash(hash: String): Boolean? =
+        runCatching { lists.status(hash, NumberLists.CLIENT_MAX_AGE_MS).client }.getOrNull()
 
-    override suspend fun clientListLoaded(): Boolean = clients.loaded()
+    /** Only saved contacts need the client list (see PrivacyFilter.decide): fetch their groups in one go. */
+    override suspend fun prefetch(phones: List<String?>) {
+        val hashes = phones.filterNotNull().distinct()
+            .filter { PrivacyFilter.key(it).isNotEmpty() && isSavedContact(it) != false }
+            .map { PrivacyFilter.hashKey(PrivacyFilter.key(it)) }
+            .distinct()
+        runCatching { lists.prefetch(hashes, NumberLists.CLIENT_MAX_AGE_MS) }
+    }
 }

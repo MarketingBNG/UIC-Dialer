@@ -13,8 +13,12 @@ class PrivacyFilterTest {
             asked += phone
             return contacts?.any { PrivacyFilter.key(it) == PrivacyFilter.key(phone) }
         }
-        override suspend fun isClientHash(hash: String) = clientNumbers.any { PrivacyFilter.hashKey(PrivacyFilter.key(it)) == hash }
-        override suspend fun clientListLoaded() = loaded
+        val clientAsked = mutableListOf<String>()
+        /** [loaded] false = the number's group can't be fetched (offline, never checked): unknown. */
+        override suspend fun isClientHash(hash: String): Boolean? {
+            clientAsked += hash
+            return if (!loaded) null else clientNumbers.any { PrivacyFilter.hashKey(PrivacyFilter.key(it)) == hash }
+        }
     }
 
     private val business = DeviceConfig(businessOnly = true)
@@ -68,6 +72,16 @@ class PrivacyFilterTest {
         assertEquals(PrivacyDecision.Hold(PrivacyFilter.NEED_CONTACTS), decide("+91 98765 43210", business, Fake(contacts = null)))
         // A client-list number doesn't need the contacts check at all.
         assertEquals(PrivacyDecision.Upload, decide("9876543210", business, Fake(contacts = null, clientNumbers = setOf("9876543210"))))
+    }
+
+    @Test fun numbersThatArentSavedContactsNeverAskTheServer() {
+        val f = Fake(contacts = emptySet(), loaded = false)
+        assertEquals(PrivacyDecision.Upload, decide("+91 91111 22222", business, f))
+        assertEquals(emptyList<String>(), f.clientAsked)
+    }
+
+    @Test fun withoutContactsPermissionAnUnknownClientListHolds() {
+        assertEquals(PrivacyDecision.Hold(PrivacyFilter.NEED_CONTACTS), decide("9876543210", business, Fake(contacts = null, loaded = false)))
     }
 
     @Test fun excludedWinsOverClientList() {

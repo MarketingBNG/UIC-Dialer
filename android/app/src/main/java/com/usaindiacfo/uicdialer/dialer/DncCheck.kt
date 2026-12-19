@@ -1,24 +1,45 @@
 package com.usaindiacfo.uicdialer.dialer
 
-import com.usaindiacfo.uicdialer.data.db.DncHashDao
+import com.usaindiacfo.uicdialer.sync.NumberLists
 import com.usaindiacfo.uicdialer.sync.PrivacyFilter
 
-/** Local do-not-call check against the hashed list (same key and hash as the client list and the server). */
-class DncCheck(private val dao: DncHashDao) {
-    suspend fun isDnc(number: String?): Boolean {
+/**
+ * Do-not-call check for one number (same key and hash as the client list and the server). The list isn't on the
+ * phone: the number's group is asked for when the copy on the phone is older than the caller allows (see NumberLists).
+ */
+class DncCheck(private val lists: NumberLists) {
+    /**
+     * True / false, or null when it can't be known (offline and the number's group was never fetched).
+     * Waits at most [waitMs] for the server.
+     */
+    suspend fun check(number: String?, maxAgeMs: Long = BACKGROUND_MAX_AGE_MS, waitMs: Long = DIAL_WAIT_MS): Boolean? {
         val h = hashFor(number) ?: return false
-        return runCatching { dao.contains(h) }.getOrDefault(false)
+        return runCatching { lists.status(h, maxAgeMs, waitMs).dnc }.getOrNull()
+    }
+
+    /** For screens that only warn: unknown counts as not do-not-call. */
+    suspend fun isDnc(number: String?): Boolean = check(number) == true
+
+    /** Only what's on the phone already (no waiting), for places that can't wait for the network. */
+    suspend fun isDncCached(number: String?): Boolean {
+        val h = hashFor(number) ?: return false
+        return runCatching { lists.cached(h).dnc == true }.getOrDefault(false)
+    }
+
+    /** After marking a number do-not-call: the next check asks the server instead of the old copy. */
+    suspend fun forget(number: String?) {
+        hashFor(number)?.let { runCatching { lists.forget(it) } }
     }
 
     companion object {
-        /** Before a dial the list is fetched when a quick check is due: never downloaded, or last confirmed over 5 min ago. */
+        /** Before a dial the number's group is re-checked when the copy on the phone is older than this. */
         const val DIAL_MAX_AGE_MS = 5 * 60_000L
-        /** In the background (sync runs after each call and periodically) it is refreshed every 30 min. */
+        /** Elsewhere (contact screen, reminders) a 30-minute-old copy is fine. */
         const val BACKGROUND_MAX_AGE_MS = 30 * 60_000L
-        /** The longest a dial waits for that check; the download carries on in the background. */
+        /** The longest a dial waits for that check. */
         const val DIAL_WAIT_MS = 2_500L
 
-        /** True when the list should be fetched: never downloaded, never confirmed, or confirmed too long ago. */
+        /** True when a copy fetched at [checkedAtMs] is too old (or from a clock that went backwards). */
         fun needsSync(loaded: Boolean, checkedAtMs: Long, nowMs: Long, maxAgeMs: Long): Boolean =
             !loaded || nowMs - checkedAtMs !in 0..maxAgeMs
 

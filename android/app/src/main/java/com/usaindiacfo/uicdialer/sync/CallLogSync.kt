@@ -79,7 +79,7 @@ class CallLogSync(private val context: Context, private val c: AppContainer) {
 
     suspend fun run(cfg: DeviceConfig, isStopped: () -> Boolean): CallLogOutcome = withContext(Dispatchers.IO) {
         if (!CallLogMatcher.hasPermission(context)) return@withContext CallLogOutcome.DONE
-        val contacts = AndroidContactCheck(context, c.db.clientHashes())
+        val contacts = AndroidContactCheck(context, c.numberLists)
         val appDials = DialPrefs(context).recentAppDials
         val sims = SimInfo.active(context)
         val accounts = SimInfo.accountToSub(context)
@@ -93,6 +93,8 @@ class CallLogSync(private val context: Context, private val c: AppContainer) {
                 if (cursor < 0) prefs.callLogCursor = maxId() ?: -1L
                 return@withContext CallLogOutcome.DONE
             }
+            // One request for the client-list groups of the whole batch, not one per saved contact.
+            if (cfg.businessOnly && settingsKnown) contacts.prefetch(rows.map { it.number })
             val plan = CallLogPlan.plan(rows.map { it to PrivacyFilter.decide(it.number, cfg, contacts, settingsKnown) })
             if (plan.send.isNotEmpty()) {
                 try {

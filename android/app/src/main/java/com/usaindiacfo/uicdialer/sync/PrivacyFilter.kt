@@ -8,11 +8,14 @@ interface ContactCheck {
     /** True if saved in the phone's contacts, false if not, null if the Contacts permission is missing. */
     suspend fun isSavedContact(phone: String): Boolean?
 
-    /** True if [hash] (see [PrivacyFilter.hashKey]) is on the server's client list. */
-    suspend fun isClientHash(hash: String): Boolean
+    /**
+     * True / false if [hash] (see [PrivacyFilter.hashKey]) is / isn't on the server's client list; null when that
+     * can't be known now (offline and the number's group was never fetched).
+     */
+    suspend fun isClientHash(hash: String): Boolean?
 
-    /** True once the client list has been downloaded at least once (an empty list is a valid list). */
-    suspend fun clientListLoaded(): Boolean
+    /** Fetch what [phones] will need in one go before deciding many of them (optional). */
+    suspend fun prefetch(phones: List<String?>) {}
 }
 
 sealed interface PrivacyDecision {
@@ -70,12 +73,13 @@ object PrivacyFilter {
         if (!cfg.businessOnly) return PrivacyDecision.Upload
         val k = phone?.let(::key).orEmpty()
         if (k.isEmpty()) return PrivacyDecision.Skip(HIDDEN)
-        if (contacts.isClientHash(hashKey(k))) return PrivacyDecision.Upload
-        return when (contacts.isSavedContact(phone!!)) {
-            null -> PrivacyDecision.Hold(NEED_CONTACTS)
-            // Skipping is final, so never skip a saved contact before the client list has arrived.
-            true -> if (contacts.clientListLoaded()) PrivacyDecision.Skip(PERSONAL) else PrivacyDecision.Hold(NEED_CLIENT_LIST)
-            false -> PrivacyDecision.Upload
-        }
+        // Phone contacts first (on the phone): numbers that aren't saved contacts upload without asking the server.
+        val saved = contacts.isSavedContact(phone!!)
+        if (saved == false) return PrivacyDecision.Upload
+        val client = contacts.isClientHash(hashKey(k))
+        if (client == true) return PrivacyDecision.Upload
+        if (saved == null) return PrivacyDecision.Hold(NEED_CONTACTS)
+        // Skipping is final, so never skip a saved contact while the client list can't be checked.
+        return if (client == false) PrivacyDecision.Skip(PERSONAL) else PrivacyDecision.Hold(NEED_CLIENT_LIST)
     }
 }

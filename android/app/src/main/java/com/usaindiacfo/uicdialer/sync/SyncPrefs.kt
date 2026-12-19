@@ -70,19 +70,7 @@ class SyncPrefs(context: Context) {
         get() = prefs.getLong(KEY_CALL_LOG_CURSOR, -1L)
         set(v) = prefs.edit().putLong(KEY_CALL_LOG_CURSOR, v).apply()
 
-    /** ETag of the last GET /v1/dnc/hashes (only sent while the dnc_hashes table is loaded). */
-    var dncEtag: String?
-        get() = prefs.getString(KEY_DNC_ETAG, null)
-        set(v) = prefs.edit().apply { if (v == null) remove(KEY_DNC_ETAG) else putString(KEY_DNC_ETAG, v) }.apply()
-
-    /** When the do-not-call list was last confirmed with the server (a 304 counts); 0 = never. */
-    var dncCheckedAt: Long
-        get() = prefs.getLong(KEY_DNC_CHECKED, 0L)
-        set(v) = prefs.edit().putLong(KEY_DNC_CHECKED, v).apply()
-
     companion object {
-        private const val KEY_DNC_CHECKED = "dnc_checked_at"
-        private const val KEY_DNC_ETAG = "dnc_etag"
         private const val KEY_CALL_LOG_CURSOR = "call_log_cursor"
         private const val KEY_STOP = "last_stop_reason"
         private const val KEY_BACKLOG_SCAN = "backlog_scan_at"

@@ -47,7 +47,7 @@ object ExternalCallPrompt {
         // would look it up on the server and could log it there).
         val c = context.container
         val known = runCatching { c.deviceConfigRepository.settingsKnown() }.getOrDefault(false)
-        val decision = PrivacyFilter.decide(number, c.deviceConfigRepository.current(), AndroidContactCheck(context, c.db.clientHashes()), known)
+        val decision = PrivacyFilter.decide(number, c.deviceConfigRepository.current(), AndroidContactCheck(context, c.numberLists), known)
         if (decision !is PrivacyDecision.Upload) return
         prefs.pending = PendingDial(DialLogic.cleanNumber(number), call.dateMs, UUID.randomUUID().toString())
         val who = call.cachedName?.takeIf { it.isNotBlank() } ?: number

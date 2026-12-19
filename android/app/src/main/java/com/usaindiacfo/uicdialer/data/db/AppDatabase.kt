@@ -7,14 +7,13 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [RecordingEntity::class, CachedCallEntity::class, ClientHashEntity::class, PendingActivityEntity::class, PendingMissedEntity::class, DncHashEntity::class], version = 8, exportSchema = true)
+@Database(entities = [RecordingEntity::class, CachedCallEntity::class, NumberBucketEntity::class, PendingActivityEntity::class, PendingMissedEntity::class], version = 9, exportSchema = true)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun recordings(): RecordingDao
     abstract fun cachedCalls(): CachedCallDao
-    abstract fun clientHashes(): ClientHashDao
+    abstract fun numberBuckets(): NumberBucketDao
     abstract fun pendingActivities(): PendingActivityDao
     abstract fun pendingMissed(): PendingMissedDao
-    abstract fun dncHashes(): DncHashDao
 
     /**
      * Session ended by the server (revoked device, expired refresh): drop cached and sync state but keep queued
@@ -23,7 +22,7 @@ abstract class AppDatabase : RoomDatabase() {
      */
     fun clearExceptQueuedActivities() = runInTransaction {
         val db = openHelper.writableDatabase
-        listOf("recordings", "cached_calls", "client_hashes", "pending_missed", "dnc_hashes").forEach { db.execSQL("DELETE FROM `$it`") }
+        listOf("recordings", "cached_calls", "number_buckets", "pending_missed").forEach { db.execSQL("DELETE FROM `$it`") }
     }
 
     companion object {
@@ -91,9 +90,21 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v9: the whole hashed client / do-not-call lists are gone from phones (they could be turned back into numbers);
+         * only the groups of numbers actually checked are kept (number_buckets, see sync/NumberLists.kt).
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `client_hashes`")
+                db.execSQL("DROP TABLE IF EXISTS `dnc_hashes`")
+                db.execSQL("CREATE TABLE IF NOT EXISTS `number_buckets` (`prefix` TEXT NOT NULL, `client` TEXT NOT NULL, `dnc` TEXT NOT NULL, `fetchedAt` INTEGER NOT NULL, PRIMARY KEY(`prefix`))")
+            }
+        }
+
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "uic.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
     }

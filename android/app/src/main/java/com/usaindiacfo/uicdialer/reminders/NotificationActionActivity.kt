@@ -49,9 +49,12 @@ class NotificationActionActivity : Activity() {
         finish()
     }
 
-    /** One indexed Room lookup; this trampoline has no UI to wait in, so it blocks briefly off the main thread. */
+    /**
+     * What the phone already knows (one indexed Room lookup, no network): this trampoline has no UI to wait in, so
+     * it blocks briefly off the main thread. The call screen it opens checks again with the server.
+     */
     private fun isDnc(phone: String): Boolean =
-        runCatching { runBlocking(Dispatchers.IO) { container.dncCheck.isDnc(phone) } }.getOrDefault(false)
+        runCatching { runBlocking(Dispatchers.IO) { container.dncCheck.isDncCached(phone) } }.getOrDefault(false)
 
     companion object {
         const val EXTRA_ACTION = "action"

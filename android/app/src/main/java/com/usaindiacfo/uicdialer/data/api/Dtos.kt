@@ -549,7 +549,10 @@ data class FirefliesPatch(
 // ---- Privacy (M3): client list, retention / PII settings, audit log ---------
 
 /** GET /v1/device/client-numbers: sha256 hex of each client number's key (see PrivacyFilter.key). */
-@Serializable data class ClientNumberHashes(val hashes: List<String> = emptyList())
+/** POST /v1/device/number-lookup: groups of the client / do-not-call lists by hash prefix (see sync/NumberLists). */
+@Serializable data class NumberLookupRequest(val prefixes: List<String>)
+@Serializable data class NumberBucketDto(val client: List<String> = emptyList(), val dnc: List<String> = emptyList())
+@Serializable data class NumberLookupResponse(val prefixLength: Int = 5, val buckets: Map<String, NumberBucketDto> = emptyMap())
 
 @Serializable data class ClientNumberDto(val id: String, val raw: String, val label: String? = null, val createdAt: String)
 @Serializable data class ClientNumberList(val items: List<ClientNumberDto> = emptyList(), val count: Int = 0)
