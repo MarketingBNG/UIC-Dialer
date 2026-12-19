@@ -10,6 +10,12 @@ import { getSalesOsSettings } from "../adminSettings/salesOs.js";
  */
 export const SCOPES = {
   "leads:write": "Send new leads",
+  "contacts:read": "Read contacts",
+  "contacts:write": "Update contacts and add notes",
+  "calls:read": "Read calls, transcripts and summaries",
+  "recordings:read": "Download call recordings",
+  "activities:read": "Read activity (calls logged, messages, notes)",
+  "followups:write": "Close follow-up tasks",
   "reports:read": "Read spending reports",
 } as const;
 export type Scope = keyof typeof SCOPES | "salesos:events";

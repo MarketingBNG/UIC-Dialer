@@ -4,6 +4,7 @@ import { SCOPES, requireApiKey, type Scope } from "../auth/apiKey.js";
 import { HttpError, type Deps } from "../context.js";
 import { ingestLead } from "../leads/ingest.js";
 import { SpendMonth, spendReport } from "../spend.js";
+import { DATA_ENDPOINTS, publicDataRoutes } from "./publicData.js";
 
 /**
  * The public API for other apps (docs/api.md). One key type (Settings > API & apps), one header
@@ -11,15 +12,19 @@ import { SpendMonth, spendReport } from "../spend.js";
  * The spec at /v1/openapi.json and the /docs page are built from ENDPOINTS below, so they can't drift apart.
  */
 
-interface Endpoint {
-  method: "GET" | "POST";
+export interface Endpoint {
+  method: "GET" | "POST" | "PATCH";
   path: string;
   summary: string;
   description: string;
   scope: Scope | null;
   query?: { name: string; description: string; example: string; required?: boolean }[];
-  body?: { description: string; example: object };
+  body?: { description: string; example: object; optional?: boolean };
   response: object;
+  /** Success status when not 200 (e.g. 201 for creates). */
+  status?: number;
+  /** Answers with a file (audio), not JSON; supports Range (206). */
+  binary?: boolean;
 }
 
 const ENDPOINTS: Endpoint[] = [
@@ -53,6 +58,8 @@ const ENDPOINTS: Endpoint[] = [
   },
 ];
 
+ENDPOINTS.push(...DATA_ENDPOINTS);
+
 const ERRORS: [string, number, string][] = [
   ["UNAUTHORIZED", 401, "No key, or a wrong / revoked key"],
   ["FORBIDDEN_SCOPE", 403, "The key doesn't have the permission this needs"],
@@ -80,10 +87,18 @@ export function openApiSpec(baseUrl: string) {
         summary: e.summary,
         description: e.description + (e.scope ? `\n\nNeeds the \`${e.scope}\` permission.` : ""),
         security: [{ apiKey: [] }],
-        ...(e.query ? { parameters: e.query.map((q) => ({ name: q.name, in: "query", required: !!q.required, description: q.description, schema: { type: "string", example: q.example } })) } : {}),
-        ...(e.body ? { requestBody: { required: true, content: { "application/json": { schema: { type: "object" }, example: e.body.example } } } } : {}),
+        parameters: [
+          ...[...e.path.matchAll(/\{(\w+)\}/g)].map((m) => ({ name: m[1], in: "path", required: true, schema: { type: "string", format: "uuid" } })),
+          ...(e.query ?? []).map((q) => ({ name: q.name, in: "query", required: !!q.required, description: q.description, schema: { type: "string", example: q.example } })),
+        ],
+        ...(e.body ? { requestBody: { required: !e.body.optional, content: { "application/json": { schema: { type: "object" }, example: e.body.example } } } } : {}),
         responses: {
-          "200": { description: "OK", content: { "application/json": { example: e.response } } },
+          ...(e.binary
+            ? {
+                "200": { description: "The file", content: { "audio/*": { schema: { type: "string", format: "binary" } } } },
+                "206": { description: "Part of the file (Range request)", content: { "audio/*": { schema: { type: "string", format: "binary" } } } },
+              }
+            : { [String(e.status ?? 200)]: { description: "OK", content: { "application/json": { example: e.response } } } }),
           default: { description: "Error", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
         },
       },
@@ -124,7 +139,7 @@ export function docsHtml(baseUrl: string) {
     (e) => `<section><h3><span class="m ${e.method}">${e.method}</span> <code>${esc(e.path)}</code> · ${esc(e.summary)}</h3>
 <p>${code(e.description)}</p><p class="muted">Permission: ${e.scope ? `<code>${e.scope}</code>` : "any key"}</p>
 ${e.query ? `<p>Query: ${e.query.map((q) => `<code>${q.name}</code> (${esc(q.description)}${q.required ? ", required" : ""})`).join(", ")}</p>` : ""}
-<pre>${esc(curl(e))}</pre><p class="muted">Answer:</p><pre>${esc(JSON.stringify(e.response, null, 2))}</pre></section>`,
+<pre>${esc(curl(e))}</pre><p class="muted">Answer${e.status ? ` (${e.status})` : ""}:</p>${e.binary ? "<p>The audio file (send a <code>Range</code> header for part of it).</p>" : `<pre>${esc(JSON.stringify(e.response, null, 2))}</pre>`}</section>`,
   ).join("\n");
   const errs = ERRORS.map(([c, s, d]) => `<tr><td><code>${c}</code></td><td>${s}</td><td>${esc(d)}</td></tr>`).join("");
   const scopes = Object.entries(SCOPES).map(([s, d]) => `<tr><td><code>${s}</code></td><td>${esc(d)}</td></tr>`).join("");
@@ -190,6 +205,8 @@ export async function publicApiRoutes(app: FastifyInstance, deps: Deps) {
     const { ok: _, ...lead } = r.body;
     return reply.code(r.status).send(lead);
   });
+
+  await publicDataRoutes(app, deps);
 
   app.get("/v1/reports/spend", { preHandler: requireApiKey(deps, "reports:read") }, async (req) => {
     const m = SpendMonth.safeParse((req.query as { month?: unknown }).month);

@@ -80,6 +80,8 @@ enum AuditAction {
   DNC_OVERRIDE
   // Settings > API & apps: a key made, changed, rotated or revoked.
   API_KEY_CHANGE
+  // A connected app changed data through the public API (detail.apiKey says which).
+  API_WRITE
 }
 
 // Emails that may never sign in (admin "Blocked" list), whether or not they have an account yet.

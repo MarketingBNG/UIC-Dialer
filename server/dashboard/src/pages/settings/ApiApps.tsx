@@ -54,7 +54,8 @@ interface Connect {
 // Quick picks; "Custom" leaves the boxes as they are.
 const PRESETS: { label: string; scopes: string[] }[] = [
   { label: "Lead form or ad platform", scopes: ["leads:write"] },
-  { label: "Reporting", scopes: ["reports:read"] },
+  { label: "CRM sync", scopes: ["contacts:read", "contacts:write", "calls:read", "activities:read", "followups:write"] },
+  { label: "Reporting", scopes: ["reports:read", "calls:read", "activities:read"] },
 ];
 
 /** Settings > API & apps (admin): keys other apps use, the API's switches, and the docs link. */
