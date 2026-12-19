@@ -1,3 +1,4 @@
+import type { Db } from "../db.js";
 import type { Prisma } from "../generated/prisma/client.js";
 
 /** A call as the public API and webhooks show it (src/routes/publicData.ts, src/webhooks). */
@@ -33,5 +34,25 @@ export function callDto(c: CallRow) {
     summary: c.transcript?.summary ?? null,
     sentiment: c.transcript?.sentiment ?? null,
     junk: c.transcript?.tag ?? null,
+  };
+}
+
+/** One call with its transcript, action items and score (GET /v1/data/calls/{id}, call.transcribed). */
+export async function callDetail(db: Db, id: string) {
+  const call = await db.call.findUnique({
+    where: { id },
+    select: {
+      ...callSelect,
+      transcript: { select: { summary: true, sentiment: true, tag: true, text: true, textEn: true, language: true, actionItems: true, speakerRoles: true } },
+      score: { select: { overall: true, scriptAdherence: true, sentiment: true, objections: true, nextStep: true, strengths: true, improvements: true } },
+    },
+  });
+  if (!call) return null;
+  const t = call.transcript;
+  return {
+    ...callDto(call),
+    transcript: t ? { text: t.text, textEn: t.textEn, language: t.language, speakerRoles: t.speakerRoles } : null,
+    actionItems: t?.actionItems ?? [],
+    score: call.score,
   };
 }

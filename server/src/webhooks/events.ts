@@ -3,7 +3,7 @@ import type { Db } from "../db.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import { getApiSettings } from "../adminSettings/api.js";
 import { activityDto, contactDtoOf, contactInclude, outcomeDefSelect } from "../activity/service.js";
-import { callDto, callSelect } from "../calls/dto.js";
+import { callDetail, callDto, callSelect } from "../calls/dto.js";
 
 /**
  * Live updates for other apps (webhooks). Something happens here, emitEvent() writes one delivery per subscribed
@@ -20,7 +20,7 @@ export const EVENTS = {
 } as const;
 export type EventType = keyof typeof EVENTS;
 export const EVENT_TYPES = Object.keys(EVENTS) as EventType[];
-export const isEventType = (s: string): s is EventType => s in EVENTS;
+export const isEventType = (s: string): s is EventType => Object.hasOwn(EVENTS, s);
 
 /** Events a key with these permissions may receive. */
 export const eventsFor = (scopes: readonly string[]) => EVENT_TYPES.filter((t) => scopes.includes(EVENTS[t].scope));
@@ -103,6 +103,8 @@ export async function contactData(db: Db, id: string) {
   const c = await db.contact.findUnique({ where: { id }, include: contactInclude });
   return c ? contactDtoOf(db, c) : null;
 }
+/** call.transcribed: the full call, transcript included (the same as GET /v1/data/calls/{id}). */
+export const callDetailData = (db: Db, id: string) => callDetail(db, id);
 export async function callData(db: Db, id: string) {
   const c = await db.call.findUnique({ where: { id }, select: callSelect });
   return c ? callDto(c) : null;

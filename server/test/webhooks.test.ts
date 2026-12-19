@@ -84,7 +84,7 @@ async function newContact() {
 
 describe("webhook URL safety", () => {
   it("refuses private, local and non-https addresses", () => {
-    for (const ip of ["127.0.0.1", "10.1.2.3", "172.20.0.5", "192.168.1.1", "169.254.169.254", "::1", "fd00::1", "::ffff:10.0.0.1", "0.0.0.0"]) {
+    for (const ip of ["127.0.0.1", "10.1.2.3", "172.20.0.5", "192.168.1.1", "169.254.169.254", "::1", "fd00::1", "::ffff:10.0.0.1", "0.0.0.0", "::127.0.0.1", "::a00:1", "2002:7f00:1::"]) {
       expect(isPrivateAddress(ip), ip).toBe(true);
     }
     expect(isPrivateAddress("8.8.8.8")).toBe(false);
@@ -243,7 +243,7 @@ describe("webhooks", () => {
     invalidateWebhooks(t.db);
     await sender.tick();
     const mine = await t.db.webhookDelivery.findMany({ where: { endpointId: w.webhook.id } });
-    expect(mine.map((d) => d.status)).toEqual(["PENDING"]);
+    expect(mine.map((d) => d.status)).toEqual(["FAILED"]);
     expect(hits.some((h) => mine.some((d) => d.id === h.headers["x-uic-delivery"]))).toBe(false);
     await emitEvent(t.db, "contact.updated", async () => ({ id: "z" }));
     expect(await t.db.webhookDelivery.count({ where: { endpointId: w.webhook.id } })).toBe(1);
@@ -260,7 +260,7 @@ describe("webhooks", () => {
     expect(cut.statusCode, cut.body).toBe(200);
     await sender.tick();
     const mine = await t.db.webhookDelivery.findMany({ where: { endpointId: w.webhook.id } });
-    expect(mine.map((d) => d.status)).toEqual(["PENDING"]);
+    expect(mine.map((d) => d.status)).toEqual(["FAILED"]);
     // And new ones aren't queued straight away (the cache was cleared).
     await emitEvent(t.db, "call.created", async () => ({ id: "cut2" }));
     expect(await t.db.webhookDelivery.count({ where: { endpointId: w.webhook.id } })).toBe(1);
@@ -293,6 +293,56 @@ describe("webhooks", () => {
     expect((await t.app.inject({ method: "GET", url: "/api/webhooks", headers: agent })).statusCode).toBe(403);
     expect((await t.app.inject({ method: "DELETE", url: `/api/webhooks/${wid}`, headers: admin })).statusCode).toBe(204);
     expect(await t.db.webhookDelivery.count({ where: { endpointId: wid } })).toBe(0);
+  });
+
+  it("bug-hunt fixes: externalId dedupes, no-op edits send nothing, test/resend refuse when nothing would be sent", async () => {
+    await sender.tick();
+    hits = [];
+    // externalId (as documented) makes a repeat lead safe.
+    const src = await t.db.leadSource.create({ data: { name: `Ext ${randomUUID().slice(0, 6)}`, tokenHash: randomUUID(), tokenHint: "abcd", repPool: [rep.id] } });
+    const lk = await t.app.inject({ method: "POST", url: "/api/api-keys", headers: admin, payload: { name: "Ext", scopes: ["leads:write", "contacts:read"], leadSourceId: src.id } });
+    const lkey = lk.json().key as string;
+    const w = await addHook(lkey, ["lead.created", "contact.updated"]);
+    const lead = { phone: mobile(), name: "Ext Lead", externalId: `ext-${randomUUID()}` };
+    const one = await t.app.inject({ method: "POST", url: "/v1/leads", headers: bearer(lkey), payload: lead });
+    const two = await t.app.inject({ method: "POST", url: "/v1/leads", headers: bearer(lkey), payload: lead });
+    expect(one.statusCode, one.body).toBe(200);
+    expect(two.json().leadId).toBe(one.json().leadId);
+    await deliveriesOf(w.webhook.id);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await t.db.webhookDelivery.count({ where: { endpointId: w.webhook.id, type: "lead.created" } })).toBe(1);
+
+    // Adding an existing number with nothing new sends no contact.updated.
+    const c = await t.db.contact.findUniqueOrThrow({ where: { id: one.json().contactId } });
+    const same = await t.app.inject({ method: "POST", url: "/api/contacts", headers: admin, payload: { phone: c.phoneE164, name: c.name } });
+    expect(same.statusCode, same.body).toBeLessThan(300);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(await t.db.webhookDelivery.count({ where: { endpointId: w.webhook.id, type: "contact.updated" } })).toBe(0);
+
+    // Switched off: test and resend say why instead of queueing silently.
+    await t.app.inject({ method: "PATCH", url: `/v1/webhooks/${w.webhook.id}`, headers: bearer(lkey), payload: { enabled: false } });
+    const test = await t.app.inject({ method: "POST", url: `/v1/webhooks/${w.webhook.id}/test`, headers: bearer(lkey) });
+    expect(test.statusCode).toBe(409);
+    expect(test.json().error.message).toMatch(/switched off/);
+    const d = await t.db.webhookDelivery.findFirstOrThrow({ where: { endpointId: w.webhook.id } });
+    const resend = await t.app.inject({ method: "POST", url: `/api/webhook-deliveries/${d.id}/resend`, headers: admin, payload: {} });
+    expect(resend.statusCode).toBe(409);
+
+    // Built-in object names aren't permissions or events.
+    const bad = await t.app.inject({ method: "POST", url: "/api/api-keys", headers: admin, payload: { name: "Bad", scopes: ["toString"] } });
+    expect(bad.statusCode).toBe(400);
+    const badEv = await t.app.inject({ method: "POST", url: "/v1/webhooks", headers: bearer(lkey), payload: { url: hookUrl, events: ["constructor"] } });
+    expect(badEv.statusCode).toBe(400);
+  });
+
+  it("call.transcribed carries the transcript, like GET /v1/data/calls/{id}", async () => {
+    const { callDetailData } = await import("../src/webhooks/events.js");
+    const call = await t.db.call.create({
+      data: { userId: rep.id, phoneE164: mobile(), direction: "OUTGOING", startedAt: new Date(), originalSha256: randomUUID(), status: "TRANSCRIBED", transcript: { create: { text: "namaste", textEn: "hello", provider: "test", actionItems: ["Send quote"] } } },
+    });
+    const d = (await callDetailData(t.db, call.id))!;
+    expect(d.transcript).toMatchObject({ text: "namaste", textEn: "hello" });
+    expect(d.actionItems).toEqual(["Send quote"]);
   });
 
   it("docs and the OpenAPI spec list the events", async () => {
@@ -345,7 +395,8 @@ describe("one-click connect", () => {
     const a = await approve(req({ webhook_url: hookUrl, events: "call.transcribed" }));
     expect(a.state).toBe("st-123");
     expect(a.url.origin + a.url.pathname).toBe("https://crm.example.com/uic/cb");
-    const r = await swap({ code: a.code, redirect_uri: "https://crm.example.com/uic/cb" });
+    // Spaces around the redirect_uri (trimmed when approved) still match.
+    const r = await swap({ code: a.code, redirect_uri: " https://crm.example.com/uic/cb " });
     expect(r.statusCode, r.body).toBe(200);
     const body = r.json();
     expect(body.apiKey).toMatch(/^uic_/);

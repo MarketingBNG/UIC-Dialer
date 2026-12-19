@@ -10,7 +10,7 @@ import { activityDto, addActivity, contactDtoOf, contactDtos, contactInclude, ou
 import { FollowUpPatch, patchTask } from "../activity/followups.js";
 import { LeadFields, leadUpdate } from "../leads/tags.js";
 import type { Endpoint } from "./publicApi.js";
-import { callDto, callSelect } from "../calls/dto.js";
+import { callDetail, callDto, callSelect } from "../calls/dto.js";
 
 /**
  * Phase 2 of the public API: reading contacts, calls, recordings and activity, and a few safe writes.
@@ -275,22 +275,9 @@ export async function publicDataRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.get("/v1/data/calls/:id", { preHandler: requireApiKey(deps, "calls:read") }, async (req) => {
-    const call = await deps.db.call.findUnique({
-      where: { id: idOf(req) },
-      select: {
-        ...callSelect,
-        transcript: { select: { summary: true, sentiment: true, tag: true, text: true, textEn: true, language: true, actionItems: true, speakerRoles: true } },
-        score: { select: { overall: true, scriptAdherence: true, sentiment: true, objections: true, nextStep: true, strengths: true, improvements: true } },
-      },
-    });
+    const call = await callDetail(deps.db, idOf(req));
     if (!call) throw new HttpError(404, "Call not found", "NOT_FOUND");
-    const t = call.transcript;
-    return {
-      ...callDto(call),
-      transcript: t ? { text: t.text, textEn: t.textEn, language: t.language, speakerRoles: t.speakerRoles } : null,
-      actionItems: t?.actionItems ?? [],
-      score: call.score,
-    };
+    return call;
   });
 
   app.get("/v1/data/calls/:id/recording", { preHandler: requireApiKey(deps, "recordings:read") }, async (req, reply) => {

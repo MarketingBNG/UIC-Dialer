@@ -197,7 +197,7 @@ const DEFAULT_KEYS: Record<string, string[]> = {
   company: ["company", "company_name", "sender_company"],
   city: ["city", "sender_city"],
   note: ["message", "note", "comments", "query_message", "subject"],
-  externalId: ["id", "lead_id", "leadgen_id", "unique_query_id"],
+  externalId: ["id", "externalid", "external_id", "lead_id", "leadgen_id", "unique_query_id"],
 };
 
 export type FieldMap = Partial<Record<"name" | "phone" | "company" | "city" | "note", string>>;

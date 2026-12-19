@@ -1,5 +1,12 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { contactData, emitEvent } from "../webhooks/events.js";
+
+/** Fields an app sees on a contact: contact.updated is only sent when one of them really changed. */
+const WATCHED = ["name", "company", "city", "status", "nextFollowUpAt", "ownerId", "leadStatus", "tags"] as const;
+function contactChanged(before: Partial<Record<(typeof WATCHED)[number], unknown>>, after: Partial<Record<(typeof WATCHED)[number], unknown>>) {
+  const v = (x: unknown) => (x instanceof Date ? x.toISOString() : JSON.stringify(x ?? null));
+  return WATCHED.some((k) => k in before && v(before[k]) !== v(after[k]));
+}
 import { salesOsResearch } from "../salesos/research.js";
 import { z } from "zod";
 import { callScope, requireDevice, requireSession } from "../auth/guards.js";
@@ -446,7 +453,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       data: { name: blankToNull(body.name), company: blankToNull(body.company), city: blankToNull(body.city), ...lead },
       include: contactInclude,
     });
-    void emitEvent(deps.db, "contact.updated", () => contactData(deps.db, c.id));
+    if (contactChanged(cur, c)) void emitEvent(deps.db, "contact.updated", () => contactData(deps.db, c.id));
     return contactDtoOf(deps.db, c);
   });
 
@@ -486,7 +493,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     const body = NewContact.parse(req.body);
     const phoneE164 = toE164(body.phone, region);
     if (!phoneE164) throw new HttpError(400, "Invalid phone number");
-    const existing = await deps.db.contact.findUnique({ where: { phoneE164 }, select: { id: true } });
+    const existing = await deps.db.contact.findUnique({ where: { phoneE164 }, select: { id: true, name: true, company: true, city: true } });
     if (existing) {
       const visible = await deps.db.contact.findFirst({ where: { AND: [{ id: existing.id }, contactScope(user)] }, select: { id: true } });
       if (!visible) throw new HttpError(409, "This number is already a contact of another rep", "EXISTS", { contactId: existing.id });
@@ -499,7 +506,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
         },
         include: contactInclude,
       });
-      void emitEvent(deps.db, "contact.updated", () => contactData(deps.db, c.id));
+      if (contactChanged(existing, c)) void emitEvent(deps.db, "contact.updated", () => contactData(deps.db, c.id));
       return { contact: await contactDtoOf(deps.db, c), leadId: null, assignedTo: null };
     }
     let assignTo: string | null | "auto";
@@ -652,7 +659,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       },
       include: contactInclude,
     });
-    void emitEvent(deps.db, "contact.updated", () => contactData(deps.db, c.id));
+    if (contactChanged(cur, c)) void emitEvent(deps.db, "contact.updated", () => contactData(deps.db, c.id));
     return contactDtoOf(deps.db, c);
   });
 

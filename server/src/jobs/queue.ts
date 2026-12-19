@@ -5,7 +5,7 @@ import { dncExistsSql } from "../activity/dnc.js";
 import { ON_TAP, classifyTranscript } from "../calls/junk.js";
 import { getGateSettings } from "../adminSettings/ai.js";
 import { ON_CLICK_PRIORITY } from "../fireflies/waiting.js";
-import { callData, emitEvent } from "../webhooks/events.js";
+import { callDetailData, emitEvent } from "../webhooks/events.js";
 
 export const MAX_ATTEMPTS = 5;
 export const STALE_LOCK_MINUTES = 10;
@@ -178,7 +178,7 @@ export async function completeJob(
     return true;
   });
   const done: string | null = callId;
-  if (ok && done) void emitEvent(db, "call.transcribed", () => callData(db, done));
+  if (ok && done) void emitEvent(db, "call.transcribed", () => callDetailData(db, done));
   return ok;
 }
 

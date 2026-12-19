@@ -126,12 +126,12 @@ export function ApiAppsTab() {
                       </span>
                     </div>
                     <div className="text-muted-foreground">
-                      {k.scopes.map((s) => list.data.scopes[s] ?? s).join(", ")}
+                      {k.scopes.map((s) => (Object.hasOwn(list.data.scopes, s) ? list.data.scopes[s] : s)).join(", ")}
                       {k.leadSource ? ` · leads go through ${k.leadSource.name}` : ""} · {k.rateLimitPerMin}/min ·{" "}
                       {k.lastUsedAt ? `last used ${formatShortWhen(k.lastUsedAt)}${k.lastUsedIp ? ` from ${k.lastUsedIp}` : ""}` : "never used"}
                       {k.oldKeyWorksUntil ? ` · old key works until ${formatShortWhen(k.oldKeyWorksUntil)}` : ""}
                     </div>
-                    {hooks.data && <AppWebhooks items={hooks.data.items.filter((w) => w.apiKeyId === k.id)} events={hooks.data.events} />}
+                    {hooks.data && <AppWebhooks items={hooks.data.items.filter((w) => w.apiKeyId === k.id)} events={hooks.data.events} revoked={!!k.revokedAt} />}
                   </div>
                   {!k.revokedAt && (
                     <DropdownMenu>

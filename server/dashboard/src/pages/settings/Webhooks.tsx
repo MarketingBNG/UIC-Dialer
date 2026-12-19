@@ -3,6 +3,7 @@ import { KeyRound, MoreHorizontal, RotateCw } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -53,10 +54,11 @@ interface Delivery {
 export const useWebhooks = () => useQuery({ queryKey: ["webhooks"], queryFn: () => api<WebhookList>("/api/webhooks") });
 
 /** The webhooks of one app, under its row in Connected apps. */
-export function AppWebhooks({ items, events }: { items: WebhookDto[]; events: EventDef[] }) {
+export function AppWebhooks({ items, events, revoked = false }: { items: WebhookDto[]; events: EventDef[]; revoked?: boolean }) {
   const qc = useQueryClient();
   const [log, setLog] = useState<WebhookDto | null>(null);
   const [secret, setSecret] = useState<{ url: string; secret: string } | null>(null);
+  const [confirm, setConfirm] = useState<{ w: WebhookDto; kind: "secret" | "remove" } | null>(null);
   const refresh = () => void qc.invalidateQueries({ queryKey: ["webhooks"] });
   const act = useMutation({
     mutationFn: async ({ w, kind }: { w: WebhookDto; kind: "test" | "on" | "off" | "secret" | "remove" }) => {
@@ -66,6 +68,7 @@ export function AppWebhooks({ items, events }: { items: WebhookDto[]; events: Ev
       return api(`/api/webhooks/${w.id}`, { method: "PATCH", body: { enabled: kind === "on" } });
     },
     onSuccess: (r, { w, kind }) => {
+      setConfirm(null);
       if (kind === "test") toast.success("Test sent. Open Deliveries to see the answer.");
       if (kind === "secret") setSecret({ url: w.url, secret: (r as { secret: string }).secret });
       if (kind === "remove") toast.success("Webhook removed.");
@@ -83,7 +86,9 @@ export function AppWebhooks({ items, events }: { items: WebhookDto[]; events: Ev
         return (
           <li key={w.id} className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs">
             <span className="font-medium text-foreground">Live updates</span>
-            {w.paused ? (
+            {revoked ? (
+              <Badge variant="gray">Stopped (app revoked)</Badge>
+            ) : w.paused ? (
               <Badge variant="danger">Paused after {w.failuresInARow} failures</Badge>
             ) : !w.enabled ? (
               <Badge variant="gray">Off</Badge>
@@ -98,7 +103,7 @@ export function AppWebhooks({ items, events }: { items: WebhookDto[]; events: Ev
               {w.lastSuccessAt ? ` · last OK ${formatShortWhen(w.lastSuccessAt)}` : ""}
             </span>
             <div className="ml-auto flex gap-1">
-              <Button size="sm" variant="outline" onClick={() => setLog(w)}>
+              <Button size="sm" variant="outline" onClick={() => setLog({ ...w, enabled: w.enabled && !revoked })}>
                 Deliveries
               </Button>
               <DropdownMenu>
@@ -108,16 +113,20 @@ export function AppWebhooks({ items, events }: { items: WebhookDto[]; events: Ev
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem disabled={!w.enabled || w.paused} onSelect={() => act.mutate({ w, kind: "test" })}>
-                    Send test
-                  </DropdownMenuItem>
-                  {w.enabled && !w.paused ? (
-                    <DropdownMenuItem onSelect={() => act.mutate({ w, kind: "off" })}>Switch off</DropdownMenuItem>
-                  ) : (
-                    <DropdownMenuItem onSelect={() => act.mutate({ w, kind: "on" })}>Switch on</DropdownMenuItem>
+                  {!revoked && (
+                    <>
+                      <DropdownMenuItem disabled={!w.enabled || w.paused} onSelect={() => act.mutate({ w, kind: "test" })}>
+                        Send test
+                      </DropdownMenuItem>
+                      {w.enabled && !w.paused ? (
+                        <DropdownMenuItem onSelect={() => act.mutate({ w, kind: "off" })}>Switch off</DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuItem onSelect={() => act.mutate({ w, kind: "on" })}>Switch on</DropdownMenuItem>
+                      )}
+                      <DropdownMenuItem onSelect={() => setConfirm({ w, kind: "secret" })}>New signing secret</DropdownMenuItem>
+                    </>
                   )}
-                  <DropdownMenuItem onSelect={() => act.mutate({ w, kind: "secret" })}>New signing secret</DropdownMenuItem>
-                  <DropdownMenuItem className="text-destructive" onSelect={() => act.mutate({ w, kind: "remove" })}>
+                  <DropdownMenuItem className="text-destructive" onSelect={() => setConfirm({ w, kind: "remove" })}>
                     Remove
                   </DropdownMenuItem>
                 </DropdownMenuContent>
@@ -127,6 +136,32 @@ export function AppWebhooks({ items, events }: { items: WebhookDto[]; events: Ev
         );
       })}
       {log && <DeliveriesDialog w={log} onClose={() => setLog(null)} />}
+      {confirm && (
+        <AlertDialog open onOpenChange={(o) => !o && setConfirm(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{confirm.kind === "remove" ? "Remove this webhook?" : "Make a new signing secret?"}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {confirm.kind === "remove"
+                  ? (
+                    <>
+                      Updates stop going to <span className="break-all font-mono text-xs">{confirm.w.url}</span> at once, and updates not sent yet are dropped. The
+                      app can be given live updates again later.
+                    </>
+                  )
+                  : "The current secret stops working at once. Until the app has the new one, it will refuse the updates it gets."}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <FormError error={act.error} />
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <Button variant={confirm.kind === "remove" ? "destructive" : "default"} disabled={act.isPending} onClick={() => act.mutate(confirm)}>
+                {confirm.kind === "remove" ? "Remove" : "Make new secret"}
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
       {secret && <SecretDialog url={secret.url} secret={secret.secret} onClose={() => setSecret(null)} />}
     </ul>
   );
@@ -270,13 +305,13 @@ function DeliveriesDialog({ w, onClose }: { w: WebhookDto; onClose: () => void }
                   {d.durationMs != null ? ` · ${d.durationMs} ms` : ""}
                   {d.nextAttemptAt ? ` · next try ${formatShortWhen(d.nextAttemptAt)}` : ""}
                 </span>
-                {d.status !== "SENDING" && (
+                {d.status !== "SENDING" && w.enabled && !w.paused && (
                   <Button size="sm" variant="ghost" className="ml-auto" disabled={resend.isPending} onClick={() => resend.mutate(d.id)}>
                     <RotateCw aria-hidden />
                     Resend
                   </Button>
                 )}
-                {d.lastError && <span className="w-full text-xs text-destructive">{d.lastError}</span>}
+                {d.lastError && <span className="w-full break-all text-xs text-destructive">{d.lastError}</span>}
               </li>
             ))}
           </ul>

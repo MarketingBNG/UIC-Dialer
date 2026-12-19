@@ -4,6 +4,7 @@ import { requirePage } from "../auth/pages.js";
 import { requireApiKey } from "../auth/apiKey.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { audit } from "../audit.js";
+import { getApiSettings } from "../adminSettings/api.js";
 import type { WebhookEndpoint } from "../generated/prisma/client.js";
 import { EVENTS, EVENT_TYPES, emitPing, eventsFor, invalidateWebhooks, isEventType } from "../webhooks/events.js";
 import { newWebhookSecret, sealSecret, webhookUrlProblem } from "../webhooks/send.js";
@@ -96,6 +97,16 @@ const deliveryView = (d: { id: string; eventId: string; type: string; status: st
   createdAt: d.createdAt,
 });
 
+/** Test sends and resends only make sense when something will actually be sent: say why not instead. */
+async function assertSending(deps: Deps, w: { enabled: boolean; pausedAt: Date | null; apiKeyId: string }) {
+  const s = await getApiSettings(deps.db);
+  if (!s.enabled || !s.webhooksEnabled) throw new HttpError(409, "Live updates are switched off in Settings > API & apps", "CONFLICT");
+  const key = await deps.db.apiKey.findUnique({ where: { id: w.apiKeyId }, select: { revokedAt: true } });
+  if (!key || key.revokedAt) throw new HttpError(409, "The app's key is revoked", "CONFLICT");
+  if (w.pausedAt) throw new HttpError(409, "This webhook is paused after repeated failures. Switch it on first", "CONFLICT");
+  if (!w.enabled) throw new HttpError(409, "This webhook is switched off. Switch it on first", "CONFLICT");
+}
+
 /** Settings > API & apps (admins): each app's webhooks, test sends and the deliveries log. */
 export async function webhookAdminRoutes(app: FastifyInstance, deps: Deps) {
   const admins = { preHandler: requirePage(deps, "settings", ["ADMIN"]) };
@@ -152,7 +163,7 @@ export async function webhookAdminRoutes(app: FastifyInstance, deps: Deps) {
 
   app.post("/api/webhooks/:id/test", admins, async (req) => {
     const w = await find(idOf(req));
-    if (w.apiKey.revokedAt) throw new HttpError(409, "The app's key is revoked", "CONFLICT");
+    await assertSending(deps, w);
     const d = await emitPing(deps.db, w.id);
     return { deliveryId: d.id };
   });
@@ -167,9 +178,12 @@ export async function webhookAdminRoutes(app: FastifyInstance, deps: Deps) {
   /** Send a delivery again now (a fresh round of tries). */
   app.post("/api/webhook-deliveries/:id/resend", admins, async (req) => {
     const id = idOf(req);
+    const d = await deps.db.webhookDelivery.findUnique({ where: { id }, select: { endpoint: { select: { enabled: true, pausedAt: true, apiKeyId: true } } } });
+    if (!d) throw new HttpError(404, "No such delivery");
+    await assertSending(deps, d.endpoint);
     const { count } = await deps.db.webhookDelivery.updateMany({
       where: { id, status: { in: ["FAILED", "DELIVERED", "PENDING"] } },
-      data: { status: "PENDING", attempts: 0, nextAttemptAt: new Date(), lastError: null, lockedAt: null },
+      data: { status: "PENDING", attempts: 0, nextAttemptAt: new Date(), lastError: null, lastStatus: null, durationMs: null, lockedAt: null },
     });
     if (!count) throw new HttpError(404, "No such delivery, or it is being sent right now");
     deps.webhooks?.nudge();
@@ -282,6 +296,7 @@ export async function webhookAppRoutes(app: FastifyInstance, deps: Deps) {
 
   app.post("/v1/webhooks/:id/test", keyed, async (req, reply) => {
     const { w } = await own(req);
+    await assertSending(deps, w);
     const d = await emitPing(deps.db, w.id);
     return reply.code(202).send({ deliveryId: d.id });
   });

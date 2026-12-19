@@ -4,7 +4,9 @@ import { getApiSettings } from "../adminSettings/api.js";
 import { EVENTS, EVENT_TYPES, invalidateWebhooks, onEmitted } from "./events.js";
 
 /** The permission each event needs, as SQL: the key is checked again at send time (an admin may have cut it). */
-const scopeOfType = Prisma.sql`CASE d2."type" ${Prisma.join(EVENT_TYPES.map((t) => Prisma.sql`WHEN ${t} THEN ${EVENTS[t].scope}`), " ")} END`;
+const scopeOf = (alias: string) =>
+  Prisma.sql`CASE ${Prisma.raw(`${alias}."type"`)} ${Prisma.join(EVENT_TYPES.map((t) => Prisma.sql`WHEN ${t} THEN ${EVENTS[t].scope}`), " ")} END`;
+const scopeOfType = scopeOf("d2");
 import { openSecret, postWebhook } from "./send.js";
 
 /** Wait before try n+1 after try n failed: 1 min, 5 min, 30 min, 2 h, then every 6 h. */
@@ -96,6 +98,14 @@ export class WebhookSender {
       await this.db.$executeRaw`
         UPDATE "webhook_deliveries" SET "status" = 'PENDING', "locked_at" = NULL
         WHERE "status" = 'SENDING' AND "locked_at" < ${new Date(Date.now() - STALE_MS)}`;
+      // The app's key was revoked or lost the permission an update needs: it will never be sent (and sending it
+      // later, if the permission came back, would be out of date).
+      await this.db.$executeRaw`
+        UPDATE "webhook_deliveries" d SET "status" = 'FAILED', "locked_at" = NULL,
+          "last_error" = CASE WHEN k."revoked_at" IS NOT NULL THEN 'The app''s key was revoked' ELSE 'The app no longer has the permission for this update' END
+        FROM "webhook_endpoints" e JOIN "api_keys" k ON k."id" = e."api_key_id"
+        WHERE e."id" = d."endpoint_id" AND d."status" = 'PENDING'
+          AND (k."revoked_at" IS NOT NULL OR (d."type" <> 'ping' AND NOT ((${scopeOf("d")}) = ANY(k."scopes"))))`;
       // A server that died on the last try leaves a row with no tries left: it has failed.
       await this.db.$executeRaw`
         UPDATE "webhook_deliveries" SET "status" = 'FAILED', "last_error" = coalesce("last_error", 'Out of tries')
@@ -197,6 +207,11 @@ export class WebhookSender {
   private async cleanup() {
     if (Date.now() - this.lastCleanup < 3_600_000) return;
     this.lastCleanup = Date.now();
+    // Updates still waiting after KEEP_DAYS (a webhook left off or paused) are too old to be useful.
+    await this.db.webhookDelivery.updateMany({
+      where: { status: "PENDING", createdAt: { lt: new Date(Date.now() - KEEP_DAYS * 86_400_000) } },
+      data: { status: "FAILED", lastError: `Not sent within ${KEEP_DAYS} days` },
+    });
     await this.db.webhookDelivery.deleteMany({
       where: { status: { in: ["DELIVERED", "FAILED"] }, createdAt: { lt: new Date(Date.now() - KEEP_DAYS * 86_400_000) } },
     });

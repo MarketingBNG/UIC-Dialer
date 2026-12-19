@@ -80,7 +80,7 @@ function parseRequest(deps: Deps, raw: unknown) {
 const Approve = z.object({ request: z.record(z.string(), z.unknown()), leadSourceId: z.uuid().nullable().optional() });
 const Token = z.object({
   code: z.string().min(1, "code is missing").max(200),
-  redirect_uri: z.string().min(1, "redirect_uri is missing"),
+  redirect_uri: z.string().trim().min(1, "redirect_uri is missing"),
   code_verifier: z.string().min(43).max(128).optional(),
 });
 

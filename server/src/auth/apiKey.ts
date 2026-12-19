@@ -19,7 +19,7 @@ export const SCOPES = {
   "reports:read": "Read spending reports",
 } as const;
 export type Scope = keyof typeof SCOPES | "salesos:events";
-export const isScope = (s: string): s is keyof typeof SCOPES => s in SCOPES;
+export const isScope = (s: string): s is keyof typeof SCOPES => Object.hasOwn(SCOPES, s);
 
 /** Who is calling: a key from Settings > API & apps, or an older lead-source / Sales OS token. */
 export interface ApiCaller {
