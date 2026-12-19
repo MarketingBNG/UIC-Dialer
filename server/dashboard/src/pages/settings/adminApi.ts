@@ -96,6 +96,8 @@ export interface DataGroup {
   uploadsPerHour: number;
   firefliesMaxInFlight: number;
   maxUploadMb: number;
+  fullListsForOldPhones: boolean;
+  numberLookupsPerDay: number;
 }
 
 export interface ApiGroup {

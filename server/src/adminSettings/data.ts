@@ -23,6 +23,11 @@ export const DataSettings = z.object({
     .int()
     .min(1, "Largest recording: 1 to 1000 MB")
     .max(1000, "Largest recording: 1 to 1000 MB"),
+  // Phones on older app versions download the whole hashed client and do-not-call lists, which can be turned back
+  // into numbers. Newer apps ask per number (src/routes/numberLookup.ts). Off: older apps get no list (update them).
+  fullListsForOldPhones: z.boolean(),
+  // Number groups one phone may look up a day; stops a phone (or a stolen sign-in) from pulling the whole list.
+  numberLookupsPerDay: z.number({ message: "Lookups a day must be a number" }).int().min(100, "Lookups a day: 100 to 100000").max(100_000, "Lookups a day: 100 to 100000"),
 });
 /** Fixed upper bound for maxUploadMb (and the schema max). */
 export const MAX_UPLOAD_HARD_CAP_MB = 1000;
@@ -38,6 +43,8 @@ export const defaultsData = (env: DataEnv): DataSettings => ({
   uploadsPerHour: env.UPLOAD_RATE_PER_HOUR,
   firefliesMaxInFlight: env.FIREFLIES_MAX_IN_FLIGHT,
   maxUploadMb: Math.min(env.MAX_UPLOAD_MB, MAX_UPLOAD_HARD_CAP_MB),
+  fullListsForOldPhones: true,
+  numberLookupsPerDay: 5000,
 });
 
 export const getDataSettings = (db: Tx, env: DataEnv, opts?: GetOpts) => loadGroup(db, "data", DataSettings.shape, defaultsData(env), opts);

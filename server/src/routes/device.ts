@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { fullListGate } from "./numberLookup.js";
 import type { FastifyInstance } from "fastify";
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -72,6 +73,7 @@ export async function deviceRoutes(app: FastifyInstance, deps: Deps) {
    */
   /** ETag = sha256 of the sorted keys, so an unchanged list answers 304 instead of up to ~13 MB of JSON. */
   app.get("/v1/device/client-numbers", auth, async (req, reply) => {
+    await fullListGate(deps, currentDevice(req).id);
     const rows = await deps.db.clientNumber.findMany({ select: { key: true }, orderBy: { key: "asc" } });
     const etag = `"${createHash("sha256").update(rows.map((r) => r.key).join(",")).digest("hex")}"`;
     reply.header("etag", etag);

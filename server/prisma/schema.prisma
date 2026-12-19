@@ -169,6 +169,8 @@ model Device {
   androidVersion String?   @map("android_version")
   appVersion     String?   @map("app_version")
   lastSeenAt     DateTime? @map("last_seen_at")
+  /// Last time this phone downloaded the full hashed client / do-not-call lists (older app versions).
+  fullListAt     DateTime? @map("full_list_at")
   lastSyncAt     DateTime? @map("last_sync_at")
   pendingCount   Int       @default(0) @map("pending_count")
   permissionsOk  Boolean   @default(false) @map("permissions_ok")

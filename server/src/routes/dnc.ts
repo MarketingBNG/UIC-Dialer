@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireDevice, requireSession } from "../auth/guards.js";
-import { HttpError, currentUser, type Deps } from "../context.js";
+import { HttpError, currentDevice, currentUser, type Deps } from "../context.js";
+import { fullListGate } from "./numberLookup.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import { MIN_KEY_DIGITS, hashKey, numberKey, parseClientCsv } from "../privacy/clientNumbers.js";
 import { toE164 } from "../phone.js";
@@ -121,6 +122,7 @@ export async function dncRoutes(app: FastifyInstance, deps: Deps) {
 
   /** Same shape as /v1/device/client-numbers: sha256 of each key; ETag = sha256 of the sorted keys (304 when unchanged). */
   app.get("/v1/dnc/hashes", device, async (req, reply) => {
+    await fullListGate(deps, currentDevice(req).id);
     const rows = await deps.db.dncNumber.findMany({ select: { key: true }, orderBy: { key: "asc" } });
     const etag = `"${createHash("sha256").update(rows.map((r) => r.key).join(",")).digest("hex")}"`;
     reply.header("etag", etag);
