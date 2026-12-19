@@ -135,7 +135,7 @@ h1{margin-bottom:.2rem}h2{margin-top:2.2rem;border-bottom:1px solid #ddd;padding
 code{background:#f3f3f3;padding:.1rem .3rem;border-radius:4px;font-size:.9em}pre{background:#f6f6f6;padding:.8rem;border-radius:6px;overflow:auto;font-size:.85em}
 .muted{color:#666}.m{font-size:.75rem;font-weight:700;padding:.15rem .4rem;border-radius:4px;color:#fff}.GET{background:#2563eb}.POST{background:#16a34a}
 table{border-collapse:collapse;width:100%}td{border-top:1px solid #eee;padding:.35rem .5rem;vertical-align:top}section{margin:1.6rem 0}
-@media(prefers-color-scheme:dark){body{background:#111;color:#eee}code,pre{background:#222}td{border-color:#333}.muted{color:#aaa}}
+@media(prefers-color-scheme:dark){body{background:#111;color:#eee}a{color:#7ab7ff}code,pre{background:#222}td{border-color:#333}.muted{color:#aaa}}
 </style></head><body>
 <h1>UIC Dialer API</h1><p class="muted">Version 1 · <a href="/v1/openapi.json">OpenAPI spec</a> (import it into Postman, Zapier or any tool)</p>
 <h2>Start in 3 steps</h2><ol>
