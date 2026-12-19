@@ -37,7 +37,7 @@ import { publicApiRoutes } from "./routes/publicApi.js";
 import { webhookAdminRoutes } from "./routes/webhooks.js";
 import { connectAdminRoutes, deviceAdminRoutes } from "./routes/connect.js";
 
-import { trustedProxy } from "./auth/proxy.js";
+import { trustedProxy, visitorBehindCloudflare } from "./auth/proxy.js";
 
 export async function buildApp(deps: Deps, opts: FastifyServerOptions = {}) {
   const app = Fastify({
@@ -66,6 +66,11 @@ export async function buildApp(deps: Deps, opts: FastifyServerOptions = {}) {
   });
   await app.register(cookie);
   // Counted per signed-in person/phone (their token or session), not per IP: a whole office shares one IP.
+  // Before anything reads req.ip (rate limits, audit): see visitorBehindCloudflare.
+  app.addHook("onRequest", async (req) => {
+    const visitor = visitorBehindCloudflare(req.ip.replace(/^::ffff:/i, ""), req.headers["cf-connecting-ip"]);
+    if (visitor) Object.defineProperty(req, "ip", { value: visitor, configurable: true });
+  });
   await app.register(rateLimit, {
     max: 600,
     timeWindow: "1 minute",

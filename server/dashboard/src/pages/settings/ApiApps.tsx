@@ -293,6 +293,8 @@ function KeyDialog({
   // Expiry as a day ("" = never); new keys start from Settings' default.
   const initialExpiry = editing ? (editing.expiresAt ? toDay(new Date(editing.expiresAt)) : "") : list.settings.defaultKeyExpiryDays ? toDay(new Date(Date.now() + list.settings.defaultKeyExpiryDays * 86_400_000)) : "";
   const [expiry, setExpiry] = useState(initialExpiry);
+  // Unchanged date of an already expired key (it may have stopped earlier today), or a day before today.
+  const expiredNow = !!expiry && ((!!editing?.expired && expiry === initialExpiry) || expiry < toDay(new Date()));
   const [ips, setIps] = useState((editing?.allowedIps ?? []).join("\n"));
   const ipList = ips.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
   const needsSource = scopes.includes("leads:write");
@@ -382,7 +384,13 @@ function KeyDialog({
                 </Button>
               )}
             </div>
-            <Hint>{expiry ? "The key stops at the end of that day. Edit the app to extend it." : "Never expires. Pick a day for keys given to outside companies."}</Hint>
+            <Hint className={expiredNow ? "text-destructive" : undefined}>
+              {!expiry
+                ? "Never expires. Pick a day for keys given to outside companies."
+                : expiredNow
+                  ? "This key has expired. Pick a new day, or Never, to turn it back on."
+                  : "The key stops at the end of that day. Edit the app to extend it."}
+            </Hint>
           </div>
           <div>
             <Label htmlFor="api-ips">Only from these addresses (optional)</Label>

@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import net from "node:net";
+import { parseCidr } from "./proxy.js";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { HttpError, type Deps } from "../context.js";
 import { getApiSettings } from "../adminSettings/api.js";
@@ -86,16 +87,7 @@ export function clientIp(req: FastifyRequest): string {
 }
 
 /** "203.0.113.7" or "203.0.113.0/24" (IPv4 or IPv6); null when not valid. */
-export function parseIpRule(rule: string): { ip: string; bits: number; family: "ipv4" | "ipv6" } | null {
-  const [ip, b] = rule.trim().split("/");
-  const v = net.isIP(ip ?? "");
-  if (!ip || !v) return null;
-  const family = v === 4 ? "ipv4" : "ipv6";
-  const max = v === 4 ? 32 : 128;
-  const bits = b === undefined ? max : /^\d+$/.test(b) ? Number(b) : NaN;
-  if (!(bits >= 0 && bits <= max)) return null;
-  return { ip, bits, family };
-}
+export const parseIpRule = parseCidr;
 
 export function ipAllowed(ip: string, rules: string[]): boolean {
   if (!rules.length) return true;

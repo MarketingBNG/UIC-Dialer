@@ -284,7 +284,10 @@ export async function publicDataRoutes(app: FastifyInstance, deps: Deps) {
     const call = await deps.db.call.findUnique({ where: { id: idOf(req) }, select: { id: true, filePath: true, mimeType: true } });
     if (!call) throw new HttpError(404, "Call not found", "NOT_FOUND");
     if (!call.filePath) throw new HttpError(404, "This call has no recording (none made, or deleted by the retention rules)", "NOT_FOUND");
-    const size = await deps.storage.size(call.filePath);
+    const size = await deps.storage.size(call.filePath).catch((err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT") throw new HttpError(404, "This call's recording file is missing", "NOT_FOUND");
+      throw err;
+    });
     const ext = call.filePath.slice(call.filePath.lastIndexOf(".")).replace(/[^.\w]/g, "");
     reply.header("accept-ranges", "bytes");
     reply.header("content-type", call.mimeType ?? "application/octet-stream");

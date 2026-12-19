@@ -109,6 +109,25 @@ describe("caller address", () => {
     expect(row.ip).toBe(real);
   });
 
+  it("when the proxy replaced X-Forwarded-For with just Cloudflare, CF-Connecting-IP names the visitor; otherwise it's ignored", async () => {
+    const res = await newKey({ allowedIps: ["198.51.100.0/24"] });
+    const key = res.json().key as string;
+    const viaCf = await t.app.inject({ method: "GET", url: "/v1/me", headers: { ...bearer(key, "104.16.1.1"), "cf-connecting-ip": "198.51.100.30" } });
+    expect(viaCf.statusCode, viaCf.body).toBe(200);
+    // Not via Cloudflare: a CF-Connecting-IP the caller wrote changes nothing.
+    const direct = await t.app.inject({ method: "GET", url: "/v1/me", headers: { ...bearer(key, "203.0.113.9"), "cf-connecting-ip": "198.51.100.30" } });
+    expect(direct.statusCode).toBe(403);
+  });
+
+  it("TRUSTED_PROXIES: a typo is refused with a clear message", async () => {
+    const { parseCidr } = await import("../src/auth/proxy.js");
+    expect(parseCidr("10.0.0.0/8")).toBeTruthy();
+    for (const bad of ["1.2.3.4/abc", "1.2.3.4/99", "2001:db8::/200", "garbage"]) expect(parseCidr(bad), bad).toBeNull();
+    const { loadConfig } = await import("../src/config.js");
+    const env = { ...process.env, TRUSTED_PROXIES: "10.0.0.0/8, 1.2.3.4/99" };
+    expect(() => loadConfig(env)).toThrow(/1\.2\.3\.4\/99/);
+  });
+
   it("behind Cloudflare: the visitor Cloudflare reports is the caller, not Cloudflare and not a made-up first entry", async () => {
     const res = await newKey({ allowedIps: ["198.51.100.0/24"] });
     const key = res.json().key as string;
@@ -117,6 +136,18 @@ describe("caller address", () => {
     expect(ok.statusCode, ok.body).toBe(200);
     const no = await t.app.inject({ method: "GET", url: "/v1/me", headers: bearer(key, "198.51.100.20, 203.0.113.9, 104.16.1.1") });
     expect(no.statusCode).toBe(403);
+  });
+});
+
+describe("recordings", () => {
+  it("a recording whose file is gone answers 404, not 500", async () => {
+    const call = await t.db.call.create({
+      data: { userId: rep.id, phoneE164: "+919800000001", direction: "OUTGOING", startedAt: new Date(), originalSha256: randomUUID(), status: "TRANSCRIBED", filePath: `test/missing-${randomUUID()}.m4a`, mimeType: "audio/mp4" },
+    });
+    const k = (await newKey({ scopes: ["recordings:read"] })).json().key as string;
+    const r = await t.app.inject({ method: "GET", url: `/v1/data/calls/${call.id}/recording`, headers: bearer(k) });
+    expect(r.statusCode).toBe(404);
+    expect(r.json().error.code).toBe("NOT_FOUND");
   });
 });
 
@@ -148,9 +179,12 @@ describe("older tokens", () => {
 });
 
 describe("connect by code", () => {
+  // Each call from its own address, so the per-address limits (10 starts, 30 polls a minute) don't trip across tests.
+  let n = 0;
+  const from = () => ({ "x-forwarded-for": `192.0.2.${(++n % 250) + 1}` });
   const start = (payload: object = { app_name: "Sync tool", scopes: "contacts:read,calls:read" }) =>
-    t.app.inject({ method: "POST", url: "/v1/connect/device", payload });
-  const poll = (device_code: string) => t.app.inject({ method: "POST", url: "/v1/connect/token", payload: { grant_type: "device_code", device_code } });
+    t.app.inject({ method: "POST", url: "/v1/connect/device", headers: from(), payload });
+  const poll = (device_code: string) => t.app.inject({ method: "POST", url: "/v1/connect/token", headers: from(), payload: { grant_type: "device_code", device_code } });
 
   it("normalizes typed codes", () => {
     expect(normalizeUserCode("bcdf ghjk")).toBe("BCDF-GHJK");
@@ -177,7 +211,7 @@ describe("connect by code", () => {
     const ok = await t.app.inject({ method: "POST", url: "/api/connect/device/approve", headers: admin, payload: { user_code } });
     expect(ok.statusCode, ok.body).toBe(200);
     // Answered once.
-    expect((await t.app.inject({ method: "POST", url: "/api/connect/device/approve", headers: admin, payload: { user_code } })).statusCode).toBe(404);
+    expect((await t.app.inject({ method: "POST", url: "/api/connect/device/approve", headers: admin, payload: { user_code } })).statusCode).toBe(409);
 
     const [a, b] = await Promise.all([poll(device_code), poll(device_code)]);
     const got = [a, b].filter((r) => r.statusCode === 200);
@@ -224,7 +258,7 @@ describe("connect by code", () => {
     await t.db.deviceCode.updateMany({ where: { userCode: a.user_code }, data: { status: "PENDING" } });
     await t.db.deviceCode.updateMany({ where: { userCode: a.user_code }, data: { status: "APPROVED", approvedById: adminId } });
     const deny = await t.app.inject({ method: "POST", url: "/api/connect/device/deny", headers: admin, payload: { user_code: a.user_code } });
-    expect(deny.statusCode).toBe(404);
+    expect(deny.statusCode).toBe(409);
     // Approved shortly before the deadline: still collectable for a few minutes.
     await t.db.deviceCode.updateMany({ where: { userCode: a.user_code }, data: { expiresAt: new Date(Date.now() - 60_000) } });
     expect((await poll(a.device_code)).statusCode).toBe(200);
@@ -234,6 +268,22 @@ describe("connect by code", () => {
     expect((await t.app.inject({ method: "POST", url: "/api/connect/device/approve", headers: admin, payload: { user_code: l.user_code, leadSourceId: src.id } })).statusCode).toBe(200);
     await t.db.leadSource.update({ where: { id: src.id }, data: { active: false } });
     expect((await poll(l.device_code)).json().error.code).toBe("INVALID_GRANT");
+  });
+
+  it("answered codes say so; a refused collection ends the approval for good", async () => {
+    const a = (await start()).json();
+    await t.app.inject({ method: "POST", url: "/api/connect/device/approve", headers: admin, payload: { user_code: a.user_code } });
+    const deny = await t.app.inject({ method: "POST", url: "/api/connect/device/deny", headers: admin, payload: { user_code: a.user_code } });
+    expect(deny.statusCode).toBe(409);
+    expect(deny.json().error).toMatch(/already answered/);
+
+    const src = await t.db.leadSource.create({ data: { name: `Off ${randomUUID().slice(0, 6)}`, tokenHash: randomUUID(), tokenHint: "abcd", repPool: [rep.id] } });
+    const l = (await start({ app_name: "Leads box", scopes: "leads:write" })).json();
+    await t.app.inject({ method: "POST", url: "/api/connect/device/approve", headers: admin, payload: { user_code: l.user_code, leadSourceId: src.id } });
+    await t.db.leadSource.update({ where: { id: src.id }, data: { active: false } });
+    expect((await poll(l.device_code)).json().error.code).toBe("INVALID_GRANT");
+    await t.db.leadSource.update({ where: { id: src.id }, data: { active: true } });
+    expect((await poll(l.device_code)).json().error.code).toBe("ACCESS_DENIED");
   });
 
   it("docs describe the new flows and errors", async () => {

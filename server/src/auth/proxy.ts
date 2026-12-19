@@ -14,16 +14,47 @@ const CLOUDFLARE = [
   "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32", "2a06:98c0::/29", "2c0f:f248::/32",
 ];
 
-export function trustedProxy(extra: string[] = []) {
+/** "1.2.3.0/24" -> its parts, or null when it isn't a valid address or range. */
+export function parseCidr(rule: string): { ip: string; bits: number; family: "ipv4" | "ipv6" } | null {
+  const [ip, b] = rule.trim().split("/");
+  const v = net.isIP(ip ?? "");
+  if (!ip || !v) return null;
+  const max = v === 4 ? 32 : 128;
+  const bits = b === undefined ? max : /^\d+$/.test(b) ? Number(b) : NaN;
+  return bits >= 0 && bits <= max ? { ip, bits, family: v === 4 ? "ipv4" : "ipv6" } : null;
+}
+
+function blockList(rules: string[]) {
   const list = new net.BlockList();
-  for (const r of [...CLOUDFLARE, ...extra]) {
-    const [ip, bits] = r.trim().split("/");
-    const v = net.isIP(ip ?? "");
-    if (v) list.addSubnet(ip!, bits ? Number(bits) : v === 4 ? 32 : 128, v === 4 ? "ipv4" : "ipv6");
+  for (const r of rules) {
+    const c = parseCidr(r);
+    if (c) list.addSubnet(c.ip, c.bits, c.family);
   }
   return (addr: string) => {
     const a = addr.replace(/^::ffff:/i, "");
     const v = net.isIP(a);
-    return v !== 0 && (isPrivateAddress(a) || list.check(a, v === 4 ? "ipv4" : "ipv6"));
+    return v !== 0 && list.check(a, v === 4 ? "ipv4" : "ipv6");
   };
+}
+
+/** A Cloudflare edge address. */
+export const isCloudflare = blockList(CLOUDFLARE);
+
+export function trustedProxy(extra: string[] = []) {
+  const extraList = blockList(extra);
+  return (addr: string) => {
+    const a = addr.replace(/^::ffff:/i, "");
+    return net.isIP(a) !== 0 && (isPrivateAddress(a) || isCloudflare(a) || extraList(a));
+  };
+}
+
+/**
+ * When every X-Forwarded-For hop is trusted and the last one left is Cloudflare (a proxy in front replaced the
+ * header instead of adding to it), the visitor is in Cloudflare's CF-Connecting-IP. Only then: a caller reaching the
+ * server without Cloudflare can't get here, since their own address would be the result of the walk.
+ */
+export function visitorBehindCloudflare(ip: string, cfConnectingIp: unknown): string | null {
+  if (!isCloudflare(ip) || typeof cfConnectingIp !== "string") return null;
+  const v = cfConnectingIp.trim();
+  return net.isIP(v) ? v : null;
 }

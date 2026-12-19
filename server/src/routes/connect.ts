@@ -211,8 +211,14 @@ async function issueKey(
   });
   let webhook: { id: string; url: string; events: string[]; secret: string } | null = null;
   if (c.webhookUrl) {
-    const w = await createWebhook(deps, key.id, key.scopes, { url: c.webhookUrl, events: c.webhookEvents }, c.approvedById);
-    webhook = { id: w.webhook.id, url: w.webhook.url, events: w.webhook.events, secret: w.secret };
+    try {
+      const w = await createWebhook(deps, key.id, key.scopes, { url: c.webhookUrl, events: c.webhookEvents }, c.approvedById);
+      webhook = { id: w.webhook.id, url: w.webhook.url, events: w.webhook.events, secret: w.secret };
+    } catch (e) {
+      // The app never sees this key: stop it rather than leave a working key nobody holds.
+      await deps.db.apiKey.update({ where: { id: key.id }, data: { revokedAt: new Date() } });
+      throw e;
+    }
   }
   await deps.db.auditLog
     .create({ data: { userId: c.approvedById, action: "API_KEY_CHANGE", ip: req.ip, detail: { created: { id: key.id, name: key.name, prefix: key.prefix, scopes: key.scopes, via } } } })
@@ -260,7 +266,8 @@ export async function deviceAdminRoutes(app: FastifyInstance, deps: Deps) {
     if (!s.connectEnabled) throw new HttpError(403, "Connecting apps this way is switched off in Settings > API & apps");
     const userCode = normalizeUserCode(raw);
     const d = userCode ? await deps.db.deviceCode.findUnique({ where: { userCode } }) : null;
-    if (!d || d.status !== "PENDING" || d.expiresAt <= new Date()) throw new HttpError(404, "No app is waiting with that code. Check it, or ask the app for a new one");
+    if (!d || d.expiresAt <= new Date()) throw new HttpError(404, "No app is waiting with that code. Check it, or ask the app for a new one");
+    if (d.status !== "PENDING") throw new HttpError(409, "This code was already answered", "CONFLICT");
     return d;
   };
 
@@ -360,11 +367,24 @@ export async function connectTokenRoutes(app: FastifyInstance, deps: Deps) {
       throw new HttpError(400, "Waiting for an admin to approve. Try again in a few seconds", "AUTHORIZATION_PENDING");
     }
     const bad = () => new HttpError(400, "The approval can't be used any more. Start again", "INVALID_GRANT");
-    await checkIssuable(deps, d, bad);
+    try {
+      await checkIssuable(deps, d, bad);
+    } catch (e) {
+      // As the message says: this approval is finished, even if the reason goes away later.
+      await deps.db.deviceCode.updateMany({ where: { id: d.id, status: "APPROVED" }, data: { status: "DENIED" } });
+      throw e;
+    }
     // Use it up first, so two polls at once can't both get a key.
     const { count } = await deps.db.deviceCode.updateMany({ where: { id: d.id, status: "APPROVED" }, data: { status: "USED" } });
     if (!count) throw bad();
-    const issued = await issueKey(deps, req, { ...d, approvedById: d.approvedById! }, "device");
+    let issued: Awaited<ReturnType<typeof issueKey>>;
+    try {
+      issued = await issueKey(deps, req, { ...d, approvedById: d.approvedById! }, "device");
+    } catch (e) {
+      // Nothing was handed over: the app may poll again.
+      await deps.db.deviceCode.updateMany({ where: { id: d.id, status: "USED", apiKeyId: null }, data: { status: "APPROVED" } });
+      throw e;
+    }
     await deps.db.deviceCode.update({ where: { id: d.id }, data: { apiKeyId: issued.key.id } });
     return issued.body;
   }

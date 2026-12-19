@@ -1,3 +1,4 @@
+import { parseCidr } from "./auth/proxy.js";
 import { z } from "zod";
 
 const csv = z
@@ -63,7 +64,11 @@ const schema = z.object({
   TRUSTED_PROXIES: z
     .string()
     .default("")
-    .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean)),
+    .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean))
+    .superRefine((list, ctx) => {
+      const bad = list.filter((r) => !parseCidr(r));
+      if (bad.length) ctx.addIssue({ code: "custom", message: `TRUSTED_PROXIES: not an IP address or range: ${bad.join(", ")}` });
+    }),
 
   // Development / tests only: lets webhooks reach localhost and private addresses (and plain http). Never in production.
   WEBHOOK_ALLOW_PRIVATE: z
