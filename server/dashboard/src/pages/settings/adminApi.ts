@@ -98,6 +98,12 @@ export interface DataGroup {
   maxUploadMb: number;
 }
 
+export interface ApiGroup {
+  enabled: boolean;
+  rotateGraceHours: number;
+  defaultRateLimitPerMin: number;
+}
+
 export interface GroupTypes {
   ai: { view: AiGroupView; patch: Partial<Omit<AiGroup, "models">> & { models?: Partial<AiModels> } };
   alerts: { view: AlertsView; patch: AlertsPatch };
@@ -105,6 +111,7 @@ export interface GroupTypes {
   calling: { view: CallingGroup; patch: Partial<CallingGroup> };
   security: { view: SecurityView; patch: Partial<SecurityGroup> };
   data: { view: DataGroup; patch: Partial<DataGroup> };
+  api: { view: ApiGroup; patch: Partial<ApiGroup> };
 }
 export type Group = keyof GroupTypes;
 

@@ -33,6 +33,7 @@ import { TargetsTab } from "./settings/Targets";
 import { TemplatesTab } from "./settings/Templates";
 import { ZohoCrmTab } from "./settings/ZohoCrm";
 import { SalesOsTab } from "./settings/SalesOs";
+import { ApiAppsTab } from "./settings/ApiApps";
 
 const TABS = [
   { to: "/settings/calling", label: "Calling" },
@@ -44,6 +45,7 @@ const TABS = [
   { to: "/settings/sales-os", label: "Sales OS" },
   { to: "/settings/phones", label: "Phones" },
   { to: "/settings/security", label: "Security" },
+  { to: "/settings/api", label: "API & apps" },
   { to: "/settings/advanced", label: "Advanced" },
 ];
 
@@ -82,6 +84,7 @@ export function SettingsPage() {
         <Route path="sales-os" element={<SalesOsTab />} />
         <Route path="phones" element={<PhonesTab />} />
         <Route path="security" element={<SecurityTab />} />
+        <Route path="api" element={<ApiAppsTab />} />
         <Route path="advanced" element={<AdvancedTab />} />
         {OLD_TABS.map(([from, to]) => (
           <Route key={from} path={from} element={<Navigate to={to} replace />} />

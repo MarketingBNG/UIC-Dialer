@@ -4,7 +4,9 @@ import { requireSession } from "../auth/guards.js";
 import { HttpError, type Deps } from "../context.js";
 import { Prisma, type LeadSource } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
-import { type FieldMap, assignLead, extractLead, leadResultOf, leadTokenHash, newLeadToken } from "../leads/assign.js";
+import { type FieldMap, leadTokenHash, newLeadToken } from "../leads/assign.js";
+import { ingestLead } from "../leads/ingest.js";
+import { requireApiKey } from "../auth/apiKey.js";
 import { audit } from "../audit.js";
 
 const idParam = (req: FastifyRequest) => z.uuid().parse((req.params as { id: string }).id);
@@ -162,66 +164,17 @@ export async function leadRoutes(app: FastifyInstance, deps: Deps) {
 
   // ---- Webhook ----
 
-  const tokenOf = (req: FastifyRequest) => {
-    const auth = req.headers.authorization;
-    if (auth?.startsWith("Bearer ")) return auth.slice(7).trim();
-    const h = req.headers["x-uic-lead-token"];
-    // No ?token= fallback: URLs end up in request and proxy logs, headers don't.
-    return typeof h === "string" ? h.trim() : "";
-  };
-
-  /** Any JSON object (64 KB). Auth: Bearer or X-UIC-Lead-Token header. Repeats of (source, externalId) are idempotent. */
+  /**
+   * Any JSON object (64 KB). Auth: Bearer, or the older X-UIC-Lead-Token header (src/auth/apiKey.ts): a lead-source
+   * token, or a key from Settings > API & apps linked to a source. Repeats of (source, externalId) are idempotent.
+   * Same as POST /v1/leads, with this route's older error format.
+   */
   app.post(
     "/v1/leads/inbound",
-    { bodyLimit: 64 * 1024, config: { rateLimit: { max: 120, timeWindow: "1 minute" } } },
+    { bodyLimit: 64 * 1024, config: { rateLimit: { max: 120, timeWindow: "1 minute" } }, preHandler: requireApiKey(deps, "leads:write", { legacyMessage: "Bad lead token" }) },
     async (req, reply) => {
-      const token = tokenOf(req);
-      const source = token ? await deps.db.leadSource.findUnique({ where: { tokenHash: leadTokenHash(token) } }) : null;
-      if (!source?.active) throw new HttpError(401, "Bad lead token");
-      // Fastify also parses text/plain; only JSON is accepted here.
-      if (!(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
-        throw new HttpError(415, "Send the lead as application/json");
-      }
-      if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) throw new HttpError(400, "Body must be a JSON object");
-      const body = req.body as Record<string, unknown>;
-      const f = extractLead(body, (source.fieldMap as FieldMap | null) ?? null);
-      const phoneE164 = toE164(f.phone, deps.config.DEFAULT_PHONE_REGION);
-      if (f.externalId) {
-        const prior = await deps.db.leadEvent.findUnique({ where: { sourceId_externalId: { sourceId: source.id, externalId: f.externalId } } });
-        if (prior?.status === "INVALID") {
-          // Not final: a retry with a usable phone (fixed payload or field map) replaces the rejected event.
-          if (!phoneE164) return reply.code(400).send({ error: "No valid phone number in the lead" });
-          await deps.db.leadEvent.deleteMany({ where: { id: prior.id, status: "INVALID" } });
-        } else if (prior) return { ok: true, ...(await leadResultOf(deps, prior.id)) };
-      }
-      if (!phoneE164) {
-        try {
-          await deps.db.leadEvent.create({
-            data: { sourceId: source.id, externalId: f.externalId ?? null, status: "INVALID", payload: body as Prisma.InputJsonValue },
-          });
-        } catch (e) {
-          if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e;
-        }
-        return reply.code(400).send({ error: "No valid phone number in the lead" });
-      }
-      // A few tries: the same lead or number posted several times at once collides with the other requests.
-      for (let attempt = 1; ; attempt++) {
-        try {
-          const r = await assignLead(deps, source, { ...f, phoneE164 }, body);
-          return { ok: true, ...r };
-        } catch (e) {
-          const code = e instanceof Prisma.PrismaClientKnownRequestError ? e.code : null;
-          // The same lead posted twice at once: the first one's event answers.
-          if (code === "P2002" && f.externalId) {
-            const prior = await deps.db.leadEvent.findUnique({ where: { sourceId_externalId: { sourceId: source.id, externalId: f.externalId } } });
-            if (prior) return { ok: true, ...(await leadResultOf(deps, prior.id)) };
-          }
-          // P2002: the same new number posted at once (no external id): another request created the contact, so a
-          // retry takes the existing-contact path. P2034: a write conflict or deadlock with such a request.
-          if ((code === "P2002" || code === "P2034") && attempt < 3) continue;
-          throw e;
-        }
-      }
+      const r = await ingestLead(deps, req);
+      return reply.code(r.status).send(r.body);
     },
   );
 }

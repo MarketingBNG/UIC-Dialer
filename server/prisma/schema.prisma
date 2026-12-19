@@ -78,6 +78,8 @@ enum AuditAction {
   TARGET_CHANGE
   // A rep dialled a do-not-call number anyway (legal record).
   DNC_OVERRIDE
+  // Settings > API & apps: a key made, changed, rotated or revoked.
+  API_KEY_CHANGE
 }
 
 // Emails that may never sign in (admin "Blocked" list), whether or not they have an account yet.
@@ -427,6 +429,8 @@ model Setting {
   salesOs      Json?    @map("sales_os")
   // Performance page thresholds (routes/performance.ts).
   performance  Json?
+  // Settings > API & apps (src/adminSettings/api.ts).
+  api          Json?
   updatedAt    DateTime @updatedAt @map("updated_at")
 
   @@map("settings")
@@ -880,7 +884,8 @@ model LeadSource {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  events LeadEvent[]
+  events  LeadEvent[]
+  apiKeys ApiKey[]
 
   @@map("lead_sources")
 }
@@ -1042,4 +1047,36 @@ model EmailMessage {
   @@index([userId, sentAt])
   @@index([userId, threadId])
   @@map("email_messages")
+}
+
+/**
+ * A key another app uses to call the public API (/v1, see src/auth/apiKey.ts). Only a sha256 of the key is kept; the
+ * key is shown once. Keys are revoked, never deleted. After a rotate the old key keeps working until prevUntil.
+ */
+model ApiKey {
+  id              String      @id @default(uuid(7)) @db.Uuid
+  name            String
+  /**
+   * The public start of the key ("uic_ab12cd34"), shown in lists so people can tell keys apart.
+   */
+  prefix          String      @unique
+  hash            String      @unique
+  hint            String
+  prevHash        String?     @unique @map("prev_hash")
+  prevUntil       DateTime?   @map("prev_until")
+  scopes          String[]    @default([])
+  /**
+   * Leads sent with this key go through this lead source (its reps and field map).
+   */
+  leadSourceId    String?     @map("lead_source_id") @db.Uuid
+  leadSource      LeadSource? @relation(fields: [leadSourceId], references: [id], onDelete: SetNull)
+  rateLimitPerMin Int         @default(120) @map("rate_limit_per_min")
+  lastUsedAt      DateTime?   @map("last_used_at")
+  lastUsedIp      String?     @map("last_used_ip")
+  revokedAt       DateTime?   @map("revoked_at")
+  createdById     String?     @map("created_by_id") @db.Uuid
+  createdAt       DateTime    @default(now()) @map("created_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+
+  @@map("api_keys")
 }

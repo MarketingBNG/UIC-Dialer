@@ -198,7 +198,7 @@ function CopyButton({ label, value, text = "Copy" }: { label: string; value: str
   );
 }
 
-function CopyBox({ label, value }: { label: string; value: string }) {
+export function CopyBox({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <p className="mb-1.5 text-sm font-medium text-foreground">{label}</p>
