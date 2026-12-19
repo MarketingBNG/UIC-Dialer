@@ -37,9 +37,13 @@ import { publicApiRoutes } from "./routes/publicApi.js";
 import { webhookAdminRoutes } from "./routes/webhooks.js";
 import { connectAdminRoutes, deviceAdminRoutes } from "./routes/connect.js";
 
+import { isPrivateAddress } from "./webhooks/send.js";
+
 export async function buildApp(deps: Deps, opts: FastifyServerOptions = {}) {
   const app = Fastify({
-    trustProxy: true, // behind Coolify's reverse proxy
+    // Behind Coolify's reverse proxy: trust only private-network hops, so req.ip is the address the proxy saw
+    // (the right-most public X-Forwarded-For entry), never one the caller wrote at the start of the header.
+    trustProxy: (addr: string) => isPrivateAddress(addr.replace(/^::ffff:/i, "")),
     bodyLimit: 1024 * 1024, // JSON bodies; audio is streamed separately
     ...opts,
   });

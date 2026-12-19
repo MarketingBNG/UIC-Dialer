@@ -47,7 +47,7 @@ interface KeyList {
   scopes: Record<string, string>;
   leadSources: { id: string; name: string }[];
   legacy: {
-    leadSources: { id: string; name: string; active: boolean; tokenHint: string; lastLeadAt: string | null; hasKey: boolean }[];
+    leadSources: { id: string; name: string; active: boolean; tokenHint: string; lastUsedAt: string | null; hasKey: boolean }[];
     salesOs: { tokenHint: string | null; lastUsedAt: string | null } | null;
   };
   docsUrl: string;
@@ -63,7 +63,9 @@ interface Connect {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const toDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const daysLeft = (iso: string) => Math.max(0, Math.ceil((new Date(iso).getTime() - Date.now()) / 86_400_000));
+const expiresText = (n: number) => (n <= 0 ? "Expires today" : n === 1 ? "Expires tomorrow" : `Expires in ${n} days`);
+/** Calendar days from today to the expiry day. */
+const daysLeft = (iso: string) => Math.round((new Date(toDay(new Date(iso))).getTime() - new Date(toDay(new Date())).getTime()) / 86_400_000);
 /** A quick check of IPv4/IPv6 with an optional /bits; the server checks properly. */
 const IP_RULE = /^(?:\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?|[0-9a-fA-F:]*:[0-9a-fA-F:.]*(?:\/\d{1,3})?)$/;
 
@@ -87,7 +89,7 @@ function LegacyCard({ legacy, on }: { legacy: KeyList["legacy"]; on: boolean }) 
               <span className="font-medium">{s.name}</span>
               <span className="font-mono text-xs text-muted-foreground">lead token …{s.tokenHint}</span>
               {s.hasKey && <Badge variant="success">Has a key too</Badge>}
-              <span className="ml-auto text-muted-foreground">{s.lastLeadAt ? `last lead ${formatShortWhen(s.lastLeadAt)}` : "no leads yet"}</span>
+              <span className="ml-auto text-muted-foreground">{s.lastUsedAt ? `token last used ${formatShortWhen(s.lastUsedAt)}` : "token not used since this was added"}</span>
             </li>
           ))}
           {legacy.salesOs && (
@@ -135,7 +137,7 @@ export function ApiAppsTab() {
     <div className="space-y-5">
       <Card>
         <CardHeader className="flex-row flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-[1_1_20rem]">
             <CardTitle>Connected apps</CardTitle>
             <CardDescription>
               Any other app (website form, Zapier, a CRM, your own tools) connects with one key. Click Connect app, choose what it may do, and give the
@@ -174,7 +176,7 @@ export function ApiAppsTab() {
                       <span className="font-medium">{k.name}</span>
                       {k.revokedAt && <Badge variant="gray">Revoked</Badge>}
                       {!k.revokedAt && k.expired && <Badge variant="danger">Expired</Badge>}
-                      {!k.revokedAt && !k.expired && k.expiresAt && daysLeft(k.expiresAt) <= 14 && <Badge variant="warning">Expires in {daysLeft(k.expiresAt)} days</Badge>}
+                      {!k.revokedAt && !k.expired && k.expiresAt && daysLeft(k.expiresAt) <= 14 && <Badge variant="warning">{expiresText(daysLeft(k.expiresAt))}</Badge>}
                       {k.allowedIps.length > 0 && <Badge variant="info">Only from {k.allowedIps.length === 1 ? k.allowedIps[0] : `${k.allowedIps.length} addresses`}</Badge>}
                       <span className="font-mono text-xs text-muted-foreground">
                         {k.prefix}…{k.hint}
@@ -373,7 +375,7 @@ function KeyDialog({
           <div>
             <Label htmlFor="api-expiry">Stops working after</Label>
             <div className="mt-1 flex items-center gap-2">
-              <DateInput id="api-expiry" value={expiry} min={toDay(new Date(Date.now() + 86_400_000))} onChange={(e) => setExpiry(e.target.value)} />
+              <DateInput id="api-expiry" className="w-auto min-w-0 flex-1" value={expiry} min={toDay(new Date(Date.now() + 86_400_000))} onChange={(e) => setExpiry(e.target.value)} />
               {expiry && (
                 <Button type="button" size="sm" variant="ghost" onClick={() => setExpiry("")}>
                   Never

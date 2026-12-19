@@ -410,6 +410,8 @@ model AuditLog {
 model Setting {
   id           Int      @id @default(1)
   deviceConfig Json     @map("device_config")
+  /// { hash, at }: when the Sales OS token with that hash was last used (src/auth/apiKey.ts).
+  salesOsTokenUse Json? @map("sales_os_token_use")
   latestApp    Json?    @map("latest_app")
   // Fireflies budget settings + hard-stop state (see src/fireflies/settings.ts).
   fireflies    Json?
@@ -879,6 +881,8 @@ model LeadSource {
   name      String   @unique
   tokenHash String   @unique @map("token_hash")
   tokenHint String   @map("token_hint")
+  /// Last time the older X-UIC-Lead-Token was used (API keys on this source don't count).
+  tokenLastUsedAt DateTime? @map("token_last_used_at")
   active    Boolean  @default(true)
   repPool   String[] @default([]) @map("rep_pool")
   fieldMap  Json?    @map("field_map")

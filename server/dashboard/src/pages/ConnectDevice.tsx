@@ -73,7 +73,10 @@ export function ConnectDevicePage() {
                     maxLength={20}
                     placeholder="BCDF-GHJK"
                     value={code}
-                    onChange={(e) => setCode(e.target.value)}
+                    onChange={(e) => {
+                      setCode(e.target.value);
+                      if (check.isError) check.reset();
+                    }}
                   />
                 </div>
                 <FormError error={check.error} />

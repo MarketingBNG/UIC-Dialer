@@ -1,7 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import net from "node:net";
-import { isPrivateAddress } from "../webhooks/send.js";
-import { saveGroup, storedGroup } from "../adminSettings/index.js";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { HttpError, type Deps } from "../context.js";
 import { getApiSettings } from "../adminSettings/api.js";
@@ -83,12 +81,8 @@ function overLimit(id: string, perMin: number): number | null {
  * entry is the one to trust (earlier ones are whatever the caller sent). Directly connected callers: the socket.
  */
 export function clientIp(req: FastifyRequest): string {
-  const peer = (req.socket.remoteAddress ?? req.ip).replace(/^::ffff:/i, "");
-  const xff = req.headers["x-forwarded-for"];
-  const list = (Array.isArray(xff) ? xff.join(",") : (xff ?? "")).split(",").map((s) => s.trim()).filter(Boolean);
-  const viaProxy = net.isIP(peer) !== 0 && isPrivateAddress(peer);
-  const last = list.at(-1)?.replace(/^::ffff:/i, "");
-  return viaProxy && last && net.isIP(last) ? last : peer;
+  // app.ts trusts only private-network hops, so req.ip is already the right-most address the caller didn't write.
+  return req.ip.replace(/^::ffff:/i, "");
 }
 
 /** "203.0.113.7" or "203.0.113.0/24" (IPv4 or IPv6); null when not valid. */
@@ -115,13 +109,21 @@ export function ipAllowed(ip: string, rules: string[]): boolean {
 }
 
 const legacyUse = new Map<string, number>();
-/** When an older token was last used (lead sources: their last lead; Sales OS: noted here, saved now and then). */
-async function noteSalesOsUse(deps: Deps) {
+/**
+ * Notes when an older token was used (at most every 10 minutes per token), so Settings > API & apps can show what
+ * still needs moving to a key. Own columns, never the settings groups an admin edits. Never fails the request.
+ */
+async function noteLegacyUse(deps: Deps, kind: "lead-source" | "sales-os", id: string) {
   const now = Date.now();
-  if (now - (legacyUse.get("sales-os") ?? 0) < 10 * 60_000) return;
-  legacyUse.set("sales-os", now);
-  const stored = (await storedGroup(deps.db, "salesOs")) ?? {};
-  await saveGroup(deps.db, "salesOs", { ...stored, tokenLastUsedAt: new Date(now).toISOString() }).catch(() => {});
+  const k = `${kind}:${id}`;
+  if (now - (legacyUse.get(k) ?? 0) < 10 * 60_000) return;
+  legacyUse.set(k, now);
+  try {
+    if (kind === "lead-source") await deps.db.leadSource.updateMany({ where: { id }, data: { tokenLastUsedAt: new Date(now) } });
+    else await deps.db.setting.updateMany({ where: { id: 1 }, data: { salesOsTokenUse: { hash: id, at: new Date(now).toISOString() } } });
+  } catch {
+    legacyUse.delete(k);
+  }
 }
 
 /** Finds the caller for a key, or null. */
@@ -146,11 +148,12 @@ export async function findApiCaller(deps: Deps, key: string, ip?: string): Promi
   const source = await deps.db.leadSource.findUnique({ where: { tokenHash: hash } });
   if (source?.active) {
     const { defaultRateLimitPerMin } = await getApiSettings(deps.db);
+    void noteLegacyUse(deps, "lead-source", source.id);
     return { id: source.id, name: source.name, prefix: null, scopes: ["leads:write"], leadSourceId: source.id, legacy: "lead-source", rateLimitPerMin: defaultRateLimitPerMin };
   }
   const so = await getSalesOsSettings(deps.db);
   if (so.webhookTokenHash && so.webhookTokenHash.length === hash.length && timingSafeEqual(Buffer.from(so.webhookTokenHash), Buffer.from(hash))) {
-    void noteSalesOsUse(deps);
+    void noteLegacyUse(deps, "sales-os", so.webhookTokenHash);
     return { id: "sales-os", name: "Sales OS", prefix: null, scopes: ["reports:read", "salesos:events"], leadSourceId: null, legacy: "sales-os", rateLimitPerMin: 600 };
   }
   return null;

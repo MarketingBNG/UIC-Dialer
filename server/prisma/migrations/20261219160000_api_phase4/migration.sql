@@ -1,6 +1,8 @@
 -- Public API phase 4: key expiry, allowed addresses, connect by code.
 ALTER TABLE "api_keys" ADD COLUMN "expires_at" TIMESTAMP(3);
 ALTER TABLE "api_keys" ADD COLUMN "allowed_ips" TEXT[] DEFAULT ARRAY[]::TEXT[];
+ALTER TABLE "lead_sources" ADD COLUMN "token_last_used_at" TIMESTAMP(3);
+ALTER TABLE "settings" ADD COLUMN "sales_os_token_use" JSONB;
 
 CREATE TABLE "device_codes" (
     "id" UUID NOT NULL,

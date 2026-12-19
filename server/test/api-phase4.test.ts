@@ -94,6 +94,22 @@ describe("key limits", () => {
   });
 });
 
+describe("caller address", () => {
+  it("a made-up first X-Forwarded-For entry neither dodges per-address limits nor lands in the audit log", async () => {
+    const real = `203.0.113.${Math.floor(Math.random() * 200) + 20}`;
+    const codes: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      const r = await t.app.inject({ method: "POST", url: "/v1/connect/device", headers: { "x-forwarded-for": `7.7.7.${i}, ${real}` }, payload: {} });
+      codes.push(r.statusCode);
+    }
+    expect(codes).toContain(429);
+    const k = await newKey();
+    await t.app.inject({ method: "PATCH", url: `/api/api-keys/${k.json().item.id}`, headers: { ...admin, "x-forwarded-for": `6.6.6.6, ${real}` }, payload: { name: "Renamed" } });
+    const row = await t.db.auditLog.findFirstOrThrow({ where: { action: "API_KEY_CHANGE" }, orderBy: { createdAt: "desc" } });
+    expect(row.ip).toBe(real);
+  });
+});
+
 describe("older tokens", () => {
   it("are listed with their last use, and stop when switched off", async () => {
     const src = await t.app.inject({ method: "POST", url: "/api/lead-sources", headers: admin, payload: { name: `Old ${randomUUID().slice(0, 6)}`, repPool: [rep.id] } });
@@ -104,7 +120,7 @@ describe("older tokens", () => {
     expect(lead.statusCode, lead.body).toBe(200);
     const list = await t.app.inject({ method: "GET", url: "/api/api-keys", headers: admin });
     const row = list.json().legacy.leadSources.find((s: { id: string }) => s.id === src.json().id);
-    expect(row.lastLeadAt).toBeTruthy();
+    expect(row.lastUsedAt).toBeTruthy();
     expect(row.hasKey).toBe(false);
 
     await setApi({ legacyTokensEnabled: false });
@@ -189,6 +205,25 @@ describe("connect by code", () => {
     } finally {
       await setApi({ connectEnabled: true });
     }
+  });
+
+  it("races and late changes: deny after approve, lead source switched off, collecting just after expiry", async () => {
+    const a = (await start()).json();
+    await t.app.inject({ method: "POST", url: "/api/connect/device/approve", headers: admin, payload: { user_code: a.user_code } });
+    // A deny that lost the race says so instead of claiming success.
+    await t.db.deviceCode.updateMany({ where: { userCode: a.user_code }, data: { status: "PENDING" } });
+    await t.db.deviceCode.updateMany({ where: { userCode: a.user_code }, data: { status: "APPROVED", approvedById: adminId } });
+    const deny = await t.app.inject({ method: "POST", url: "/api/connect/device/deny", headers: admin, payload: { user_code: a.user_code } });
+    expect(deny.statusCode).toBe(404);
+    // Approved shortly before the deadline: still collectable for a few minutes.
+    await t.db.deviceCode.updateMany({ where: { userCode: a.user_code }, data: { expiresAt: new Date(Date.now() - 60_000) } });
+    expect((await poll(a.device_code)).statusCode).toBe(200);
+
+    const src = await t.db.leadSource.create({ data: { name: `Dev ${randomUUID().slice(0, 6)}`, tokenHash: randomUUID(), tokenHint: "abcd", repPool: [rep.id] } });
+    const l = (await start({ app_name: "Leads box", scopes: "leads:write" })).json();
+    expect((await t.app.inject({ method: "POST", url: "/api/connect/device/approve", headers: admin, payload: { user_code: l.user_code, leadSourceId: src.id } })).statusCode).toBe(200);
+    await t.db.leadSource.update({ where: { id: src.id }, data: { active: false } });
+    expect((await poll(l.device_code)).json().error.code).toBe("INVALID_GRANT");
   });
 
   it("docs describe the new flows and errors", async () => {

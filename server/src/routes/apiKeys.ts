@@ -72,20 +72,26 @@ export async function apiKeyRoutes(app: FastifyInstance, deps: Deps) {
   const connectInfo = (key: string) => ({ key, baseUrl: base, docsUrl: `${base}/docs`, testUrl: `${base}/v1/me` });
 
   app.get("/api/api-keys", admins, async () => {
-    const [keys, settings, sources, allSources, lastLeads, salesOs, salesOsStored] = await Promise.all([
+    const [keys, settings, sources, allSources, salesOs, salesOsStored, use] = await Promise.all([
       deps.db.apiKey.findMany({ include: withSource, orderBy: [{ revokedAt: { sort: "desc", nulls: "first" } }, { createdAt: "desc" }] }),
       getApiSettings(deps.db, { fresh: true }),
       deps.db.leadSource.findMany({ where: { active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
-      deps.db.leadSource.findMany({ select: { id: true, name: true, active: true, tokenHint: true, apiKeys: { where: { revokedAt: null }, select: { id: true } } }, orderBy: { name: "asc" } }),
-      deps.db.leadEvent.groupBy({ by: ["sourceId"], _max: { createdAt: true } }),
+      deps.db.leadSource.findMany({
+        select: { id: true, name: true, active: true, tokenHint: true, tokenLastUsedAt: true, apiKeys: { where: { revokedAt: null }, select: { id: true } } },
+        orderBy: { name: "asc" },
+      }),
       getSalesOsSettings(deps.db),
       storedGroup(deps.db, "salesOs"),
+      deps.db.setting.findUnique({ where: { id: 1 }, select: { salesOsTokenUse: true } }),
     ]);
-    const last = new Map(lastLeads.map((l) => [l.sourceId, l._max.createdAt]));
+    // Only the current token's use counts (a new token starts as never used).
+    const so = use?.salesOsTokenUse as { hash?: string; at?: string } | null | undefined;
     // Older tokens, so an admin can see what still uses them before switching them off.
     const legacy = {
-      leadSources: allSources.map((s) => ({ id: s.id, name: s.name, active: s.active, tokenHint: s.tokenHint, lastLeadAt: last.get(s.id) ?? null, hasKey: s.apiKeys.length > 0 })),
-      salesOs: salesOs.webhookTokenHash ? { tokenHint: (salesOsStored?.["webhookTokenHint"] as string | undefined) ?? null, lastUsedAt: (salesOsStored?.["tokenLastUsedAt"] as string | undefined) ?? null } : null,
+      leadSources: allSources.map((s) => ({ id: s.id, name: s.name, active: s.active, tokenHint: s.tokenHint, lastUsedAt: s.tokenLastUsedAt, hasKey: s.apiKeys.length > 0 })),
+      salesOs: salesOs.webhookTokenHash
+        ? { tokenHint: (salesOsStored?.["webhookTokenHint"] as string | undefined) ?? null, lastUsedAt: so?.hash === salesOs.webhookTokenHash ? (so.at ?? null) : null }
+        : null,
     };
     return { items: keys.map(view), settings, scopes: SCOPES, leadSources: sources, legacy, docsUrl: `${base}/docs`, baseUrl: base };
   });

@@ -36,6 +36,8 @@ interface Sub {
   id: string;
   events: string[];
   scopes: string[];
+  /** The key stops on its own at this time: no admin change clears the cache then. */
+  expiresAt: Date | null;
 }
 const subsCache = new WeakMap<Db, { at: number; subs: Sub[] }>();
 const SUBS_TTL_MS = 30_000;
@@ -56,9 +58,9 @@ async function subscribers(db: Db): Promise<Sub[]> {
   if (hit && Date.now() - hit.at < SUBS_TTL_MS) return hit.subs;
   const rows = await db.webhookEndpoint.findMany({
     where: { enabled: true, pausedAt: null, apiKey: { revokedAt: null, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] } },
-    select: { id: true, events: true, apiKey: { select: { scopes: true } } },
+    select: { id: true, events: true, apiKey: { select: { scopes: true, expiresAt: true } } },
   });
-  const subs = rows.map((r) => ({ id: r.id, events: r.events, scopes: r.apiKey.scopes }));
+  const subs = rows.map((r) => ({ id: r.id, events: r.events, scopes: r.apiKey.scopes, expiresAt: r.apiKey.expiresAt }));
   subsCache.set(db, { at: Date.now(), subs });
   return subs;
 }
@@ -72,7 +74,10 @@ export async function emitEvent(db: Db, type: EventType, load: () => Promise<unk
   try {
     const settings = await getApiSettings(db);
     if (!settings.enabled || !settings.webhooksEnabled) return 0;
-    const subs = (await subscribers(db)).filter((s) => s.events.includes(type) && s.scopes.includes(EVENTS[type].scope));
+    const now = Date.now();
+    const subs = (await subscribers(db)).filter(
+      (s) => s.events.includes(type) && s.scopes.includes(EVENTS[type].scope) && (!s.expiresAt || s.expiresAt.getTime() > now),
+    );
     if (!subs.length) return 0;
     const data = await load();
     if (data == null) return 0;

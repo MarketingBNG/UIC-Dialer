@@ -221,9 +221,11 @@ async function issueKey(
 }
 
 /** Before a key is made: the approver must still be an active admin, and the webhook URL still allowed. */
-async function checkIssuable(deps: Deps, c: { approvedById: string | null; webhookUrl: string | null }, bad: () => HttpError) {
+async function checkIssuable(deps: Deps, c: { approvedById: string | null; webhookUrl: string | null; leadSourceId: string | null }, bad: () => HttpError) {
   const approver = c.approvedById ? await deps.db.user.findUnique({ where: { id: c.approvedById }, select: { active: true, role: true } }) : null;
   if (!approver?.active || approver.role !== "ADMIN") throw bad();
+  // The lead source picked at approval was switched off since: leads would have nowhere to go.
+  if (c.leadSourceId && !(await deps.db.leadSource.findFirst({ where: { id: c.leadSourceId, active: true }, select: { id: true } }))) throw bad();
   if (c.webhookUrl) {
     const p = webhookUrlProblem(c.webhookUrl, deps.config.WEBHOOK_ALLOW_PRIVATE);
     if (p) throw new HttpError(400, `webhook_url: ${p}. Ask the admin to connect again`, "INVALID_REQUEST");
@@ -234,6 +236,8 @@ async function checkIssuable(deps: Deps, c: { approvedById: string | null; webho
 
 const DEVICE_TTL_MS = 15 * 60_000;
 const POLL_EVERY_S = 5;
+/** After approval, the app has this long past the code's expiry to collect its key. */
+const COLLECT_GRACE_MS = 5 * 60_000;
 /** No vowels or look-alikes, so codes are easy to read out and never spell words. */
 const CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
 function newUserCode() {
@@ -294,7 +298,8 @@ export async function deviceAdminRoutes(app: FastifyInstance, deps: Deps) {
 
   app.post("/api/connect/device/deny", admins, async (req) => {
     const d = await find(UserCode.parse(req.body).user_code);
-    await deps.db.deviceCode.updateMany({ where: { id: d.id, status: "PENDING" }, data: { status: "DENIED", approvedById: currentUser(req).id } });
+    const { count } = await deps.db.deviceCode.updateMany({ where: { id: d.id, status: "PENDING" }, data: { status: "DENIED", approvedById: currentUser(req).id } });
+    if (!count) throw new HttpError(409, "This code was already answered", "CONFLICT");
     await audit(deps, req, "API_KEY_CHANGE", { connectDenied: { app: d.appName, via: "device" } });
     return { ok: true };
   });
@@ -337,7 +342,9 @@ export async function connectTokenRoutes(app: FastifyInstance, deps: Deps) {
     if (!code) throw new HttpError(400, "device_code is missing", "INVALID_REQUEST");
     const d = await deps.db.deviceCode.findUnique({ where: { deviceHash: sha(code) } });
     if (!d || d.status === "USED") throw new HttpError(400, "This device_code is wrong or already used", "INVALID_GRANT");
-    if (d.expiresAt <= new Date()) throw new HttpError(400, "The code expired before an admin approved it. Start again", "EXPIRED_TOKEN");
+    // An approval just before the deadline can still be collected for a few minutes.
+    const deadline = d.status === "APPROVED" ? d.expiresAt.getTime() + COLLECT_GRACE_MS : d.expiresAt.getTime();
+    if (deadline <= Date.now()) throw new HttpError(400, "The code expired. Start again", "EXPIRED_TOKEN");
     if (d.status === "DENIED") throw new HttpError(400, "The admin didn't allow this app", "ACCESS_DENIED");
     if (d.status === "PENDING") {
       const now = new Date();
