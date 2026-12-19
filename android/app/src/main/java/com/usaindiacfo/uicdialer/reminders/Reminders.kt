@@ -134,6 +134,8 @@ object Reminders {
         if (c.tokenStore.user.value == null) return true
         return try {
             val today = fetchToday(c)
+            // "Call now" on a reminder can't wait for the network: have these numbers' do-not-call answers ready.
+            c.dncCheck.prefetch(today.items.map { it.phoneE164 })
             ReminderScheduler.reschedule(context, today)
             notifyNewLeads(context, today.items)
             true
@@ -174,6 +176,8 @@ object Reminders {
         val fresh = ArrayList<MissedCall>()
         var heldAt: Long? = null
         if (cfg.businessOnly && known) contacts.prefetch(found.map { it.number })
+        // "Call back" on the missed-call notification: have the do-not-call answers ready too.
+        c.dncCheck.prefetch(found.map { it.number })
         for (m in found) { // oldest first
             // Same privacy rules as recordings: excluded numbers and personal contacts (business-only) never leave the phone.
             when (PrivacyFilter.decide(m.number, cfg, contacts, settingsKnown = known)) {

@@ -10,7 +10,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Business-only lookups: the phone's contacts (PhoneLookup) and the client list, checked by group (NumberLists). */
-class AndroidContactCheck(private val context: Context, private val lists: NumberLists) : ContactCheck {
+class AndroidContactCheck(
+    private val context: Context,
+    private val lists: NumberLists,
+    /** Longest wait for the server per check: short where a person is waiting (incoming call card). */
+    private val waitMs: Long = NumberLists.DEFAULT_WAIT_MS,
+) : ContactCheck {
     override suspend fun isSavedContact(phone: String): Boolean? = withContext(Dispatchers.IO) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
             return@withContext null
@@ -27,7 +32,13 @@ class AndroidContactCheck(private val context: Context, private val lists: Numbe
     }
 
     override suspend fun isClientHash(hash: String): Boolean? =
-        runCatching { lists.status(hash, NumberLists.CLIENT_MAX_AGE_MS).client }.getOrNull()
+        try {
+            lists.status(hash, NumberLists.CLIENT_MAX_AGE_MS, waitMs).client
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
 
     /** Only saved contacts need the client list (see PrivacyFilter.decide): fetch their groups in one go. */
     override suspend fun prefetch(phones: List<String?>) {
@@ -35,6 +46,11 @@ class AndroidContactCheck(private val context: Context, private val lists: Numbe
             .filter { PrivacyFilter.key(it).isNotEmpty() && isSavedContact(it) != false }
             .map { PrivacyFilter.hashKey(PrivacyFilter.key(it)) }
             .distinct()
-        runCatching { lists.prefetch(hashes, NumberLists.CLIENT_MAX_AGE_MS) }
+        try {
+            lists.prefetch(hashes, NumberLists.CLIENT_MAX_AGE_MS)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
     }
 }

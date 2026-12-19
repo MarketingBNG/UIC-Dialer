@@ -26,8 +26,9 @@ class NotificationActionActivity : Activity() {
         if (notifId != 0) Notifications.cancel(this, notifId) // auto-cancel doesn't apply to action buttons
         if (phone != null && container.tokenStore.user.value != null) {
             when (intent.getStringExtra(EXTRA_ACTION)) {
-                // Do-not-call number: no dialog is possible from a notification, so open the contact (red banner) instead.
-                ACTION_CALL -> if (isDnc(phone)) {
+                // Do-not-call number, or one the phone can't vouch for: no dialog is possible from a notification, so open
+                // the contact (it checks with the server and shows the red banner) instead of dialling straight away.
+                ACTION_CALL -> if (!knownNotDnc(phone)) {
                     runCatching {
                         startActivity(MainActivity.openIntent(this, OpenTargets.CONTACT, phone).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     }
@@ -50,11 +51,12 @@ class NotificationActionActivity : Activity() {
     }
 
     /**
-     * What the phone already knows (one indexed Room lookup, no network): this trampoline has no UI to wait in, so
-     * it blocks briefly off the main thread. The call screen it opens checks again with the server.
+     * True only when the phone's copy says the number is NOT do-not-call (one indexed Room lookup, no network; this
+     * trampoline has no UI to wait in, so it blocks briefly off the main thread). Unknown counts as not safe.
+     * Reminders fetch these groups ahead (Reminders.refresh / scanMissed), so this is rarely unknown.
      */
-    private fun isDnc(phone: String): Boolean =
-        runCatching { runBlocking(Dispatchers.IO) { container.dncCheck.isDncCached(phone) } }.getOrDefault(false)
+    private fun knownNotDnc(phone: String): Boolean =
+        runCatching { runBlocking(Dispatchers.IO) { container.dncCheck.cachedStatus(phone) } }.getOrNull() == false
 
     companion object {
         const val EXTRA_ACTION = "action"
