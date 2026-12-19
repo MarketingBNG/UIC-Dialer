@@ -1186,3 +1186,15 @@ model DeviceCode {
 
   @@map("device_codes")
 }
+
+/// Number groups each person looked up per day (POST /v1/device/number-lookup), for the daily limit. Kept two days.
+model NumberLookup {
+  userId    String   @map("user_id") @db.Uuid
+  /// UTC day, yyyy-mm-dd.
+  day       String
+  prefix    String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@id([userId, day, prefix])
+  @@map("number_lookups")
+}

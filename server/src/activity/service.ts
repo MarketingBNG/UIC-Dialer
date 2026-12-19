@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { invalidateNumberBuckets } from "../routes/numberLookup.js";
 import { activityData, emitEvent } from "../webhooks/events.js";
 import { z } from "zod";
 import { HttpError, type Deps } from "../context.js";
@@ -473,6 +474,7 @@ export async function changeOutcome(
       await tx.dncNumber.deleteMany({
         where: { phoneE164: cur.contact.phoneE164, source: "OUTCOME", createdById: cur.userId, reason: `Outcome: ${old.label}`.slice(0, 200) },
       });
+      invalidateNumberBuckets();
     }
     await applyListEffects(tx, cur.userId, { id: cur.contactId, phoneE164: cur.contact.phoneE164 }, a, cur.callListItemId, {
       oldRule: old?.rule ?? null,

@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import { invalidateNumberBuckets } from "./numberLookup.js";
 import { z } from "zod";
 import { callScope, requireSession } from "../auth/guards.js";
 import { effectivePages, requirePage } from "../auth/pages.js";
@@ -812,6 +813,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     if (exists) throw new HttpError(409, `Already on the client list as ${exists.raw}`);
     if ((await deps.db.clientNumber.count()) >= MAX_CLIENT_NUMBERS) throw new HttpError(409, "Client list is full");
     const created = await deps.db.clientNumber.create({ data: row, select: { id: true, raw: true, label: true, createdAt: true } });
+    invalidateNumberBuckets();
     await audit(req, "CLIENT_LIST_CHANGE", undefined, { added: 1 });
     return reply.code(201).send(created);
   });
@@ -822,6 +824,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     const { rows, rejected } = parseClientCsv(csv);
     if ((await deps.db.clientNumber.count()) + rows.length > MAX_CLIENT_NUMBERS) throw new HttpError(409, "Client list would be too large");
     const r = await importClientNumbers(deps.db, rows);
+    invalidateNumberBuckets();
     await audit(req, "CLIENT_LIST_CHANGE", undefined, { imported: r.added, updated: r.updated, rejected: rejected.length });
     return { ...r, rejected: rejected.length, rejectedSample: rejected.slice(0, 10) };
   });
@@ -829,6 +832,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
   app.delete("/api/client-numbers/:id", admins, async (req, reply) => {
     const id = idParam(req);
     const r = await deps.db.clientNumber.deleteMany({ where: { id } });
+    invalidateNumberBuckets();
     if (r.count === 0) throw new HttpError(404, "Not found");
     await audit(req, "CLIENT_LIST_CHANGE", undefined, { removed: 1 });
     return reply.code(204).send();

@@ -27,10 +27,14 @@ interface Lists {
 }
 let cache: Lists | null = null;
 let building: Promise<Lists> | null = null;
+/** Bumped on every list change, so a build that started before the change never becomes the cache. */
+let generation = 0;
 
-/** Call after the client or do-not-call list changes (otherwise picked up within CACHE_MS). */
+/** Call after the client or do-not-call list changes: the next lookup reads the lists again. */
 export function invalidateNumberBuckets() {
+  generation++;
   cache = null;
+  building = null;
 }
 
 function group(keys: string[]): Buckets {
@@ -47,22 +51,25 @@ function group(keys: string[]): Buckets {
 
 async function buckets(db: Db): Promise<Lists> {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache;
+  const gen = generation;
   building ??= (async () => {
     const [client, dnc] = await Promise.all([
       db.clientNumber.findMany({ select: { key: true } }),
       db.dncNumber.findMany({ select: { key: true } }),
     ]);
     const next: Lists = { at: Date.now(), client: group(client.map((r) => r.key)), dnc: group(dnc.map((r) => r.key)) };
-    cache = next;
+    if (gen === generation) cache = next;
     return next;
-  })().finally(() => {
-    building = null;
+  })();
+  const mine = building;
+  return mine.finally(() => {
+    if (building === mine) building = null;
   });
-  return building;
 }
 
-/** Distinct groups each phone asked for today (this server; one instance). */
-const asked = new Map<string, { day: string; seen: Set<string>; warned: boolean }>();
+/** People already reported today for hitting the limit (one audit row each). */
+const warned = new Set<string>();
+let lastCleanup = 0;
 
 const Body = z.object({
   prefixes: z
@@ -79,25 +86,33 @@ export async function numberLookupRoutes(app: FastifyInstance, deps: Deps) {
     const device = currentDevice(req);
     const { numberLookupsPerDay } = await getDataSettings(deps.db, deps.config);
     const day = new Date().toISOString().slice(0, 10);
-    let a = asked.get(device.id);
-    if (!a || a.day !== day) {
-      a = { day, seen: new Set(), warned: false };
-      asked.set(device.id, a);
-      if (asked.size > 50_000) for (const [k, v] of asked) if (v.day !== day) asked.delete(k);
-    }
-    const fresh = [...new Set(prefixes)].filter((p) => !a.seen.has(p));
-    if (a.seen.size + fresh.length > numberLookupsPerDay) {
-      if (!a.warned) {
-        a.warned = true;
+    // Counted per person across all their phones, in the database (a new sign-in or a restart doesn't reset it).
+    const userId = device.userId;
+    const unique = [...new Set(prefixes)];
+    const seen = new Set(
+      (await deps.db.numberLookup.findMany({ where: { userId, day, prefix: { in: unique } }, select: { prefix: true } })).map((r) => r.prefix),
+    );
+    const fresh = unique.filter((p) => !seen.has(p));
+    const total = fresh.length ? await deps.db.numberLookup.count({ where: { userId, day } }) : 0;
+    if (total + fresh.length > numberLookupsPerDay) {
+      const w = `${userId}:${day}`;
+      if (!warned.has(w)) {
+        warned.add(w);
+        if (warned.size > 10_000) warned.clear();
         // Far more than any rep's calls need: worth an admin's look (a copied sign-in pulling the list?).
         await deps.db.auditLog
-          .create({ data: { userId: device.userId, action: "DNC_CHANGE", ip: req.ip, detail: { numberLookupLimit: { deviceId: device.id, perDay: numberLookupsPerDay } } } })
+          .create({ data: { userId: device.userId, action: "DNC_CHANGE", ip: req.ip, detail: { numberLookupLimit: { deviceId: device.id, userId, perDay: numberLookupsPerDay } } } })
           .catch(() => {});
         req.log.warn({ deviceId: device.id }, "number lookup daily limit reached");
       }
       throw new HttpError(429, "Too many number checks today; they start again tomorrow", "RATE_LIMITED");
     }
-    for (const p of fresh) a.seen.add(p);
+    if (fresh.length) await deps.db.numberLookup.createMany({ data: fresh.map((prefix) => ({ userId, day, prefix })), skipDuplicates: true });
+    if (Date.now() - lastCleanup > 3_600_000) {
+      lastCleanup = Date.now();
+      const keepFrom = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+      void deps.db.numberLookup.deleteMany({ where: { day: { lt: keepFrom } } }).catch(() => {});
+    }
     const b = await buckets(deps.db);
     const out: Record<string, { client: string[]; dnc: string[] }> = {};
     for (const p of new Set(prefixes)) out[p] = { client: b.client.get(p) ?? [], dnc: b.dnc.get(p) ?? [] };

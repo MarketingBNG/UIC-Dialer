@@ -1,4 +1,5 @@
 import { Prisma, type DncNumber, type DncSource } from "../generated/prisma/client.js";
+import { invalidateNumberBuckets } from "../routes/numberLookup.js";
 import type { Deps } from "../context.js";
 import { numberKey } from "../privacy/clientNumbers.js";
 
@@ -41,6 +42,7 @@ export async function upsertDnc(
     data: [{ key, raw: input.raw.slice(0, 40), phoneE164: input.phoneE164, reason: input.reason, source: input.source, createdById: input.createdById }],
     skipDuplicates: true,
   });
+  if (count === 1) invalidateNumberBuckets();
   return { row: await db.dncNumber.findUniqueOrThrow({ where: { key } }), created: count === 1 };
 }
 

@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireDevice, requireSession } from "../auth/guards.js";
 import { HttpError, currentDevice, currentUser, type Deps } from "../context.js";
-import { fullListGate } from "./numberLookup.js";
+import { fullListGate, invalidateNumberBuckets } from "./numberLookup.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import { MIN_KEY_DIGITS, hashKey, numberKey, parseClientCsv } from "../privacy/clientNumbers.js";
 import { toE164 } from "../phone.js";
@@ -76,6 +76,7 @@ export async function dncRoutes(app: FastifyInstance, deps: Deps) {
     const row = await deps.db.dncNumber.findUnique({ where: { id } });
     if (!row) throw new HttpError(404, "Not found");
     await deps.db.dncNumber.delete({ where: { id } });
+    invalidateNumberBuckets();
     await audit(deps, req, "DNC_CHANGE", { removed: 1, key: row.key });
     return reply.code(204).send();
   });
@@ -116,6 +117,7 @@ export async function dncRoutes(app: FastifyInstance, deps: Deps) {
         }
       }
     }
+    invalidateNumberBuckets();
     await audit(deps, req, "DNC_CHANGE", { imported: added, updated, rejected: rejected.length });
     return { added, updated, rejected: rejected.length, rejectedSample: rejected.slice(0, 10) };
   });

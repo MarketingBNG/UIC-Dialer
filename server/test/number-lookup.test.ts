@@ -30,6 +30,12 @@ describe("number lookup (phones no longer get the whole lists)", () => {
     await t.db.clientNumber.create({ data: { raw: client, key: numberKey(client) } });
     await t.app.inject({ method: "POST", url: "/api/dnc", headers: admin, payload: { phone: dnc } });
     invalidateNumberBuckets();
+    // A change shows in the very next lookup (the server's copy is dropped on every change).
+    const late = mobile();
+    await lookup(rep.headers, [hashOf(late).slice(0, PREFIX_LEN)]);
+    await t.app.inject({ method: "POST", url: "/api/dnc", headers: admin, payload: { phone: late } });
+    const now = await lookup(rep.headers, [hashOf(late).slice(0, PREFIX_LEN)]);
+    expect(now.json().buckets[hashOf(late).slice(0, PREFIX_LEN)].dnc).toContain(hashOf(late));
     const hc = hashOf(client);
     const hd = hashOf(dnc);
     const res = await lookup(rep.headers, [hc.slice(0, PREFIX_LEN), hd.slice(0, PREFIX_LEN)]);
@@ -50,13 +56,17 @@ describe("number lookup (phones no longer get the whole lists)", () => {
   it("a phone can only look up so many groups a day (and the admin hears of it)", async () => {
     await setData({ numberLookupsPerDay: 100 });
     try {
-      const rep = await t.loginDevice(uniqueEmail("nlhog"));
+      const email = uniqueEmail("nlhog");
+      const rep = { ...(await t.loginDevice(email)), email };
       const groups = Array.from({ length: 150 }, (_, i) => i.toString(16).padStart(PREFIX_LEN, "0"));
       expect((await lookup(rep.headers, groups.slice(0, 100))).statusCode).toBe(200);
       // Asking again for groups already seen today is free.
       expect((await lookup(rep.headers, groups.slice(0, 50))).statusCode).toBe(200);
       const over = await lookup(rep.headers, groups.slice(100));
       expect(over.statusCode).toBe(429);
+      // Signing in again (a new phone for the same person) doesn't give a fresh allowance.
+      const again = await t.loginDevice(rep.email ?? "");
+      expect((await lookup(again.headers, groups.slice(100))).statusCode).toBe(429);
       const audits = await t.db.auditLog.findMany({ where: { action: "DNC_CHANGE" }, orderBy: { createdAt: "desc" }, take: 5 });
       expect(audits.some((a) => JSON.stringify(a.detail).includes("numberLookupLimit"))).toBe(true);
     } finally {
