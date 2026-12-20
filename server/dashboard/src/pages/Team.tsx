@@ -104,7 +104,7 @@ export function TeamPage() {
               ["Outgoing", String(d.totals.outgoing)],
               ["Incoming", String(d.totals.incoming)],
               ["Missed", String(d.totals.missed)],
-              ["Connected", String(d.totals.connected), pct(d.totals.connectRate)],
+              ["Connected", String(d.totals.connected), d.totals.connectRate == null ? "" : pct(d.totals.connectRate)],
               ["Talk time", formatDuration(d.totals.talkTimeS)],
               ["Follow-ups done", String(d.totals.followUpsDone)],
               ["Overdue now", String(d.totals.followUpsOverdue)],
