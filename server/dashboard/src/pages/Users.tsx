@@ -94,7 +94,7 @@ export function UsersPage() {
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1">
-                      <Badge variant={u.role === "ADMIN" ? "blue" : u.role === "MANAGER" ? "amber" : "gray"}>{roleLabel(u.role)}</Badge>
+                      <Badge variant={u.role === "ADMIN" ? "blue" : u.role === "MANAGER" ? "amber" : "gray"}>{u.superAdmin ? "Super admin" : roleLabel(u.role)}</Badge>
                       {!u.active && <Badge variant="red">Deactivated</Badge>}
                     </div>
                   </TableCell>
@@ -103,9 +103,10 @@ export function UsersPage() {
                   <TableCell className="whitespace-nowrap text-muted-foreground">{u.lastLoginAt ? formatWhen(u.lastLoginAt) : "Never"}</TableCell>
                   {isAdmin && (
                     <TableCell className="text-right">
-                      <Button variant="outline" size="sm" className="min-h-10" onClick={() => setEditing(u)} aria-label={`Edit ${u.name || u.email}`}>
+                      {/* Only a super admin can change a super admin (the server refuses anyone else). */}
+                      {(!u.superAdmin || me.superAdmin) && <Button variant="outline" size="sm" className="min-h-10" onClick={() => setEditing(u)} aria-label={`Edit ${u.name || u.email}`}>
                         <Pencil /> Edit
-                      </Button>
+                      </Button>}
                     </TableCell>
                   )}
                 </TableRow>
@@ -116,7 +117,7 @@ export function UsersPage() {
       )}
       {isAdmin && <BlockedEmails />}
       {isAdmin && <AddUserDialog open={adding} onClose={() => setAdding(false)} />}
-      {isAdmin && editing && <EditUserDialog key={editing.id} user={editing} isSelf={editing.id === me.id} onClose={() => setEditing(null)} />}
+      {isAdmin && editing && <EditUserDialog key={editing.id} user={editing} isSelf={editing.id === me.id} meSuper={!!me.superAdmin} onClose={() => setEditing(null)} />}
     </>
   );
 }
@@ -212,12 +213,13 @@ function RolePicker({ value, onChange, disabled }: { value: Role; onChange: (r: 
   );
 }
 
-function EditUserDialog({ user, isSelf, onClose }: { user: User; isSelf: boolean; onClose: () => void }) {
+function EditUserDialog({ user, isSelf, meSuper, onClose }: { user: User; isSelf: boolean; meSuper: boolean; onClose: () => void }) {
   const qc = useQueryClient();
   const [name, setName] = useState(user.name ?? "");
   const [team, setTeam] = useState(user.team ?? "");
   const [role, setRole] = useState<Role>(user.role);
   const [active, setActive] = useState(user.active);
+  const [superAdmin, setSuperAdmin] = useState(!!user.superAdmin);
   const [numbersText, setNumbersText] = useState(user.excludedNumbers.join("\n"));
   const numbers = numbersText
     .split("\n")
@@ -246,6 +248,8 @@ function EditUserDialog({ user, isSelf, onClose }: { user: User; isSelf: boolean
           role,
           active,
           excludedNumbers: numbers,
+          // Only a super admin may send this; the server refuses it from anyone else.
+          ...(meSuper && superAdmin !== !!user.superAdmin ? { superAdmin: role === "ADMIN" && superAdmin } : {}),
         },
       });
       if (pagesChanged) await api(`/api/users/${user.id}/pages`, { method: "PUT", body: { granted, revoked } });
@@ -292,6 +296,17 @@ function EditUserDialog({ user, isSelf, onClose }: { user: User; isSelf: boolean
           </Label>
           <Switch id="eu-active" checked={active} disabled={isSelf} onCheckedChange={setActive} />
         </div>
+        {meSuper && role === "ADMIN" && (
+          <div>
+            <div className="flex min-h-11 items-center justify-between gap-3">
+              <Label htmlFor="eu-super" className="mb-0">
+                Super admin
+              </Label>
+              <Switch id="eu-super" checked={superAdmin} disabled={isSelf} onCheckedChange={setSuperAdmin} />
+            </div>
+            <Hint>Sees everything, other admins included on Performance. Admins in a team see only that team there.</Hint>
+          </div>
+        )}
         {isSelf && <Hint>You can't change your own role or deactivate yourself.</Hint>}
         {!active && user.active && <Hint className="text-warning-text">Deactivating signs this user out on all phones right away.</Hint>}
         <div>

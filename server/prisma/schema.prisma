@@ -119,6 +119,8 @@ model User {
   // Department structure: the Head (a MANAGER, one per team) sees the whole team; other MANAGERs see the members
   // whose managerId points at them. See callScope() in auth/guards.ts.
   isHead          Boolean   @default(false) @map("is_head")
+  // Super admin: an ADMIN who sees everything, other admins included on Performance. Only a super admin grants it.
+  superAdmin      Boolean   @default(false) @map("super_admin")
   managerId       String?   @map("manager_id") @db.Uuid
   manager         User?     @relation("ReportsTo", fields: [managerId], references: [id], onDelete: SetNull)
   reports         User[]    @relation("ReportsTo")

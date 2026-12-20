@@ -11,6 +11,8 @@ export interface Me {
   role: Role;
   team: string | null;
   isHead?: boolean;
+  /** An admin who sees everything, other admins included on Performance (older servers leave it out). */
+  superAdmin?: boolean;
   pictureUrl: string | null;
   /** Settings > Calling: a connected call's outcome must be picked (older servers leave it out: optional). */
   outcomeRequired?: boolean;
@@ -142,6 +144,8 @@ export interface User {
   team: string | null;
   /** Head of their department (a MANAGER). Sees the whole department. */
   isHead?: boolean;
+  /** Super admin: sees everything; only another super admin can change them. */
+  superAdmin?: boolean;
   /** The manager a member reports to; that manager sees the member's calls. */
   managerId?: string | null;
   active: boolean;

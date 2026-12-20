@@ -280,6 +280,9 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
 }
 
 /** Who admins see on the Performance page: active reps and managers. */
-export function perfScope(_viewer: User): Prisma.UserWhereInput {
-  return { active: true, role: { in: ["AGENT", "MANAGER"] } };
+export function perfScope(viewer: User): Prisma.UserWhereInput {
+  // Super admin: everyone active, other admins too (not themselves).
+  if (viewer.superAdmin) return { active: true, id: { not: viewer.id } };
+  // An admin placed in a department sees only that department's reps and managers; one with none sees them all.
+  return { active: true, role: { in: ["AGENT", "MANAGER"] }, ...(viewer.team ? { team: viewer.team } : {}) };
 }

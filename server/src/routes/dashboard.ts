@@ -113,6 +113,8 @@ const UserPatch = z.object({
   isHead: z.boolean().optional(),
   managerId: z.uuid().nullable().optional(),
   excludedNumbers: z.array(z.string().max(40)).max(500).optional(),
+  // Only a super admin may set this (checked in the route).
+  superAdmin: z.boolean().optional(),
   ...TargetFields,
 });
 
@@ -193,7 +195,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     const u = currentUser(req);
     // The web dialer reads this for its outcome prompt (Settings > Calling).
     const { outcomeRequired } = await getCallingSettings(deps.db);
-    return { id: u.id, email: u.email, name: u.name, role: u.role, team: u.team, isHead: u.isHead, pictureUrl: u.pictureUrl, outcomeRequired, perfViewer: effectivePages(u).includes("performance"), pages: effectivePages(u) };
+    return { id: u.id, email: u.email, name: u.name, role: u.role, superAdmin: u.superAdmin, team: u.team, isHead: u.isHead, pictureUrl: u.pictureUrl, outcomeRequired, perfViewer: effectivePages(u).includes("performance"), pages: effectivePages(u) };
   });
 
   /** The call list's filters (role scope, fields, transcript search) as a Prisma where. Audits searches. */
@@ -514,6 +516,13 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     }
     const before = await deps.db.user.findUnique({ where: { id } });
     if (!before) throw new HttpError(404, "User not found");
+    const me = currentUser(req);
+    // Super admins: only another super admin can change one, or make someone one.
+    if (!me.superAdmin && (before.superAdmin || body.superAdmin !== undefined)) {
+      throw new HttpError(403, "Only a super admin can change a super admin");
+    }
+    if (body.superAdmin === false && id === me.id) throw new HttpError(400, "You can't remove your own super admin");
+    if (body.superAdmin && (body.role ?? before.role) !== "ADMIN") throw new HttpError(400, "A super admin must be an admin");
     const role = body.role ?? before.role;
     const team = body.team !== undefined ? body.team : before.team;
     if (body.isHead && (role !== "MANAGER" || !team)) throw new HttpError(400, "Only a manager in a department can be its head");
@@ -532,6 +541,8 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
           // Only a MANAGER with a team can be head; only a member (AGENT) reports to a manager.
           // A head moved to another department isn't its head (it already has one): unless made head here.
           ...(role !== "MANAGER" || !team || (team !== before.team && !body.isHead) ? { isHead: false } : {}),
+          // Stops being an admin: no longer a super admin either.
+          ...(role !== "ADMIN" ? { superAdmin: false } : {}),
           ...(role !== "AGENT" || (body.team !== undefined && body.team !== before.team && body.managerId === undefined) ? { managerId: null } : {}),
         },
       });
@@ -580,6 +591,9 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
       .object({ email: z.email().transform((e) => e.trim().toLowerCase()), reason: z.string().trim().max(300).optional() })
       .parse(req.body);
     if (body.email === currentUser(req).email) throw new HttpError(400, "You can't block yourself");
+    if (!currentUser(req).superAdmin && (await deps.db.user.findFirst({ where: { email: body.email, superAdmin: true }, select: { id: true } }))) {
+      throw new HttpError(403, "Only a super admin can block a super admin");
+    }
     await deps.db.blockedEmail.upsert({
       where: { email: body.email },
       create: { email: body.email, reason: body.reason || null, blockedById: currentUser(req).id },

@@ -31,8 +31,15 @@ describe("performance page access", () => {
       expect((await t.app.inject({ method: "GET", url: "/api/performance/reps", headers: h })).statusCode).toBe(403);
       expect((await t.app.inject({ method: "GET", url: `/api/performance/${rep.id}/summary`, headers: h })).statusCode).toBe(403);
     }
-    // Admins can't open an admin's page (not a rep or manager).
-    expect((await t.app.inject({ method: "GET", url: `/api/performance/${admin.id}/summary`, headers: a })).statusCode).toBe(403);
+    // Admins can't open an admin's page (not a rep or manager): not their own, not another admin's.
+    const other = await mk("ADMIN", "Other admin");
+    const ids2 = (await t.app.inject({ method: "GET", url: "/api/performance/reps", headers: a })).json().items.map((u: { id: string }) => u.id);
+    expect(ids2).not.toContain(other.id);
+    for (const id of [admin.id, other.id]) {
+      for (const part of ["summary", "calls", "delays", "email"]) {
+        expect((await t.app.inject({ method: "GET", url: `/api/performance/${id}/${part}`, headers: a })).statusCode).toBe(403);
+      }
+    }
   });
 
   it("summary: calls and outcomes per India day (a 00:15 call lands on its own day); admins themselves are not listed", async () => {

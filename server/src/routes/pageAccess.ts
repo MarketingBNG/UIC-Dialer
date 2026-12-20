@@ -18,6 +18,7 @@ export async function pageAccessRoutes(app: FastifyInstance, deps: Deps) {
     const body = Body.parse(req.body);
     const target = await deps.db.user.findUnique({ where: { id } });
     if (!target) throw new HttpError(404, "User not found");
+    if (target.superAdmin && !currentUser(req).superAdmin) throw new HttpError(403, "Only a super admin can change a super admin");
     // Only view pages can go beyond a rep's or manager's role; anything else in `granted` is ignored.
     const granted = [...new Set(body.granted)].filter((p) => target.role !== "ADMIN" && GRANTABLE.includes(p) && !ROLE_PAGES[target.role].includes(p));
     const revoked = [...new Set(body.revoked)].filter((p) => ROLE_PAGES[target.role].includes(p) || granted.includes(p));
