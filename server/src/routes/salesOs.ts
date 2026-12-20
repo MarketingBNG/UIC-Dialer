@@ -1,4 +1,3 @@
-import { createHash, randomBytes } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireApiKey } from "../auth/apiKey.js";
@@ -9,6 +8,9 @@ import { audit } from "../audit.js";
 import { applyPatch, saveGroup, storedGroup } from "../adminSettings/index.js";
 import { SALES_OS_SERVER_KEYS, SalesOsSettings, getSalesOsSettings, maskSalesOs } from "../adminSettings/salesOs.js";
 import { SalesOsError } from "../salesos/client.js";
+import { issueSalesOsKey, withSalesOsKeyLock } from "../salesos/managedKey.js";
+import { getApiSettings } from "../adminSettings/api.js";
+import { invalidateWebhooks } from "../webhooks/events.js";
 import { SpendMonth, spendReport, spendView } from "../spend.js";
 import { SALES_OS_SOURCE, SalesOsLoop, readQueues } from "../salesos/sync.js";
 
@@ -70,8 +72,8 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
   };
 
   /**
-   * Sets this dialer as Sales OS's Dialer link (PUT /api/dialer-link with the same key): a new token is stored here
-   * first (Sales OS sends a test event with it straight away), and put back to the old one if Sales OS didn't take it.
+   * Sets this dialer as Sales OS's Dialer link (PUT /api/dialer-link with the same key): a new API key secret is made
+   * here first (Sales OS sends a test event with it straight away), and put back if Sales OS didn't take it.
    * Nobody copies an address or token by hand. The answer is kept in settings.link for the page.
    */
   const connectLink = async (req: FastifyRequest): Promise<{ ok: boolean; message: string }> => {
@@ -84,23 +86,47 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
     };
     if (!s.baseUrl || !s.apiKey) return { ok: false, message: "" };
     if (!url.startsWith("https://")) return remember(false, 0, "Instant updates need the dialer on an https address; new leads still come in every minute.");
-    const before = (await storedGroup(deps.db, "salesOs")) ?? {};
-    const token = `uics_${randomBytes(24).toString("base64url")}`;
-    await saveGroup(deps.db, "salesOs", { ...before, webhookTokenHash: sha256(token), webhookTokenHint: token.slice(-4) });
-    try {
-      const r = await loop.client(s).setDialerLink(url, token);
-      await audit(deps, req, "SETTINGS_CHANGE", { salesOs: { webhookToken: "(new, sent to Sales OS)", link: url, test: r.status } });
+    // Sales OS gets an API key ("Sales OS" in API & apps). The older token stops only once Sales OS has taken the key.
+    return withSalesOsKeyLock(async () => {
+      const issued = await issueSalesOsKey(deps, currentUser(req).id, 10 * 60_000);
+      let r: Awaited<ReturnType<ReturnType<typeof loop.client>["setDialerLink"]>>;
+      try {
+        r = await loop.client(s).setDialerLink(url, issued.key);
+      } catch (e) {
+        const refused = e instanceof SalesOsError && e.status >= 400 && e.status < 500;
+        if (refused || issued.rotated) {
+          // Sales OS didn't take it: what it already has keeps working.
+          await issued.undo();
+        } else {
+          // No clear answer (timeout, 5xx): Sales OS may have saved the new key. Keep it and the older token both.
+          const stored = (await storedGroup(deps.db, "salesOs")) ?? {};
+          await saveGroup(deps.db, "salesOs", { ...stored, keyId: issued.id });
+        }
+        const msg = e instanceof SalesOsError ? (e.status === 403 ? "the key can't act for any person" : e.message) : (e as Error).message;
+        return remember(false, e instanceof SalesOsError ? e.status : 0, `Instant updates not set up (${msg}); new leads still come in every minute.`);
+      }
+      // Sales OS has the key now: from here on it is never undone.
+      const stored = (await storedGroup(deps.db, "salesOs")) ?? {};
+      await saveGroup(deps.db, "salesOs", { ...stored, keyId: issued.id, webhookTokenHash: null, webhookTokenHint: null });
+      invalidateWebhooks(deps.db);
+      await audit(deps, req, "SETTINGS_CHANGE", { salesOs: { key: `(…${issued.hint}, sent to Sales OS)`, keyId: issued.id, link: url, test: r.status } }).catch((err: unknown) =>
+        req.log.warn({ err }, "Sales OS key audit failed"),
+      );
       if (r.ok) return remember(true, r.status, "Instant updates on.");
       const why = r.status === 0 ? "got no answer from the dialer" : r.status >= 300 && r.status < 400 ? `was redirected (${r.status})` : `got ${r.status} from the dialer`;
       return remember(false, r.status, `Instant updates: Sales OS saved the link but its test ${why}; new leads still come in every minute.`);
-    } catch (e) {
-      // Sales OS didn't take it: the token it already has keeps working.
-      const now = (await storedGroup(deps.db, "salesOs")) ?? {};
-      await saveGroup(deps.db, "salesOs", { ...now, webhookTokenHash: before["webhookTokenHash"] ?? null, webhookTokenHint: before["webhookTokenHint"] ?? null });
-      const msg = e instanceof SalesOsError ? (e.status === 403 ? "the key can't act for any person" : e.message) : (e as Error).message;
-      return remember(false, e instanceof SalesOsError ? e.status : 0, `Instant updates not set up (${msg}); new leads still come in every minute.`);
-    }
+    });
   };
+
+  /** Settings > API & apps, Older connections: Sales OS moves from its older token to an API key. */
+  app.post("/api/settings/salesos/move-to-key", admins, async (req) => {
+    const s = await getSalesOsSettings(deps.db, { fresh: true });
+    if (!s.enabled || !s.baseUrl || !s.apiKey) throw new HttpError(400, "Switch Sales OS on (Settings > Sales OS) first");
+    const r = await connectLink(req);
+    const now = await getSalesOsSettings(deps.db, { fresh: true });
+    const moved = !!now.keyId && !now.webhookTokenHash;
+    return { moved, ok: r.ok, message: moved ? `Sales OS now uses an API key. ${r.message}` : r.message || "Sales OS didn't take the key; its older token keeps working." };
+  });
 
   app.put("/api/settings/salesos", admins, async (req) => {
     const patch = z.record(z.string(), z.unknown()).parse(req.body ?? {});
@@ -148,8 +174,6 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
   });
 }
 
-const sha256 = (v: string) => createHash("sha256").update(v).digest("hex");
-
 const EventBody = z.object({
   event: z.string().trim().max(40).optional(),
   leadId: z.string().trim().max(200).optional(),
@@ -159,11 +183,16 @@ const EventBody = z.object({
 export async function salesOsTokenRoutes(app: FastifyInstance, deps: Deps) {
   const admins = { preHandler: requireSession(deps, ["ADMIN"]) };
   app.post("/api/settings/salesos/webhook-token", admins, async (req) => {
-    const token = `uics_${randomBytes(24).toString("base64url")}`;
-    const stored = (await storedGroup(deps.db, "salesOs")) ?? {};
-    await saveGroup(deps.db, "salesOs", { ...stored, webhookTokenHash: sha256(token), webhookTokenHint: token.slice(-4) });
-    await audit(deps, req, "SETTINGS_CHANGE", { salesOs: { webhookToken: "(new)" } });
-    return { token, webhookUrl: `${deps.config.PUBLIC_URL.replace(/\/$/, "")}/v1/sales-os/events` };
+    const { rotateGraceHours } = await getApiSettings(deps.db, { fresh: true });
+    const issued = await withSalesOsKeyLock(async () => {
+      const k = await issueSalesOsKey(deps, currentUser(req).id, rotateGraceHours * 3_600_000);
+      const stored = (await storedGroup(deps.db, "salesOs")) ?? {};
+      await saveGroup(deps.db, "salesOs", { ...stored, keyId: k.id, webhookTokenHash: null, webhookTokenHint: null });
+      return k;
+    });
+    invalidateWebhooks(deps.db);
+    await audit(deps, req, "SETTINGS_CHANGE", { salesOs: { key: `(…${issued.hint}, new)`, keyId: issued.id } });
+    return { token: issued.key, webhookUrl: `${deps.config.PUBLIC_URL.replace(/\/$/, "")}/v1/sales-os/events` };
   });
 
   const monthOf = (req: FastifyRequest) => {

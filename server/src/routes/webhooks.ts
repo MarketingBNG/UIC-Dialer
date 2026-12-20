@@ -5,6 +5,7 @@ import { requireApiKey } from "../auth/apiKey.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { audit } from "../audit.js";
 import { getApiSettings } from "../adminSettings/api.js";
+import { getSalesOsSettings } from "../adminSettings/salesOs.js";
 import type { WebhookEndpoint } from "../generated/prisma/client.js";
 import { EVENTS, EVENT_TYPES, emitPing, eventsFor, invalidateWebhooks, isEventType } from "../webhooks/events.js";
 import { newWebhookSecret, sealSecret, webhookUrlProblem } from "../webhooks/send.js";
@@ -50,6 +51,8 @@ function checkEvents(events: string[], scopes: string[]) {
 
 /** Creates an endpoint for a key; returns it and the signing secret (shown once). */
 export async function createWebhook(deps: Deps, apiKeyId: string, scopes: string[], body: { url: string; events: string[] }, createdById: string | null) {
+  // The Sales OS key only tells the dialer about leads; it never sends dialer data elsewhere.
+  if ((await getSalesOsSettings(deps.db, { fresh: true })).keyId === apiKeyId) throw new HttpError(403, "The Sales OS key can't have webhooks", "FORBIDDEN_SCOPE");
   const problem = webhookUrlProblem(body.url, deps.config.WEBHOOK_ALLOW_PRIVATE);
   if (problem) throw new HttpError(400, problem, "INVALID_REQUEST");
   const events = checkEvents(body.events, scopes);

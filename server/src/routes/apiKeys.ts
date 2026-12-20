@@ -9,6 +9,9 @@ import { applyPatch, saveGroup, storedGroup } from "../adminSettings/index.js";
 import { ApiSettings, getApiSettings } from "../adminSettings/api.js";
 import type { ApiKey } from "../generated/prisma/client.js";
 import { invalidateWebhooks } from "../webhooks/events.js";
+import { salesOsKeyId, withSalesOsKeyLock } from "../salesos/managedKey.js";
+
+const MANAGED = "Sales OS manages this key itself (Settings > Sales OS, Check connection gives it a new one). Revoke stops it.";
 
 const Scopes = z.array(z.string()).max(20).refine((a) => a.every(isScope), "Unknown permission");
 const KeyBody = z.object({
@@ -37,9 +40,11 @@ const KeyPatch = KeyBody.partial();
 const idParam = (req: FastifyRequest) => z.uuid().parse((req.params as { id: string }).id);
 
 /** What the dashboard sees: never the hash. */
-function view(k: ApiKey & { leadSource?: { id: string; name: string } | null }) {
+function view(k: ApiKey & { leadSource?: { id: string; name: string } | null }, salesOsKeyId: string | null = null) {
   return {
     id: k.id,
+    // Made and handed over by Settings > Sales OS: edit and rotate live there.
+    managedBy: k.id === salesOsKeyId ? ("salesos" as const) : null,
     name: k.name,
     prefix: k.prefix,
     hint: k.hint,
@@ -84,16 +89,22 @@ export async function apiKeyRoutes(app: FastifyInstance, deps: Deps) {
       storedGroup(deps.db, "salesOs"),
       deps.db.setting.findUnique({ where: { id: 1 }, select: { salesOsTokenUse: true } }),
     ]);
+    const managedId = (salesOsStored?.["keyId"] as string | undefined) ?? null;
     // Only the current token's use counts (a new token starts as never used).
     const so = use?.salesOsTokenUse as { hash?: string; at?: string } | null | undefined;
     // Older tokens, so an admin can see what still uses them before switching them off.
     const legacy = {
       leadSources: allSources.map((s) => ({ id: s.id, name: s.name, active: s.active, tokenHint: s.tokenHint, lastUsedAt: s.tokenLastUsedAt, hasKey: s.apiKeys.length > 0 })),
       salesOs: salesOs.webhookTokenHash
-        ? { tokenHint: (salesOsStored?.["webhookTokenHint"] as string | undefined) ?? null, lastUsedAt: so?.hash === salesOs.webhookTokenHash ? (so.at ?? null) : null }
+        ? {
+            tokenHint: (salesOsStored?.["webhookTokenHint"] as string | undefined) ?? null,
+            lastUsedAt: so?.hash === salesOs.webhookTokenHash ? (so.at ?? null) : null,
+            // "Move to a key" needs the link to Sales OS working.
+            canMove: salesOs.enabled && !!salesOs.apiKey && !!salesOs.baseUrl,
+          }
         : null,
     };
-    return { items: keys.map(view), settings, scopes: SCOPES, leadSources: sources, legacy, docsUrl: `${base}/docs`, baseUrl: base };
+    return { items: keys.map((k) => view(k, managedId)), settings, scopes: SCOPES, leadSources: sources, legacy, docsUrl: `${base}/docs`, baseUrl: base };
   });
 
   app.post("/api/api-keys", admins, async (req, reply) => {
@@ -124,9 +135,10 @@ export async function apiKeyRoutes(app: FastifyInstance, deps: Deps) {
 
   app.patch("/api/api-keys/:id", admins, async (req) => {
     const id = idParam(req);
-    const body = KeyPatch.parse(req.body);
     const before = await deps.db.apiKey.findUnique({ where: { id } });
     if (!before || before.revokedAt) throw new HttpError(404, "No such key");
+    if (id === (await salesOsKeyId(deps))) throw new HttpError(409, MANAGED, "CONFLICT");
+    const body = KeyPatch.parse(req.body);
     const scopes = body.scopes ?? before.scopes;
     const sourceId = body.leadSourceId !== undefined ? body.leadSourceId : before.leadSourceId;
     if (scopes.includes("leads:write") && !sourceId) throw new HttpError(400, "Pick the lead source new leads go through");
@@ -153,6 +165,7 @@ export async function apiKeyRoutes(app: FastifyInstance, deps: Deps) {
     const id = idParam(req);
     const before = await deps.db.apiKey.findUnique({ where: { id } });
     if (!before || before.revokedAt) throw new HttpError(404, "No such key");
+    if (id === (await salesOsKeyId(deps))) throw new HttpError(409, MANAGED, "CONFLICT");
     // A second rotate now would cut off the original key before its promised time.
     if (before.prevUntil && before.prevUntil > new Date()) {
       throw new HttpError(409, "The last new key is still being switched over. Wait until the old key stops, or revoke and connect again", "CONFLICT");
@@ -187,7 +200,20 @@ export async function apiKeyRoutes(app: FastifyInstance, deps: Deps) {
     });
     invalidateWebhooks(deps.db);
     await audit(deps, req, "API_KEY_CHANGE", { revoked: { id, prefix: before.prefix, name: before.name } });
-    return { item: view(row) };
+    const managedId = await salesOsKeyId(deps);
+    if (id === managedId && !before.revokedAt) {
+      // Sales OS's instant updates stop; Check connection in Settings > Sales OS makes it a new key.
+      await withSalesOsKeyLock(async () => {
+        const stored = (await storedGroup(deps.db, "salesOs")) ?? {};
+        if (stored["keyId"] !== id) return;
+        await saveGroup(deps.db, "salesOs", {
+          ...stored,
+          keyId: null,
+          link: { at: new Date().toISOString(), ok: false, status: 0, message: "The Sales OS key was revoked in API & apps; instant updates are off." },
+        });
+      });
+    }
+    return { item: view(row, managedId) };
   });
 
   app.get("/api/settings/api", admins, async () => getApiSettings(deps.db, { fresh: true }));

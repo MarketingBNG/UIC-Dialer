@@ -199,9 +199,15 @@ describe("Settings > Sales OS: instant updates set up by the dialer", () => {
       expect(sent).toMatchObject({ url: "https://calls.example.com/v1/sales-os/events" });
       expect(good.check.message).toContain("Instant updates on.");
       expect(good.settings.link).toMatchObject({ ok: true, status: 202 });
-      expect(good.settings.webhookToken).toEqual({ set: true, hint: sent!.token.slice(-4) });
+      expect(good.settings.webhookToken).toEqual({ set: true, hint: null });
+      expect(good.settings.usesKey).toBe(true);
       expect(JSON.stringify(good)).not.toContain(sent!.token);
       const token = sent!.token;
+      // An ordinary API key named "Sales OS", managed by Settings > Sales OS.
+      expect(token).toMatch(/^uic_/);
+      const keyRow = await t.db.apiKey.findFirstOrThrow({ where: { id: (await getSalesOsSettings(t.db, { fresh: true })).keyId! } });
+      expect(keyRow).toMatchObject({ name: "Sales OS", revokedAt: null, expiresAt: null, rateLimitPerMin: 600 });
+      expect([...keyRow.scopes].sort()).toEqual(["reports:read", "salesos:events"]);
 
       refuse = true;
       const bad = (await put({ apiKey: "sos_live_goodgoodgood34" })).json();
@@ -210,6 +216,150 @@ describe("Settings > Sales OS: instant updates set up by the dialer", () => {
       expect(bad.settings.link).toMatchObject({ ok: false, status: 403 });
       const ev = await t.app.inject({ method: "POST", url: "/v1/sales-os/events", headers: { authorization: `Bearer ${token}` }, payload: { event: "test" } });
       expect(ev.statusCode).toBe(202);
+      // Same key row, nothing left half-changed.
+      expect((await getSalesOsSettings(t.db, { fresh: true })).keyId).toBe(keyRow.id);
+      expect((await t.db.apiKey.findUniqueOrThrow({ where: { id: keyRow.id } })).hash).toBe(keyRow.hash);
+    } finally {
+      vi.unstubAllGlobals();
+      t.config.PUBLIC_URL = publicUrl;
+      await saveSalesOsSettings(t.db, defaultsSalesOs());
+    }
+  });
+});
+
+describe("Sales OS: move from the older token to an API key", () => {
+  it("Move to a key hands Sales OS a key and stops the old token only once taken; the key can't be edited or rotated in API & apps; revoking it turns instant updates off", async () => {
+    const { createHash } = await import("node:crypto");
+    const oldToken = `uics_${randomUUID()}`;
+    await saveSalesOsSettings(t.db, {
+      ...defaultsSalesOs(),
+      enabled: true,
+      baseUrl: "https://sales.example.com",
+      apiKey: "sos_live_abcdefghij1234",
+      webhookTokenHash: createHash("sha256").update(oldToken).digest("hex"),
+      webhookTokenHint: oldToken.slice(-4),
+    });
+    const publicUrl = t.config.PUBLIC_URL;
+    t.config.PUBLIC_URL = "https://calls.example.com";
+    const ev = (tok: string) => t.app.inject({ method: "POST", url: "/v1/sales-os/events", headers: { "x-uic-salesos-token": tok }, payload: { event: "test" } });
+    const move = () => t.app.inject({ method: "POST", url: "/api/settings/salesos/move-to-key", headers: { ...admin, origin: "https://calls.example.com" }, payload: {} });
+    const o = { ...admin, origin: "https://calls.example.com" };
+    const list = async () => (await t.app.inject({ method: "GET", url: "/api/api-keys", headers: admin })).json();
+    let refuse = true;
+    let sent: string | null = null;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/api/dialer-link")) {
+        if (refuse) return new Response(JSON.stringify({ error: "nope" }), { status: 403 });
+        sent = (JSON.parse(String(init?.body)) as { token: string }).token;
+        const r = await ev(sent);
+        return new Response(JSON.stringify({ ok: r.statusCode === 202, status: r.statusCode }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    try {
+      const activeBefore = await t.db.apiKey.count({ where: { name: "Sales OS", revokedAt: null } });
+      expect((await ev(oldToken)).statusCode).toBe(202);
+      expect((await list()).legacy.salesOs).toMatchObject({ tokenHint: oldToken.slice(-4), canMove: true });
+
+      // Refused: nothing changes, the old token keeps working, the new key doesn't.
+      const r1 = (await move()).json();
+      expect(r1.moved).toBe(false);
+      expect((await ev(oldToken)).statusCode).toBe(202);
+      const after1 = await getSalesOsSettings(t.db, { fresh: true });
+      expect(after1.webhookTokenHash).not.toBeNull();
+      expect(after1.keyId).toBeNull();
+      expect(await t.db.apiKey.count({ where: { name: "Sales OS", revokedAt: null } })).toBe(activeBefore);
+
+      // Taken: the key works, the old token stops, the older-connections row goes.
+      refuse = false;
+      const r2 = (await move()).json();
+      expect(r2).toMatchObject({ moved: true, ok: true });
+      expect(sent).toMatch(/^uic_/);
+      expect((await ev(sent!)).statusCode).toBe(202);
+      expect((await ev(oldToken)).statusCode).toBe(401);
+      const l = await list();
+      expect(l.legacy.salesOs).toBeNull();
+      const mine = l.items.find((k: { managedBy: string | null; revokedAt: string | null }) => k.managedBy === "salesos" && !k.revokedAt);
+      expect(mine).toBeTruthy();
+      const spend = await t.app.inject({ method: "GET", url: `/api/integrations/sales-os/spend?month=2026-12`, headers: { "x-uic-salesos-token": sent! } });
+      expect(spend.statusCode).toBe(200);
+
+      // Keeps working with the API switched off (as the older token did); can't have webhooks.
+      await t.app.inject({ method: "PUT", url: "/api/settings/api", headers: o, payload: { enabled: false } });
+      try {
+        expect((await ev(sent!)).statusCode).toBe(202);
+      } finally {
+        await t.app.inject({ method: "PUT", url: "/api/settings/api", headers: o, payload: { enabled: true } });
+      }
+      const hook = await t.app.inject({ method: "POST", url: "/v1/webhooks", headers: { authorization: `Bearer ${sent!}` }, payload: { url: "https://hooks.example.com/x", events: ["lead.created"] } });
+      expect(hook.statusCode).toBe(403);
+      expect(hook.body).toContain("Sales OS key");
+
+      // Managed: not edited or rotated from API & apps.
+      expect((await t.app.inject({ method: "PATCH", url: `/api/api-keys/${mine.id}`, headers: o, payload: { name: "x" } })).statusCode).toBe(409);
+      expect((await t.app.inject({ method: "POST", url: `/api/api-keys/${mine.id}/rotate`, headers: o, payload: {} })).statusCode).toBe(409);
+
+      // Check connection again (link ok) leaves it; a second Move would rotate the same key with a short grace.
+      const first = sent!;
+      expect((await move()).json().moved).toBe(true);
+      expect(sent).not.toBe(first);
+      expect((await getSalesOsSettings(t.db, { fresh: true })).keyId).toBe(mine.id);
+      expect((await ev(first)).statusCode).toBe(202);
+
+      // Revoked: both stop, the link shows off, and Check connection would make a new key.
+      expect((await t.app.inject({ method: "POST", url: `/api/api-keys/${mine.id}/revoke`, headers: o, payload: {} })).statusCode).toBe(200);
+      expect((await ev(sent!)).statusCode).toBe(401);
+      expect(await getSalesOsSettings(t.db, { fresh: true })).toMatchObject({ link: { ok: false }, keyId: null });
+      expect((await move()).json().moved).toBe(true);
+      const again = await getSalesOsSettings(t.db, { fresh: true });
+      expect(again.keyId).not.toBe(mine.id);
+      expect((await ev(sent!)).statusCode).toBe(202);
+    } finally {
+      vi.unstubAllGlobals();
+      t.config.PUBLIC_URL = publicUrl;
+      await saveSalesOsSettings(t.db, defaultsSalesOs());
+    }
+  });
+});
+
+describe("Sales OS: move when Sales OS gives no clear answer", () => {
+  it("a 5xx or timeout keeps both the older token and the new key working (Sales OS may have saved the key)", async () => {
+    const { createHash } = await import("node:crypto");
+    const oldToken = `uics_${randomUUID()}`;
+    await saveSalesOsSettings(t.db, {
+      ...defaultsSalesOs(),
+      enabled: true,
+      baseUrl: "https://sales.example.com",
+      apiKey: "sos_live_abcdefghij1234",
+      webhookTokenHash: createHash("sha256").update(oldToken).digest("hex"),
+      webhookTokenHint: oldToken.slice(-4),
+    });
+    const publicUrl = t.config.PUBLIC_URL;
+    t.config.PUBLIC_URL = "https://calls.example.com";
+    let sent: string | null = null;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/api/dialer-link")) {
+        sent = (JSON.parse(String(init?.body)) as { token: string }).token;
+        return new Response(JSON.stringify({ error: "upstream" }), { status: 502 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+    const ev = (tok: string) => t.app.inject({ method: "POST", url: "/v1/sales-os/events", headers: { "x-uic-salesos-token": tok }, payload: {} });
+    try {
+      const r = (await t.app.inject({ method: "POST", url: "/api/settings/salesos/move-to-key", headers: { ...admin, origin: "https://calls.example.com" }, payload: {} })).json();
+      expect(r.moved).toBe(false);
+      expect((await ev(oldToken)).statusCode).toBe(202);
+      expect((await ev(sent!)).statusCode).toBe(202);
+      const s1 = await getSalesOsSettings(t.db, { fresh: true });
+      expect(s1.keyId).not.toBeNull();
+      expect(s1.webhookTokenHash).not.toBeNull();
+      // Again with no answer: the managed key's secret goes back, the newest one still works for a while.
+      const first = sent!;
+      await t.app.inject({ method: "POST", url: "/api/settings/salesos/move-to-key", headers: { ...admin, origin: "https://calls.example.com" }, payload: {} });
+      expect(sent).not.toBe(first);
+      expect((await ev(first)).statusCode).toBe(202);
+      expect((await ev(sent!)).statusCode).toBe(202);
+      expect((await getSalesOsSettings(t.db, { fresh: true })).keyId).toBe(s1.keyId);
     } finally {
       vi.unstubAllGlobals();
       t.config.PUBLIC_URL = publicUrl;
@@ -829,9 +979,10 @@ describe("Sales OS event webhook", () => {
     const made = await t.app.inject({ method: "POST", url: "/api/settings/salesos/webhook-token", headers: admin });
     expect(made.statusCode).toBe(200);
     const { token } = made.json() as { token: string };
-    expect(token).toMatch(/^uics_/);
+    expect(token).toMatch(/^uic_/);
     const view = (await t.app.inject({ method: "GET", url: "/api/settings/salesos", headers: admin })).json();
-    expect(view.settings.webhookToken).toEqual({ set: true, hint: token.slice(-4) });
+    expect(view.settings.webhookToken).toEqual({ set: true, hint: null });
+    expect(view.settings.usesKey).toBe(true);
     expect(JSON.stringify(view)).not.toContain(token);
     expect(view.webhookUrl).toMatch(/\/v1\/sales-os\/events$/);
 

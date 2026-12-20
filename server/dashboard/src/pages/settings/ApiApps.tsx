@@ -26,6 +26,8 @@ import { AppWebhooks, WebhookDialog, useWebhooks } from "./Webhooks";
 
 interface ApiKeyDto {
   id: string;
+  /** "salesos": made and handed over by Settings > Sales OS; edit and rotate live there. */
+  managedBy: "salesos" | null;
   name: string;
   prefix: string;
   hint: string;
@@ -48,7 +50,7 @@ interface KeyList {
   leadSources: { id: string; name: string }[];
   legacy: {
     leadSources: { id: string; name: string; active: boolean; tokenHint: string; lastUsedAt: string | null; hasKey: boolean }[];
-    salesOs: { tokenHint: string | null; lastUsedAt: string | null } | null;
+    salesOs: { tokenHint: string | null; lastUsedAt: string | null; canMove: boolean } | null;
   };
   docsUrl: string;
   baseUrl: string;
@@ -71,6 +73,17 @@ const IP_RULE = /^(?:\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?|[0-9a-fA-F:]*:[0-9a-f
 
 /** Older lead-source and Sales OS tokens: what still uses them, and the switch to turn them off. */
 function LegacyCard({ legacy, on }: { legacy: KeyList["legacy"]; on: boolean }) {
+  const qc = useQueryClient();
+  const move = useMutation({
+    mutationFn: () => api<{ moved: boolean; ok: boolean; message: string }>("/api/settings/salesos/move-to-key", { method: "POST", body: {} }),
+    onSuccess: (r) => {
+      if (r.moved) toast.success(r.message);
+      else toast.error(r.message);
+      void qc.invalidateQueries({ queryKey: ["api-keys"] });
+      void qc.invalidateQueries({ queryKey: ["admin-settings", "salesos"] });
+    },
+    onError: (e) => toast.error((e as Error).message),
+  });
   const used = legacy.leadSources.filter((s) => s.active);
   if (!used.length && !legacy.salesOs) return null;
   return (
@@ -97,10 +110,25 @@ function LegacyCard({ legacy, on }: { legacy: KeyList["legacy"]; on: boolean }) 
               <span className="font-medium">Sales OS</span>
               <span className="font-mono text-xs text-muted-foreground">token …{legacy.salesOs.tokenHint ?? "????"}</span>
               <span className="ml-auto text-muted-foreground">{legacy.salesOs.lastUsedAt ? `last used ${formatShortWhen(legacy.salesOs.lastUsedAt)}` : "not used since this was added"}</span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={!legacy.salesOs.canMove || move.isPending}
+                title={legacy.salesOs.canMove ? undefined : "Switch Sales OS on in Settings > Sales OS first"}
+                onClick={() => move.mutate()}
+              >
+                {move.isPending ? <Spinner /> : null}
+                Move to a key
+              </Button>
             </li>
           )}
         </ul>
-        {legacy.salesOs && <Hint>Sales OS keeps its own link (Settings &gt; Sales OS); switching older tokens off also stops its updates to this app.</Hint>}
+        {legacy.salesOs && (
+          <Hint>
+            Move to a key hands Sales OS an API key by itself (no copying); its older token stops once Sales OS has it. Until then, switching older tokens off also
+            stops its updates to this app.
+          </Hint>
+        )}
       </CardContent>
     </Card>
   );
@@ -122,7 +150,11 @@ export function ApiAppsTab() {
   const [confirm, setConfirm] = useState<{ kind: "rotate" | "revoke"; key: ApiKeyDto } | null>(null);
   const hooks = useWebhooks();
   const [hookFor, setHookFor] = useState<ApiKeyDto | null>(null);
-  const refresh = () => void qc.invalidateQueries({ queryKey: ["api-keys"] });
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ["api-keys"] });
+    // Revoking the Sales OS key turns its instant updates off on Settings > Sales OS.
+    void qc.invalidateQueries({ queryKey: ["admin-settings", "salesos"] });
+  };
   const act = useMutation({
     mutationFn: ({ kind, key }: { kind: "rotate" | "revoke"; key: ApiKeyDto }) => api<Connect>(`/api/api-keys/${key.id}/${kind}`, { method: "POST", body: {} }),
     onSuccess: (r, v) => {
@@ -175,6 +207,7 @@ export function ApiAppsTab() {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">{k.name}</span>
                       {k.revokedAt && <Badge variant="gray">Revoked</Badge>}
+                      {k.managedBy === "salesos" && !k.revokedAt && <Badge variant="info">Managed in Settings &gt; Sales OS</Badge>}
                       {!k.revokedAt && k.expired && <Badge variant="danger">Expired</Badge>}
                       {!k.revokedAt && !k.expired && k.expiresAt && daysLeft(k.expiresAt) <= 14 && <Badge variant="warning">{expiresText(daysLeft(k.expiresAt))}</Badge>}
                       {k.allowedIps.length > 0 && <Badge variant="info">Only from {k.allowedIps.length === 1 ? k.allowedIps[0] : `${k.allowedIps.length} addresses`}</Badge>}
@@ -183,7 +216,7 @@ export function ApiAppsTab() {
                       </span>
                     </div>
                     <div className="text-muted-foreground">
-                      {k.scopes.map((s) => (Object.hasOwn(list.data.scopes, s) ? list.data.scopes[s] : s)).join(", ")}
+                      {k.scopes.map((s) => (Object.hasOwn(list.data.scopes, s) ? list.data.scopes[s] : s === "salesos:events" ? "Send Sales OS updates" : s)).join(", ")}
                       {k.leadSource ? ` · leads go through ${k.leadSource.name}` : ""} · {k.rateLimitPerMin}/min ·{" "}
                       {k.lastUsedAt ? `last used ${formatShortWhen(k.lastUsedAt)}${k.lastUsedIp ? ` from ${k.lastUsedIp}` : ""}` : "never used"}
                       {k.oldKeyWorksUntil ? ` · old key works until ${formatShortWhen(k.oldKeyWorksUntil)}` : ""}
@@ -199,11 +232,11 @@ export function ApiAppsTab() {
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuItem onSelect={() => setEditing(k)}>Edit</DropdownMenuItem>
+                        {!k.managedBy && <DropdownMenuItem onSelect={() => setEditing(k)}>Edit</DropdownMenuItem>}
                         <DropdownMenuItem disabled={!hooks.data} onSelect={() => setHookFor(k)}>
                           Add live updates (webhook)
                         </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => setConfirm({ kind: "rotate", key: k })}>New key (rotate)</DropdownMenuItem>
+                        {!k.managedBy && <DropdownMenuItem onSelect={() => setConfirm({ kind: "rotate", key: k })}>New key (rotate)</DropdownMenuItem>}
                         <DropdownMenuItem className="text-destructive" onSelect={() => setConfirm({ kind: "revoke", key: k })}>
                           Revoke
                         </DropdownMenuItem>
@@ -254,7 +287,9 @@ export function ApiAppsTab() {
                   ? confirm.key.oldKeyWorksUntil
                     ? "The last new key is still being switched over. Wait until the old key stops, or revoke and connect again."
                     : `You get a new key to give the app. The current key keeps working for ${list.data?.settings.rotateGraceHours ?? 24} hours (API settings below), then stops.`
-                  : "The app stops working with the API at once. This can't be undone; connect it again for a new key."}
+                  : confirm.key.managedBy === "salesos"
+                    ? "Sales OS stops sending instant lead updates and can't read spending. Check connection in Settings > Sales OS gives it a new key."
+                    : "The app stops working with the API at once. This can't be undone; connect it again for a new key."}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <FormError error={act.error} />

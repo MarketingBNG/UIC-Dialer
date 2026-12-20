@@ -126,7 +126,10 @@ export async function findApiCaller(deps: Deps, key: string, ip?: string): Promi
     where: { revokedAt: null, OR: [{ hash }, { prevHash: hash, prevUntil: { gt: new Date() } }] },
   });
   if (k) {
-    if (!(await getApiSettings(deps.db)).enabled) throw new HttpError(403, "The API is switched off in Settings > API & apps", "API_OFF");
+    // The key the dialer manages for Sales OS keeps working with the API off, as its older token did.
+    if (!(await getApiSettings(deps.db)).enabled && (await getSalesOsSettings(deps.db)).keyId !== k.id) {
+      throw new HttpError(403, "The API is switched off in Settings > API & apps", "API_OFF");
+    }
     if (k.expiresAt && k.expiresAt <= new Date()) {
       throw new HttpError(401, `This key expired on ${k.expiresAt.toISOString().slice(0, 10)}. Ask an admin for a new one (Settings > API & apps)`, "KEY_EXPIRED");
     }

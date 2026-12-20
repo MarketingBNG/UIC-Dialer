@@ -123,6 +123,8 @@ function Form({ view }: { view: SalesOsView }) {
       if (r.ok) toast.success(r.message);
       else toast.error(r.message);
       void qc.invalidateQueries({ queryKey: KEY });
+      // A new or changed "Sales OS" key shows in Settings > API & apps.
+      void qc.invalidateQueries({ queryKey: ["api-keys"] });
     },
   });
   const saveKeyOrUrl = (patch: Patch, done?: () => void) =>
