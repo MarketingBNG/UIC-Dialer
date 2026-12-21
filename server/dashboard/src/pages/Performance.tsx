@@ -463,19 +463,17 @@ function DelaysCard({ repId, from, to }: { repId: string; from: string; to: stri
   const touched = q.data.newLeads.filter((l) => l.responseMin != null);
   const avg = touched.length ? Math.round(touched.reduce((s, l) => s + l.responseMin!, 0) / touched.length) : null;
   return (
-    <Card className={q.data.followUps.length || lateLeads.length ? "border-warning" : ""}>
+    <>
+    <Card className={q.data.followUps.length ? "border-warning" : ""}>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          {(q.data.followUps.length > 0 || lateLeads.length > 0) && <AlertTriangle className="size-5 text-warning-text" aria-hidden />}
-          Delays
+          {q.data.followUps.length > 0 && <AlertTriangle className="size-5 text-warning-text" aria-hidden />}
+          Late follow-ups ({q.data.followUps.length})
         </CardTitle>
-        <CardDescription>
-          Follow-ups past their time right now, and new leads not called or messaged within {minutesText(q.data.leadUntouchedMin)}.
-        </CardDescription>
+        <CardDescription>Follow-ups and calls that are past their time right now (not affected by the dates).</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-6">
+      <CardContent>
         <section>
-          <h3 className="mb-2 text-sm font-medium">Late follow-ups ({q.data.followUps.length})</h3>
           {q.data.followUps.length === 0 ? (
             <Hint>None. Every follow-up is on time.</Hint>
           ) : (
@@ -505,10 +503,21 @@ function DelaysCard({ repId, from, to }: { repId: string; from: string; to: stri
 </div>
           )}
         </section>
+      </CardContent>
+    </Card>
+    <Card className={lateLeads.length ? "border-warning" : ""}>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          {lateLeads.length > 0 && <AlertTriangle className="size-5 text-warning-text" aria-hidden />}
+          New leads ({q.data.newLeads.length})
+        </CardTitle>
+        <CardDescription>
+          Leads given in these dates and how fast they were called or messaged (limit {minutesText(q.data.leadUntouchedMin)})
+          {avg != null && <> · first call on average after {minutesText(avg)}</>}.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
         <section>
-          <h3 className="mb-2 text-sm font-medium">
-            New leads in these dates ({q.data.newLeads.length}){avg != null && <span className="font-normal text-muted-foreground"> · first call on average after {minutesText(avg)}</span>}
-          </h3>
           {q.data.newLeads.length > 0 && <LeadResponseChart leads={q.data.newLeads} limit={q.data.leadUntouchedMin} />}
           {q.data.newLeads.length === 0 ? (
             <Hint>No new leads given to this rep in these dates.</Hint>
@@ -545,6 +554,7 @@ function DelaysCard({ repId, from, to }: { repId: string; from: string; to: stri
         </section>
       </CardContent>
     </Card>
+    </>
   );
 }
 
