@@ -149,7 +149,7 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
       }),
       deps.db.$queryRaw<{ id: string; created_at: Date; start: Date; phone: string | null; name: string | null; source: string | null; touched: Date | null }[]>`
         SELECT le."id", le."created_at", coalesce(le."assigned_at", le."created_at") AS "start", c."phone_e164" AS "phone", c."name",
-               coalesce(ls."name", le."payload"->>'source') AS "source",
+               coalesce(c."zoho_lead_source", ls."name", le."payload"->>'source') AS "source",
                (SELECT min(t) FROM (
                   SELECT min(a."occurred_at") AS t FROM "activities" a
                    WHERE a."contact_id" = le."contact_id" AND a."user_id" = ${repId}::uuid AND a."type" IN ('CALL','WHATSAPP')

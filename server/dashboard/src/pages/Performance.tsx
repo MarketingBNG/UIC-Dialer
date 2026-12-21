@@ -519,6 +519,15 @@ function DelaysCard({ repId, from, to }: { repId: string; from: string; to: stri
       <CardContent>
         <section>
           {q.data.newLeads.length > 0 && <LeadResponseChart leads={q.data.newLeads} limit={q.data.leadUntouchedMin} />}
+          {q.data.newLeads.length > 0 && (
+            <div className="mb-4">
+              <h3 className="mb-1 text-sm font-medium">Where they came from</h3>
+              <RankedBars
+                label="New leads by source"
+                data={[...q.data.newLeads.reduce((m, l) => m.set(l.source || "Unknown", (m.get(l.source || "Unknown") ?? 0) + 1), new Map<string, number>())].map(([name, value]) => ({ name, value }))}
+              />
+            </div>
+          )}
           {q.data.newLeads.length === 0 ? (
             <Hint>No new leads given to this rep in these dates.</Hint>
           ) : (

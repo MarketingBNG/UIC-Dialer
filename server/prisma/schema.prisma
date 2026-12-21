@@ -596,6 +596,8 @@ model Contact {
   // Zoho's own Lead Status for the Lead with this number (src/crm/names.ts, daily + on each matched call). Read
   // only: shown next to the UIC status, never sent back to Zoho. null: not a Zoho Lead (or not looked up yet).
   zohoLeadStatus   String?   @map("zoho_lead_status")
+  // Zoho's Lead Source for that Lead ("fb", "ig", "Meta - Landing Page", …), read the same way. Read only.
+  zohoLeadSource   String?   @map("zoho_lead_source")
   // The follow-up mirrored to Zoho as a scheduled Call (src/crm/sync.ts followUpTick): its Call id, the time last
   // sent (differs from nextFollowUpAt = to send) and the last refusal.
   crmFollowUpCallId String?   @map("crm_follow_up_call_id")

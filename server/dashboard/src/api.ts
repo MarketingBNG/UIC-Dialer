@@ -500,6 +500,8 @@ export interface Contact {
   dnc?: DncInfo | null;
   /** Zoho's own Lead Status for this number (read only, refreshed daily). */
   zohoLeadStatus?: string | null;
+  /** Zoho's Lead Source (fb, ig, …), read only. */
+  zohoLeadSource?: string | null;
   leadStatus?: string | null;
   tags?: string[];
   crm?: ContactCrm;

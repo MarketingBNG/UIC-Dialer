@@ -316,6 +316,8 @@ export class CrmSync {
   /** A call matched a Zoho record: its dialer contact takes that name if it has no real one yet. */
   private async nameContact(phoneE164: string | null, module: ZohoModule, r: ZohoRecord): Promise<void> {
     if (phoneE164 && module === "Leads" && this.cur.pullZohoLeadStatus !== false) {
+      const src = typeof r["Lead_Source"] === "string" && r["Lead_Source"].trim() ? r["Lead_Source"].trim().slice(0, 100) : null;
+      if (src) await this.db.contact.updateMany({ where: { phoneE164, OR: [{ zohoLeadSource: null }, { zohoLeadSource: { not: src } }] }, data: { zohoLeadSource: src } });
       const s = typeof r["Lead_Status"] === "string" && r["Lead_Status"].trim() ? r["Lead_Status"].trim().slice(0, 100) : null;
       if (s) {
         const owner = await this.db.contact.findFirst({ where: { phoneE164, OR: [{ zohoLeadStatus: null }, { zohoLeadStatus: { not: s } }] }, select: { ownerId: true } });
