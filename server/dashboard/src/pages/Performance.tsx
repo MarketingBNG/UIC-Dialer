@@ -114,7 +114,8 @@ export function PerformancePage() {
           <EmailCard repId={repId} from={from} to={to} />
           <SummaryCard repId={repId} from={from} to={to} />
           <CallsCard repId={repId} from={from} to={to} />
-          {isAdmin && <SettingsCard />}
+          {/* Only admins can change the limits (the server refuses a Head). */}
+          {me.data?.role === "ADMIN" && <SettingsCard />}
         </>
       )}
     </div>
