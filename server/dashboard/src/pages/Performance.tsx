@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { AlertTriangle, Gauge } from "lucide-react";
+import { AlertTriangle, AtSign, Clock, Gauge, Inbox, MessageCircle, Phone, PhoneIncoming, Reply, Send, TimerOff, CalendarCheck, Percent, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import { api, fetchMe, qs, type Me } from "../api";
 import { formatDuration, formatWhen, istDay } from "../format";
@@ -197,11 +197,33 @@ function ScorecardCard({ repId, from, to }: { repId: string; from: string; to: s
   );
 }
 
-function Stat({ label, value }: { label: string; value: string | number }) {
+/** A tile: icon + value, with a daily sparkline (trend) or a meter (share, coloured by how good it is). */
+function Stat({ label, value, icon: Icon, spark, meter, bad }: {
+  label: string; value: string | number; icon?: LucideIcon; spark?: number[];
+  /** 0–100; with bad, a high share is red instead of green. */
+  meter?: number | null; bad?: boolean;
+}) {
+  const max = spark ? Math.max(1, ...spark) : 1;
+  const color = meter == null ? undefined : tone(bad ? 100 - meter : meter);
   return (
-    <div className="rounded-lg bg-muted p-3">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="text-xl font-semibold tabular-nums">{value}</div>
+    <div className="flex flex-col gap-2 rounded-lg bg-muted p-3">
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        {Icon && <Icon className="size-3.5" aria-hidden />}
+        {label}
+      </div>
+      <div className="text-xl font-semibold tabular-nums" style={color ? { color } : undefined}>{value}</div>
+      {spark && spark.length > 1 && (
+        <div className="flex h-8 items-end gap-px" aria-hidden>
+          {spark.map((v, k) => (
+            <div key={k} className="flex-1 rounded-sm bg-primary/70" style={{ height: `${Math.max(v ? 8 : 2, (v / max) * 100)}%`, opacity: v ? 1 : 0.3 }} />
+          ))}
+        </div>
+      )}
+      {meter != null && (
+        <div className="h-2 overflow-hidden rounded-full bg-foreground/10" role="meter" aria-valuenow={meter} aria-valuemin={0} aria-valuemax={100}>
+          <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, meter))}%`, background: color }} />
+        </div>
+      )}
     </div>
   );
 }
@@ -222,12 +244,12 @@ function SummaryCard({ repId, from, to }: { repId: string; from: string; to: str
         ) : (
           <>
             <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-              <Stat label="Calls" value={q.data.totals.calls} />
-              <Stat label="Answered" value={q.data.totals.connected} />
-              <Stat label="Answer rate" value={q.data.totals.connectRate == null ? "—" : `${Math.round(q.data.totals.connectRate * 100)}%`} />
-              <Stat label="Talk time" value={formatDuration(q.data.totals.talkTimeS)} />
-              <Stat label="WhatsApps" value={q.data.totals.messages} />
-              <Stat label="Follow-ups done" value={q.data.totals.followUpsDone} />
+              <Stat label="Calls" icon={Phone} value={q.data.totals.calls} spark={q.data.days.map((d) => d.calls)} />
+              <Stat label="Answered" icon={PhoneIncoming} value={q.data.totals.connected} spark={q.data.days.map((d) => d.connected)} />
+              <Stat label="Answer rate" icon={Percent} value={q.data.totals.connectRate == null ? "—" : `${Math.round(q.data.totals.connectRate * 100)}%`} meter={q.data.totals.connectRate == null ? null : Math.round(q.data.totals.connectRate * 100)} />
+              <Stat label="Talk time" icon={Clock} value={formatDuration(q.data.totals.talkTimeS)} />
+              <Stat label="WhatsApps" icon={MessageCircle} value={q.data.totals.messages} />
+              <Stat label="Follow-ups done" icon={CalendarCheck} value={q.data.totals.followUpsDone} />
             </div>
             {/* No calls: skip the empty axes and the blank outcomes box. */}
             {q.data.totals.calls > 0 && <div className="mb-4 grid gap-6 lg:grid-cols-2">
@@ -405,12 +427,13 @@ function EmailCard({ repId, from, to }: { repId: string; from: string; to: strin
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          <Stat label="Mails received" value={d.totals.received} />
-          <Stat label="Replied" value={d.totals.replied} />
-          <Stat label="Usual reply time" value={d.totals.medianReplyMin == null ? "—" : minutesText(d.totals.medianReplyMin)} />
-          <Stat label="Late" value={d.totals.late} />
-          <Stat label="Mails sent" value={d.totals.sent} />
-          <Stat label="People emailed" value={d.totals.peopleEmailed} />
+          <Stat label="Mails received" icon={Inbox} value={d.totals.received} spark={d.days.map((x) => x.received)} />
+          <Stat label="Replied" icon={Reply} value={d.totals.replied} meter={pctOf(d.totals.replied, d.totals.received)} />
+          <Stat label="Usual reply time" icon={Clock} value={d.totals.medianReplyMin == null ? "—" : minutesText(d.totals.medianReplyMin)}
+            meter={d.totals.medianReplyMin == null ? null : Math.min(100, Math.round((d.totals.medianReplyMin / (d.replyLateHours * 60)) * 100))} bad />
+          <Stat label="Late" icon={TimerOff} value={d.totals.late} meter={pctOf(d.totals.late, d.totals.received)} bad />
+          <Stat label="Mails sent" icon={Send} value={d.totals.sent} spark={d.days.map((x) => x.sent)} />
+          <Stat label="People emailed" icon={AtSign} value={d.totals.peopleEmailed} />
         </div>
         <div>
           <h3 className="mb-1 text-sm font-medium">What they did with each mail</h3>
