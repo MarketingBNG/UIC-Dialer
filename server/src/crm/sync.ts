@@ -3,6 +3,7 @@
  * matching Contact or Lead. Idempotent: crm_call_id / crm_note_id are updated, never duplicated.
  * See docs/zoho-crm-setup.md.
  */
+import { notifyChange } from "../realtime.js";
 import { istKey } from "../activity/stats.js";
 import type { Config } from "../config.js";
 import type { Db } from "../db.js";
@@ -316,7 +317,12 @@ export class CrmSync {
   private async nameContact(phoneE164: string | null, module: ZohoModule, r: ZohoRecord): Promise<void> {
     if (phoneE164 && module === "Leads" && this.cur.pullZohoLeadStatus !== false) {
       const s = typeof r["Lead_Status"] === "string" && r["Lead_Status"].trim() ? r["Lead_Status"].trim().slice(0, 100) : null;
-      if (s) await this.db.contact.updateMany({ where: { phoneE164, OR: [{ zohoLeadStatus: null }, { zohoLeadStatus: { not: s } }] }, data: { zohoLeadStatus: s } });
+      if (s) {
+        const owner = await this.db.contact.findFirst({ where: { phoneE164, OR: [{ zohoLeadStatus: null }, { zohoLeadStatus: { not: s } }] }, select: { ownerId: true } });
+        const n = await this.db.contact.updateMany({ where: { phoneE164, OR: [{ zohoLeadStatus: null }, { zohoLeadStatus: { not: s } }] }, data: { zohoLeadStatus: s } });
+        // The owner's phone checks right away and shows "status changed in Zoho".
+        if (n.count > 0 && owner?.ownerId) await notifyChange(this.db, { topic: "followups", userId: owner.ownerId });
+      }
     }
     const m = phoneE164 ? nameOf(module, r) : null;
     if (!m || !phoneE164) return;

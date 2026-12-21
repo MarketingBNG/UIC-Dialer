@@ -1,3 +1,4 @@
+import { notifyChange } from "../realtime.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { Deps } from "../context.js";
 import { Prisma, type LeadSource } from "../generated/prisma/client.js";
@@ -91,7 +92,7 @@ export async function assignLead(
   /** Manual "auto" by a manager: take turns only within their department. */
   team?: string,
 ): Promise<LeadResult> {
-  return deps.db.$transaction(
+  const result = await deps.db.$transaction(
     async (tx) => {
       const key = numberKey(f.phoneE164);
       const dnc = await tx.dncNumber.findUnique({ where: { key }, select: { id: true } });
@@ -170,6 +171,9 @@ export async function assignLead(
     },
     { timeout: 20_000, maxWait: 20_000 },
   );
+  // The rep's phone hears it at once (its always-on connection), however the lead came in.
+  if (result.assignedTo) await notifyChange(deps.db, { topic: "followups", userId: result.assignedTo.id });
+  return result;
 }
 
 /** A stored event as the webhook's response (idempotent repeats get the first one's). */

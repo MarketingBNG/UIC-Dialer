@@ -99,6 +99,18 @@ interface Stream {
   end: () => void;
 }
 
+/**
+ * A change raised outside a web request (a background job, a transaction): sent through Postgres to every
+ * instance's streams, so phones and desktops hear it at once. Never throws.
+ */
+export async function notifyChange(db: Pick<Deps, "db">["db"], e: { topic: Topic; userId: string | null }): Promise<void> {
+  try {
+    await db.$executeRaw`SELECT pg_notify(${CHANNEL}, ${JSON.stringify({ ...e, from: "job" })})`;
+  } catch {
+    /* best effort: clients also refresh on their own timer */
+  }
+}
+
 export class Realtime {
   private readonly streams = new Set<Stream>();
   private readonly instance = randomUUID();

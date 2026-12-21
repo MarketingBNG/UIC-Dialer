@@ -94,6 +94,12 @@ class RemoteDialService : Service() {
                         when {
                             line.isEmpty() -> {
                                 if (event == "dial") handleDial(this@RemoteDialService, data.toString())
+                                // A lead was given to this rep, or its Zoho status changed: check now, so the
+                                // notification comes in seconds instead of at the next 15-minute check. "ready"
+                                // (each reconnect) catches anything missed while offline. A burst is one check.
+                                else if (event == "ready" || (event == "change" && data.contains("\"followups\""))) {
+                                    com.usaindiacfo.uicdialer.reminders.Reminders.enqueueSync(this@RemoteDialService, androidx.work.ExistingWorkPolicy.REPLACE, delaySec = 2)
+                                }
                                 event = "message"
                                 data.setLength(0)
                             }
@@ -126,7 +132,7 @@ class RemoteDialService : Service() {
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_call)
             .setContentTitle("Ready for calls from your PC")
-            .setContentText("Click Call in UIC Dialer on your laptop and this phone dials.")
+            .setContentText("Calls from your laptop, and new leads the moment they arrive.")
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(open)
