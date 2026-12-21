@@ -373,6 +373,8 @@ export interface CrmStats {
   globalError?: string | null;
   /** Older calls still getting Call Result / Voice Recording in Zoho; null when that fill never started. */
   oldToFill?: number | null;
+  /** Calls waiting for their rep to connect Zoho (never sent as the shared user). */
+  waitingForZoho?: number;
 }
 export interface AuditEntry {
   id: string;

@@ -89,8 +89,6 @@ function sharedWhat(method: string, args: unknown[]): string {
   return "updated this record";
 }
 class HoldError extends Error {}
-/** Held lead changes are looked at again this often (an owner assigned since, or connected on another server). */
-const WAIT_RECHECK_MS = 60 * 60_000;
 
 /** The admin-editable part of the sync options; read again (cached settings) at the start of every pass. */
 export interface CrmLiveOptions {
@@ -333,6 +331,8 @@ export class CrmSync {
     const dialerWindow = new Date(now.getTime() - CRM_BACKFILL_DAYS * 24 * 60 * MIN);
     return Prisma.sql`
       c."crm_attempts" < ${CRM_MAX_ATTEMPTS}
+      -- Waiting for the rep's Zoho sign-in: out of the queue until releaseConnected / releaseWaiting clears it.
+      AND c."crm_status" IS DISTINCT FROM ${WAITING_ZOHO}
       AND (c."crm_next_attempt_at" IS NULL OR c."crm_next_attempt_at" <= ${now})
       AND (c."crm_locked_until" IS NULL OR c."crm_locked_until" <= ${now})
       AND NOT EXISTS (
@@ -535,7 +535,7 @@ export class CrmSync {
   /**
    * A call is written to Zoho only as the rep who made it (their own Zoho sign-in): the shared token's user (the
    * owner, 21 Dec 2026) shows only on what he does himself. Rep not connected, or Zoho refused their sign-in: the call
-   * waits (WAITING_ZOHO, "Waiting for …", looked at again hourly, released at once when they connect). Their Zoho
+   * waits (WAITING_ZOHO, "Waiting for …", out of the queue until they connect: releaseConnected / releaseWaiting). Their Zoho
    * profile may not write it (NO_PERMISSION / 403): saved with the shared token plus a Note on the Call saying why. A
    * rate limit / Zoho busy on their sign-in: just this call is retried later (plain error, not a global pause). Reps'
    * own sign-ins switched off (Settings > Zoho CRM) or not set up: the shared client, as before.
@@ -578,6 +578,12 @@ export class CrmSync {
         return fieldsOnly ? "SKIPPED" : this.holdCall(callId, `${who} to connect Zoho again`);
       }
       if (kind === "permission") {
+        // The older-calls fill only rewrites fields on a Call already in Zoho: not worth the shared name. Marked done so
+        // the fill doesn't pick it again.
+        if (fieldsOnly) {
+          await this.db.call.update({ where: { id: callId }, data: { crmSyncedAt: this.now() } });
+          return "SKIPPED";
+        }
         const r = await this.syncInner(callId, fieldsOnly, this.client);
         const crmCallId = (await this.db.call.findUnique({ where: { id: callId }, select: { crmCallId: true } }))?.crmCallId;
         if (crmCallId) await this.noteShared({ w: this.client, who, viaShared: ["logged this call"] }, "Calls", crmCallId);
@@ -593,7 +599,7 @@ export class CrmSync {
   private async holdCall(callId: string, what: string): Promise<typeof WAITING_ZOHO> {
     await this.db.call.update({
       where: { id: callId },
-      data: { crmStatus: WAITING_ZOHO, crmSyncError: `${WAITING_NOTE}${what}`.slice(0, 500), crmNextAttemptAt: new Date(this.now().getTime() + WAIT_RECHECK_MS) },
+      data: { crmStatus: WAITING_ZOHO, crmSyncError: `${WAITING_NOTE}${what}`.slice(0, 500), crmNextAttemptAt: null },
     });
     return WAITING_ZOHO;
   }
@@ -896,6 +902,7 @@ export class CrmSync {
       WHERE "id" IN (
         SELECT "id" FROM "contacts"
         WHERE "crm_queued_at" IS NOT NULL
+          AND "crm_status" IS DISTINCT FROM ${WAITING_ZOHO}
           AND "crm_attempts" < ${CRM_MAX_ATTEMPTS}
           AND ("crm_next_attempt_at" IS NULL OR "crm_next_attempt_at" <= ${now})
           AND ("crm_locked_until" IS NULL OR "crm_locked_until" <= ${now})
@@ -1125,12 +1132,12 @@ export class CrmSync {
   private async releaseConnected() {
     if (!this.o.reps || this.cur.useRepZoho === false) return;
     await this.db.$executeRaw`
-      UPDATE "contacts" SET "crm_next_attempt_at" = NULL
-      WHERE "crm_status" = ${WAITING_ZOHO} AND "crm_next_attempt_at" IS NOT NULL
+      UPDATE "contacts" SET "crm_status" = NULL, "crm_next_attempt_at" = NULL
+      WHERE "crm_status" = ${WAITING_ZOHO}
         AND "owner_id" IN (SELECT "user_id" FROM "zoho_connections" WHERE "failed_at" IS NULL)`;
     await this.db.$executeRaw`
-      UPDATE "calls" SET "crm_next_attempt_at" = NULL
-      WHERE "crm_status" = ${WAITING_ZOHO} AND "crm_next_attempt_at" IS NOT NULL
+      UPDATE "calls" SET "crm_status" = NULL, "crm_next_attempt_at" = NULL
+      WHERE "crm_status" = ${WAITING_ZOHO}
         AND "user_id" IN (SELECT "user_id" FROM "zoho_connections" WHERE "failed_at" IS NULL)`;
     await this.db.$executeRaw`
       UPDATE "contacts" SET "crm_follow_up_at" = NULL, "crm_follow_up_error" = NULL
@@ -1194,11 +1201,11 @@ export class CrmSync {
     }
   }
 
-  /** Waits (see ownerWriter): still queued, looked at again in WAIT_RECHECK_MS or as soon as the owner connects. */
+  /** Waits (see ownerWriter): out of the queue until the owner has a working sign-in (releaseConnected, every pass). */
   private async holdContact(contactId: string, what: string): Promise<typeof WAITING_ZOHO> {
     await this.db.contact.update({
       where: { id: contactId },
-      data: { crmStatus: WAITING_ZOHO, crmSyncError: `${WAITING_NOTE}${what}`.slice(0, 500), crmNextAttemptAt: new Date(this.now().getTime() + WAIT_RECHECK_MS) },
+      data: { crmStatus: WAITING_ZOHO, crmSyncError: `${WAITING_NOTE}${what}`.slice(0, 500), crmNextAttemptAt: null },
     });
     return WAITING_ZOHO;
   }
@@ -1349,7 +1356,8 @@ export async function crmStats(db: Db, enabled: boolean, health?: CrmLoopHealth)
   const [groups, queued, lastError, oldToFill] = await Promise.all([
     db.call.groupBy({ by: ["crmStatus"], _count: true, where: { crmStatus: { not: null } } }),
     // Rows out of attempts won't run again, so they don't count as queued.
-    db.call.count({ where: { crmQueuedAt: { not: null }, crmAttempts: { lt: CRM_MAX_ATTEMPTS } } }),
+    // Calls waiting for their rep's Zoho sign-in aren't a backlog (they show in their own group).
+    db.call.count({ where: { crmQueuedAt: { not: null }, crmAttempts: { lt: CRM_MAX_ATTEMPTS }, OR: [{ crmStatus: null }, { crmStatus: { not: WAITING_ZOHO } }] } }),
     db.call.findFirst({ where: { crmStatus: "ERROR" }, orderBy: { updatedAt: "desc" }, select: { crmSyncError: true } }),
     enabled ? oldCallsToFill(db) : Promise.resolve(null),
   ]);
@@ -1360,6 +1368,8 @@ export async function crmStats(db: Db, enabled: boolean, health?: CrmLoopHealth)
     noMatch: n("NO_MATCH"),
     errors: n("ERROR"),
     queued,
+    // Calls waiting for their rep to connect Zoho (additive).
+    waitingForZoho: n(WAITING_ZOHO),
     lastError: lastError?.crmSyncError ?? null,
     // Whole sync paused by an auth / outage error (additive).
     failing: !!health?.failingSince,

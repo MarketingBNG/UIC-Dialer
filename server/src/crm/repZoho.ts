@@ -244,14 +244,14 @@ export class RepZoho {
     return client;
   }
 
-  /** Zoho refused the rep's token: their calls use the shared token until they connect again. */
   /** Calls, lead changes and follow-ups held for this rep's Zoho sign-in: sent again on the next pass. */
   async releaseWaiting(userId: string) {
-    await this.db.contact.updateMany({ where: { ownerId: userId, crmStatus: WAITING_ZOHO }, data: { crmNextAttemptAt: null } });
-    await this.db.call.updateMany({ where: { userId, crmStatus: WAITING_ZOHO }, data: { crmNextAttemptAt: null } });
+    await this.db.contact.updateMany({ where: { ownerId: userId, crmStatus: WAITING_ZOHO }, data: { crmStatus: null, crmNextAttemptAt: null } });
+    await this.db.call.updateMany({ where: { userId, crmStatus: WAITING_ZOHO }, data: { crmStatus: null, crmNextAttemptAt: null } });
     await this.db.contact.updateMany({ where: { ownerId: userId, crmFollowUpError: { startsWith: WAITING_NOTE } }, data: { crmFollowUpAt: null, crmFollowUpError: null } });
   }
 
+  /** Zoho refused the rep's token: what they send waits until they connect again. */
   async markFailed(userId: string, message: string) {
     this.clients.delete(userId);
     await this.db.zohoConnection.updateMany({ where: { userId }, data: { failedAt: new Date(), lastError: message.slice(0, 300) } });

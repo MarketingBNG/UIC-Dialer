@@ -95,10 +95,21 @@ describe("rep Zoho token errors", () => {
     expect(held.crmSyncError).toBe("Waiting for Rep E to connect Zoho");
     expect(held.crmAttempts).toBe(0);
     expect(z.writes).toEqual([]);
+    // Out of the queue: a normal pass doesn't pick it up again, until the rep has a working sign-in.
+    expect(await sync.claim(1000)).not.toContain(call.id);
+    await t.db.call.updateMany({ where: { crmLockedUntil: { not: null } }, data: { crmLockedUntil: null } });
+    await t.db.zohoConnection.upsert({
+      where: { userId },
+      create: { userId, zohoUserId: "zu2", zohoEmail: "rep2@zoho.test", refreshTokenEnc: "x", accountsUrl: "https://accounts.zoho.in", apiUrl: "https://www.zohoapis.in" },
+      update: { failedAt: null },
+    });
+    await sync.claim(0);
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: call.id } })).crmStatus).toBeNull();
     connected = true;
     expect((await sync.syncCall(call.id)).status).toBe("SYNCED");
     expect(z.writes.length).toBeGreaterThan(0);
     expect(z.writes.every((w) => w === "rep-tok")).toBe(true);
+    await t.db.zohoConnection.deleteMany({ where: { userId } }); // the other tests' rep isn't connected
   });
 
   it("a call the rep's Zoho profile may not write is saved with the shared token plus a Note on the Call saying why", async () => {
@@ -160,7 +171,8 @@ describe("rep Zoho token errors", () => {
     expect((await sync.syncContact(lead.id)).status).toBe("WAITING_ZOHO");
     const held = await t.db.contact.findUniqueOrThrow({ where: { id: lead.id } });
     expect(held.crmSyncError).toBe("Waiting for Rep E to connect Zoho");
-    expect(held.crmNextAttemptAt!.getTime()).toBeGreaterThan(Date.now() + 30 * 60_000);
+    // Out of the queue: a normal pass doesn't pick it up again.
+    expect(await sync.claimContacts(1000)).not.toContain(lead.id);
     expect(z.writes).toEqual([]);
     // The banner tells them.
     const me = await t.sessionFor((await t.db.user.findUniqueOrThrow({ where: { id: userId } })).email);
@@ -176,7 +188,7 @@ describe("rep Zoho token errors", () => {
     connected = true;
     const { RepZoho: RealRepZoho } = await import("../src/crm/repZoho.js");
     await RealRepZoho.prototype.releaseWaiting.call({ db: t.db }, userId);
-    expect((await t.db.contact.findUniqueOrThrow({ where: { id: lead.id } })).crmNextAttemptAt).toBeNull();
+    expect((await t.db.contact.findUniqueOrThrow({ where: { id: lead.id } })).crmStatus).toBeNull();
     expect((await sync.syncContact(lead.id)).status).toBe("SYNCED");
     expect(z.writes.length).toBeGreaterThan(0);
     expect(z.writes.every((w) => w === "rep-tok")).toBe(true);
