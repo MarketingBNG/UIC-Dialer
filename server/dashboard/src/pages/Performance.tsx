@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { AlertTriangle, AtSign, Clock, Gauge, Inbox, MessageCircle, Phone, PhoneIncoming, Reply, Send, TimerOff, CalendarCheck, Percent, type LucideIcon } from "lucide-react";
@@ -106,6 +106,7 @@ export function PerformancePage() {
       </div>
       {repId && (
         <>
+          {isAdmin && reps.data.items.length > 1 && <TeamRankingCard reps={reps.data.items} from={from} to={to} onPick={setRepId} />}
           <ScorecardCard repId={repId} from={from} to={to} />
           <DelaysCard repId={repId} from={from} to={to} />
           <EmailCard repId={repId} from={from} to={to} />
@@ -141,34 +142,112 @@ function Ring({ pct, size = 96 }: { pct: number | null; size?: number }) {
 }
 
 /** Scorecard: each factor as a gauge (calls answered, lead response, follow-ups, email replies) and an overall score. */
+/** The Scorecard factors and the overall score (average of the factors that have data). */
+function scoreOf(sum?: Summary, del?: Delays, mail?: EmailStats): { factors: Factor[]; overall: number | null } {
+  const factors: Factor[] = [];
+  if (sum) {
+    const t = sum.totals;
+    factors.push({ label: "Calls answered", pct: t.connectRate == null ? null : Math.round(t.connectRate * 100), detail: `${t.connected} of ${t.calls} calls` });
+  }
+  if (del) {
+    const leads = del.newLeads;
+    const onTime = leads.filter((l) => !l.late && !l.untouched).length;
+    const times = leads.map((l) => l.responseMin).filter((m): m is number => m != null).sort((x, y) => x - y);
+    const med = times.length ? times[Math.floor(times.length / 2)] : null;
+    factors.push({ label: "Lead response", pct: pctOf(onTime, leads.length), detail: leads.length ? `${onTime} of ${leads.length} within ${del.leadUntouchedMin} m${med != null ? ` · usual ${minutesText(med)}` : ""}` : "No new leads" });
+    const done = sum?.totals.followUpsDone ?? 0;
+    const late = del.followUps.length;
+    factors.push({ label: "Follow-ups on time", pct: pctOf(done, done + late), detail: `${done} done · ${late} late now` });
+  }
+  if (mail && mail.connection.connected) {
+    const t = mail.totals;
+    factors.push({ label: "Emails replied", pct: pctOf(t.replied, t.received), detail: `${t.replied} of ${t.received} mails` });
+    factors.push({ label: "Reply time", pct: pctOf(t.received - t.late, t.received), detail: `${t.medianReplyMin != null ? `usual ${minutesText(t.medianReplyMin)} · ` : ""}${t.late} late (over ${mail.replyLateHours} h)` });
+  }
+  const scored = factors.filter((f) => f.pct != null);
+  const overall = scored.length ? Math.round(scored.reduce((n, f) => n + f.pct!, 0) / scored.length) : null;
+
+  return { factors, overall };
+}
+
+/** Admins: everyone side by side, best overall score first; click a row to open that person below. */
+function TeamRankingCard({ reps, from, to, onPick }: { reps: Rep[]; from: string; to: string; onPick: (id: string) => void }) {
+  const qs3 = useQueries({
+    queries: reps.flatMap((r) => [
+      { queryKey: ["perf-summary", r.id, from, to], queryFn: () => api<Summary>(`/api/performance/${r.id}/summary${qs({ from, to })}`) },
+      { queryKey: ["perf-delays", r.id, from, to], queryFn: () => api<Delays>(`/api/performance/${r.id}/delays${qs({ from, to })}`) },
+      { queryKey: ["perf-email", r.id, from, to], queryFn: () => api<EmailStats>(`/api/performance/${r.id}/email${qs({ from, to })}`) },
+    ]),
+  });
+  const loading = qs3.some((q) => q.isPending);
+  const rows = reps
+    .map((r, k) => ({ rep: r, ...scoreOf(qs3[k * 3]?.data as Summary | undefined, qs3[k * 3 + 1]?.data as Delays | undefined, qs3[k * 3 + 2]?.data as EmailStats | undefined) }))
+    .sort((a, b) => (b.overall ?? -1) - (a.overall ?? -1));
+  const labels = ["Calls answered", "Lead response", "Follow-ups on time", "Emails replied", "Reply time"];
+  const scored = rows.filter((r) => r.overall != null).length;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Team ranking</CardTitle>
+        <CardDescription>Best to worst by overall score in these dates. Click a person to see their details below.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {loading && <Spinner label="Working out everyone's scores" />}
+        {!loading && (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="text-left text-xs text-muted-foreground">
+                  <th className="w-8 py-2 font-normal">#</th>
+                  <th className="py-2 font-normal">Person</th>
+                  <th className="w-40 py-2 font-normal">Overall</th>
+                  {labels.map((l) => <th key={l} className="hidden w-24 py-2 font-normal lg:table-cell">{l}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, n) => {
+                  const tag = r.overall == null ? null : n < 3 && scored > 3 ? "Top" : n >= scored - 3 && scored > 3 ? "Needs help" : null;
+                  return (
+                    <tr key={r.rep.id} className="cursor-pointer border-t hover:bg-muted/50" onClick={() => onPick(r.rep.id)}>
+                      <td className="py-2 tabular-nums text-muted-foreground">{r.overall == null ? "–" : n + 1}</td>
+                      <td className="py-2">
+                        <span className="font-medium">{repName(r.rep)}</span>
+                        {tag && <span className="ml-2 rounded-full px-2 py-0.5 text-xs" style={{ background: `color-mix(in oklab, ${tag === "Top" ? tone(100) : tone(0)} 15%, transparent)`, color: tag === "Top" ? tone(100) : tone(0) }}>{tag}</span>}
+                      </td>
+                      <td className="py-2"><Bar pct={r.overall} wide /></td>
+                      {labels.map((l) => <td key={l} className="hidden py-2 lg:table-cell"><Bar pct={r.factors.find((f) => f.label === l)?.pct ?? null} /></td>)}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** A short coloured bar with its % (— when there's no data). */
+function Bar({ pct, wide }: { pct: number | null; wide?: boolean }) {
+  if (pct == null) return <span className="text-muted-foreground">—</span>;
+  return (
+    <div className="flex items-center gap-2">
+      <div className={`h-2 overflow-hidden rounded-full bg-foreground/10 ${wide ? "w-24" : "w-12"}`}>
+        <div className="h-full rounded-full" style={{ width: `${pct}%`, background: tone(pct) }} />
+      </div>
+      <span className={`tabular-nums ${wide ? "font-semibold" : "text-xs"}`}>{pct}%</span>
+    </div>
+  );
+}
+
 function ScorecardCard({ repId, from, to }: { repId: string; from: string; to: string }) {
   const sum = useQuery({ queryKey: ["perf-summary", repId, from, to], queryFn: () => api<Summary>(`/api/performance/${repId}/summary${qs({ from, to })}`) });
   const del = useQuery({ queryKey: ["perf-delays", repId, from, to], queryFn: () => api<Delays>(`/api/performance/${repId}/delays${qs({ from, to })}`) });
   const mail = useQuery({ queryKey: ["perf-email", repId, from, to], queryFn: () => api<EmailStats>(`/api/performance/${repId}/email${qs({ from, to })}`) });
   if (sum.isPending || del.isPending || mail.isPending) return <Card><CardContent className="pt-6"><Spinner label="Loading" /></CardContent></Card>;
 
-  const factors: Factor[] = [];
-  if (sum.data) {
-    const t = sum.data.totals;
-    factors.push({ label: "Calls answered", pct: t.connectRate == null ? null : Math.round(t.connectRate * 100), detail: `${t.connected} of ${t.calls} calls` });
-  }
-  if (del.data) {
-    const leads = del.data.newLeads;
-    const onTime = leads.filter((l) => !l.late && !l.untouched).length;
-    const times = leads.map((l) => l.responseMin).filter((m): m is number => m != null).sort((x, y) => x - y);
-    const med = times.length ? times[Math.floor(times.length / 2)] : null;
-    factors.push({ label: "Lead response", pct: pctOf(onTime, leads.length), detail: leads.length ? `${onTime} of ${leads.length} within ${del.data.leadUntouchedMin} m${med != null ? ` · usual ${minutesText(med)}` : ""}` : "No new leads" });
-    const done = sum.data?.totals.followUpsDone ?? 0;
-    const late = del.data.followUps.length;
-    factors.push({ label: "Follow-ups on time", pct: pctOf(done, done + late), detail: `${done} done · ${late} late now` });
-  }
-  if (mail.data && mail.data.connection.connected) {
-    const t = mail.data.totals;
-    factors.push({ label: "Emails replied", pct: pctOf(t.replied, t.received), detail: `${t.replied} of ${t.received} mails` });
-    factors.push({ label: "Reply time", pct: pctOf(t.received - t.late, t.received), detail: `${t.medianReplyMin != null ? `usual ${minutesText(t.medianReplyMin)} · ` : ""}${t.late} late (over ${mail.data.replyLateHours} h)` });
-  }
-  const scored = factors.filter((f) => f.pct != null);
-  const overall = scored.length ? Math.round(scored.reduce((n, f) => n + f.pct!, 0) / scored.length) : null;
+  const { factors, overall } = scoreOf(sum.data, del.data, mail.data);
 
   return (
     <Card>
