@@ -120,6 +120,47 @@ object Notifications {
 
     fun reminderId(key: String) = key.hashCode()
 
+    /** A round picture with the person's first letter (like a contact photo), one colour per name. */
+    fun avatar(name: String?): android.graphics.Bitmap {
+        val size = 128
+        val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        val colors = intArrayOf(0xFF1E88E5.toInt(), 0xFF43A047.toInt(), 0xFFE53935.toInt(), 0xFF8E24AA.toInt(), 0xFFFB8C00.toInt(), 0xFF00897B.toInt(), 0xFF3949AB.toInt(), 0xFFD81B60.toInt())
+        val key = name?.trim().orEmpty()
+        val bg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = colors[Math.floorMod(key.hashCode(), colors.size)] }
+        c.drawCircle(size / 2f, size / 2f, size / 2f, bg)
+        val letter = key.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "#"
+        val tp = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE; textSize = size * 0.5f; textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+        c.drawText(letter, size / 2f, size / 2f - (tp.descent() + tp.ascent()) / 2f, tp)
+        return bmp
+    }
+
+    const val GROUP_LEADS = "uic-leads"
+    const val GROUP_FOLLOWUPS = "uic-followups"
+    const val GROUP_MISSED = "uic-missed"
+    private val GROUP_SUMMARY = mapOf(GROUP_LEADS to (9101 to "Leads"), GROUP_FOLLOWUPS to (9102 to "Follow-ups"), GROUP_MISSED to (9103 to "Missed calls"))
+
+    /** Person look: the round letter picture, and stacked with others of its kind. */
+    private fun NotificationCompat.Builder.person(name: String?, group: String): NotificationCompat.Builder =
+        setLargeIcon(avatar(name)).setGroup(group).setShowWhen(true)
+
+    /** The stack's header (Android needs one to stack them); silent, the items themselves alert. */
+    private fun notifyGrouped(context: Context, id: Int, n: android.app.Notification, group: String, channel: String) {
+        notify(context, id, n)
+        val (sid, label) = GROUP_SUMMARY[group] ?: return
+        val summary = NotificationCompat.Builder(context, channel)
+            .setSmallIcon(R.drawable.ic_stat_call)
+            .setContentTitle(label)
+            .setGroup(group).setGroupSummary(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+            .setAutoCancel(true)
+            .build()
+        notify(context, sid, summary)
+    }
+
     fun showReminder(context: Context, spec: ReminderSpec) {
         val id = reminderId(spec.key)
         // The call is due: its heads-up has done its job.
@@ -127,6 +168,7 @@ object Notifications {
         val n = NotificationCompat.Builder(context, CH_FOLLOWUPS)
             .setSmallIcon(R.drawable.ic_stat_call)
             .setContentTitle(ReminderPlan.title(spec))
+            .person(spec.name ?: spec.phone, if (spec.leadDue) GROUP_LEADS else GROUP_FOLLOWUPS)
             .apply { ReminderPlan.body(spec)?.let { setContentText(it).setStyle(NotificationCompat.BigTextStyle().bigText(it)) } }
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
@@ -136,7 +178,7 @@ object Notifications {
             // A heads-up needs no snooze: the reminder at the call time follows anyway.
             .apply { if (!spec.headsUp) addAction(0, "Snooze 15 min", ReminderReceiver.snoozeIntent(context, spec)) }
             .build()
-        notify(context, id, n)
+        notifyGrouped(context, id, n, if (spec.leadDue) GROUP_LEADS else GROUP_FOLLOWUPS, CH_FOLLOWUPS)
     }
 
     fun showMissed(context: Context, m: MissedCall) {
@@ -145,6 +187,7 @@ object Notifications {
         val n = NotificationCompat.Builder(context, CH_MISSED)
             .setSmallIcon(R.drawable.ic_stat_call)
             .setContentTitle("Missed call from $who")
+            .person(m.callerName, GROUP_MISSED)
             .setContentText("Added to Today as a follow-up")
             .setWhen(m.dateMs).setShowWhen(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -154,7 +197,7 @@ object Notifications {
             .addAction(0, "Call back", action(context, NotificationActionActivity.ACTION_CALL, m.number, id, m.clientId))
             .addAction(0, "WhatsApp", action(context, NotificationActionActivity.ACTION_WHATSAPP, m.number, id, m.clientId))
             .build()
-        notify(context, id, n)
+        notifyGrouped(context, id, n, GROUP_MISSED, CH_MISSED)
     }
 
     /** A lead the server assigned to this rep (NEW_LEAD task); treated like a missed call. */
@@ -163,6 +206,7 @@ object Notifications {
         val n = NotificationCompat.Builder(context, CH_MISSED)
             .setSmallIcon(R.drawable.ic_stat_call)
             .setContentTitle(ReminderPlan.newLeadTitle(item))
+            .person(item.name, GROUP_LEADS)
             .apply { ReminderPlan.newLeadBody(item)?.let { setContentText(it) } ?: setContentText("Added to Today") }
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
@@ -170,7 +214,7 @@ object Notifications {
             .addAction(0, "Call now", action(context, NotificationActionActivity.ACTION_CALL, item.phoneE164, id, item.key))
             .addAction(0, "WhatsApp", action(context, NotificationActionActivity.ACTION_WHATSAPP, item.phoneE164, id, item.key))
             .build()
-        notify(context, id, n)
+        notifyGrouped(context, id, n, GROUP_LEADS, CH_MISSED)
     }
 
     /** A lead's Lead Status changed in Zoho. */
@@ -180,10 +224,11 @@ object Notifications {
             .setSmallIcon(R.drawable.ic_stat_call)
             .setContentTitle("${item.name?.takeIf { it.isNotBlank() } ?: item.phoneE164}: ${item.zohoLeadStatus}")
             .setContentText("Lead Status changed in Zoho")
+            .person(item.name, GROUP_LEADS)
             .setAutoCancel(true)
             .setContentIntent(openApp(context, "today", null, tag))
             .build()
-        notify(context, tag.hashCode(), n)
+        notifyGrouped(context, tag.hashCode(), n, GROUP_LEADS, CH_FOLLOWUPS)
     }
 
     fun showZohoSummary(context: Context, count: Int) {
