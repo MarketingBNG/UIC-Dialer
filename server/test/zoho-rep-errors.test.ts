@@ -126,6 +126,7 @@ describe("rep Zoho token errors", () => {
     expect(z.writes.every((w) => w === "shared-tok")).toBe(true);
     const note = z.log.find((l) => l.path === "Notes" && l.body.includes("why this change shows"));
     expect(note?.body).toContain("logged this call");
+    expect(note?.body).toContain('logged this call: HTTP 403 NO_PERMISSION: \\"Zoho POST Calls: NO_PERMISSION no\\", at ');
     expect(note?.body).toContain('"api_name":"Calls"');
   });
 
@@ -155,7 +156,9 @@ describe("rep Zoho token errors", () => {
     expect(failed).toEqual([]);
     const note = z.log.find((l) => l.path === "Notes" && l.body.includes("why this change shows"));
     expect(note).toBeDefined();
-    expect(note!.body).toContain("Rep E's own Zoho profile is not allowed");
+    expect(note!.body).toContain("tried with Rep E's own Zoho sign-in, and Zoho refused it");
+    // The proof: Zoho's own answer, word for word, with the time.
+    expect(note!.body).toContain('set Lead Status to Contacted: HTTP 403 NO_PERMISSION: \\"Zoho PUT Leads/');
     expect(note!.body).toContain("set Lead Status to Contacted");
     expect(note!.body).toContain(lead.crmRecordId!);
   });

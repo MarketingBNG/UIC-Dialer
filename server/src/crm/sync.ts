@@ -74,8 +74,16 @@ export type CrmStatus = "SYNCED" | "NO_MATCH" | "ERROR" | typeof WAITING_ZOHO;
 /** A lead change that waits for someone (see ownerWriter): what for, shown as "Waiting for …". */
 type Hold = { hold: string };
 /** The owner's writer, its name, and what had to be saved with the shared token (for the Note). */
-type OwnerWriter = { w: ZohoClient; raw: ZohoClient | null; who: string; viaShared: string[] };
+type OwnerWriter = { w: ZohoClient; raw: ZohoClient | null; who: string; viaShared: string[]; evidence?: string[] };
 const isHold = (w: OwnerWriter | Hold): w is Hold => "hold" in w;
+/** Zoho's own refusal of the rep's sign-in, word for word, for the note: the proof of why the shared name shows. */
+function zohoRefusal(err: unknown, at: Date): string {
+  const z = err instanceof ZohoError ? err : null;
+  const field = z?.details && typeof z.details["api_name"] === "string" ? ` (field: ${z.details["api_name"]})` : "";
+  const what = z ? `HTTP ${z.status}${z.code ? ` ${z.code}` : ""}: "${z.message}"${field}` : String(err);
+  return `${what}, at ${istStamp(at)}`;
+}
+
 /** "21 Dec 2026, 2:30 pm" in India time, for notes in Zoho. */
 function istStamp(d: Date): string {
   return d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
@@ -490,6 +498,8 @@ export class CrmSync {
     if (!own) return { hold: `${who} to connect Zoho` };
     const shared = this.client;
     const viaShared: string[] = [];
+    const evidence: string[] = [];
+    const now = () => this.now();
     const w = new Proxy(own, {
       get(target, prop, recv) {
         const v = Reflect.get(target, prop, recv);
@@ -508,7 +518,9 @@ export class CrmSync {
             }
             if (kind === "permission") {
               const r = await (Reflect.get(shared, prop) as (...a: unknown[]) => unknown).apply(shared, args);
-              viaShared.push(sharedWhat(String(prop), args));
+              const what = sharedWhat(String(prop), args);
+              viaShared.push(what);
+              if (what) evidence.push(`${what}: ${zohoRefusal(err, now())}`);
               return r;
             }
             // Only this lead fails (a plain error: not a global one that would pause everyone).
@@ -518,7 +530,7 @@ export class CrmSync {
         };
       },
     });
-    return { w, raw: own, who, viaShared };
+    return { w, raw: own, who, viaShared, evidence };
   }
 
   /** A Note on the lead for changes saved with the shared token (see ownerWriter): why that name shows instead of the rep. */
@@ -530,9 +542,11 @@ export class CrmSync {
       await this.client.create("Notes", {
         Note_Title: "UIC Dialer: why this change shows the shared Zoho user",
         Note_Content:
-          `UIC Dialer made this change for ${ow.who} (${what}). ${ow.who}'s own Zoho profile is not allowed to make it, ` +
-          `so it was saved through UIC's shared Zoho connection, which is why that user's name shows on it. ` +
-          `To have it saved under ${ow.who}'s name, give their Zoho profile permission to edit this record.`,
+          `UIC Dialer made this change for ${ow.who} (${what}). It first tried with ${ow.who}'s own Zoho sign-in, and ` +
+          `Zoho refused it, so it was saved through UIC's shared Zoho connection, which is why that user's name shows on it.` +
+          (ow.evidence?.length ? `\n\nZoho's answer to ${ow.who}'s sign-in:\n${[...new Set(ow.evidence)].map((x) => `- ${x}`).join("\n")}` : "") +
+          `\n\nTo have it saved under ${ow.who}'s name, give their Zoho profile permission to create and edit this record ` +
+          `(and its notes) through the API.`,
         Parent_Id: { module: { api_name: module }, id },
       });
     } catch (e) {
@@ -597,7 +611,9 @@ export class CrmSync {
         }
         const r = await this.syncInner(callId, fieldsOnly, this.client);
         const crmCallId = (await this.db.call.findUnique({ where: { id: callId }, select: { crmCallId: true } }))?.crmCallId;
-        if (crmCallId && !before) await this.noteShared({ w: this.client, raw: null, who, viaShared: ["logged this call"] }, "Calls", crmCallId);
+        if (crmCallId && !before) {
+          await this.noteShared({ w: this.client, raw: null, who, viaShared: ["logged this call"], evidence: [`logged this call: ${zohoRefusal(err, this.now())}`] }, "Calls", crmCallId);
+        }
         return r;
       }
       const busy = err instanceof ZohoError && (err.status === 429 || err.status >= 500);
