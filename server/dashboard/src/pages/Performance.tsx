@@ -86,8 +86,8 @@ export function PerformancePage() {
     <div className="space-y-6">
       <PageHeader title="Performance" subtitle="Calls, what was discussed, and anything running late." />
       <div className="flex flex-wrap items-end gap-4">
-        {isAdmin && <Tabs value={repId} onValueChange={setRepId}>
-          <TabsList>
+        {isAdmin && <Tabs value={repId} onValueChange={setRepId} className="w-full min-w-0">
+          <TabsList className="h-auto w-full flex-wrap justify-start">
             {reps.data.items.map((r) => (
               <TabsTrigger key={r.id} value={r.id}>
                 {repName(r)}
