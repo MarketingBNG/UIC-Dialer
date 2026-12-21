@@ -94,7 +94,7 @@ export function UsersPage() {
                   </TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1">
-                      <Badge variant={u.role === "ADMIN" ? "blue" : u.role === "MANAGER" ? "amber" : "gray"}>{u.superAdmin ? "Super admin" : roleLabel(u.role)}</Badge>
+                      <Badge variant={u.role === "ADMIN" ? "blue" : u.role === "MANAGER" ? "amber" : "gray"}>{u.superAdmin ? "Super admin" : u.role === "MANAGER" && u.isHead ? `Head${u.team ? ` · ${u.team}` : ""}` : roleLabel(u.role)}</Badge>
                       {!u.active && <Badge variant="red">Deactivated</Badge>}
                     </div>
                   </TableCell>
@@ -197,6 +197,29 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
   );
 }
 
+/** The levels as admins think of them: Admin, Head (a department's manager flagged as its head), Manager, Agent. */
+type Level = Role | "HEAD";
+const LEVELS: Level[] = ["AGENT", "MANAGER", "HEAD", "ADMIN"];
+const levelLabel = (l: Level) => (l === "HEAD" ? "Head of department" : roleLabel(l));
+
+function LevelPicker({ value, onChange, disabled }: { value: Level; onChange: (r: Level) => void; disabled?: boolean }) {
+  return (
+    <div>
+      <Label htmlFor="level-picker">Role</Label>
+      <NativeSelect id="level-picker" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as Level)} aria-describedby="level-picker-hint">
+        {LEVELS.map((r) => (
+          <option key={r} value={r}>
+            {levelLabel(r)}
+          </option>
+        ))}
+      </NativeSelect>
+      <Hint id="level-picker-hint">
+        Agents see their own calls. Managers see their team's calls. A Head sees their whole department (one per department; needs a team). Admins see everything and manage settings.
+      </Hint>
+    </div>
+  );
+}
+
 function RolePicker({ value, onChange, disabled }: { value: Role; onChange: (r: Role) => void; disabled?: boolean }) {
   return (
     <div>
@@ -217,7 +240,9 @@ function EditUserDialog({ user, isSelf, meSuper, onClose }: { user: User; isSelf
   const qc = useQueryClient();
   const [name, setName] = useState(user.name ?? "");
   const [team, setTeam] = useState(user.team ?? "");
-  const [role, setRole] = useState<Role>(user.role);
+  const [level, setLevel] = useState<Level>(user.role === "MANAGER" && user.isHead ? "HEAD" : user.role);
+  const role: Role = level === "HEAD" ? "MANAGER" : level;
+  const headNeedsTeam = level === "HEAD" && !team.trim();
   const [active, setActive] = useState(user.active);
   const [superAdmin, setSuperAdmin] = useState(!!user.superAdmin);
   const [numbersText, setNumbersText] = useState(user.excludedNumbers.join("\n"));
@@ -246,6 +271,7 @@ function EditUserDialog({ user, isSelf, meSuper, onClose }: { user: User; isSelf
           name: name.trim() || null,
           team: team.trim() || null,
           role,
+          ...(level === "HEAD" ? { isHead: true } : user.isHead ? { isHead: false } : {}),
           active,
           excludedNumbers: numbers,
           // Only a super admin may send this; the server refuses it from anyone else.
@@ -274,7 +300,7 @@ function EditUserDialog({ user, isSelf, meSuper, onClose }: { user: User; isSelf
         className="space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (numbersOk) save.mutate();
+          if (numbersOk && !headNeedsTeam) save.mutate();
         }}
       >
         <div>
@@ -289,7 +315,8 @@ function EditUserDialog({ user, isSelf, meSuper, onClose }: { user: User; isSelf
           </Label>
           <Input id="eu-team" maxLength={100} value={team} onChange={(e) => setTeam(e.target.value)} />
         </div>
-        <RolePicker value={role} onChange={setRole} disabled={isSelf} />
+        <LevelPicker value={level} onChange={setLevel} disabled={isSelf} />
+        {headNeedsTeam && <Hint>A Head needs a team: type the department above.</Hint>}
         <div className="flex min-h-11 items-center justify-between gap-3">
           <Label htmlFor="eu-active" className="mb-0">
             Can sign in (active)
