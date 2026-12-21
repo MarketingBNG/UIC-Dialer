@@ -307,6 +307,71 @@ function SummaryCard({ repId, from, to }: { repId: string; from: string; to: str
   );
 }
 
+/** One bar per new lead: minutes to the first call or message, against the limit line. Grey = still not touched. */
+function LeadResponseChart({ leads, limit }: { leads: Delays["newLeads"]; limit: number }) {
+  const rows = [...leads].sort((a, b) => a.at.localeCompare(b.at)).slice(-30);
+  const scale = Math.max(limit * 2, ...rows.map((l) => Math.min(l.responseMin ?? limit * 2, limit * 4)));
+  const pos = (m: number) => `${Math.min(100, (m / scale) * 100)}%`;
+  return (
+    <figure className="m-0 mb-4" aria-label="Time to first call for each new lead">
+      <div className="mb-2 flex flex-wrap gap-4 text-xs text-muted-foreground">
+        <span className="flex items-center gap-1"><i className="size-2.5 rounded-sm" style={{ background: tone(100) }} />On time</span>
+        <span className="flex items-center gap-1"><i className="size-2.5 rounded-sm" style={{ background: tone(0) }} />Late</span>
+        <span className="flex items-center gap-1"><i className="size-2.5 rounded-sm bg-foreground/25" />Not called yet</span>
+        <span className="flex items-center gap-1"><i className="h-3 w-px bg-foreground" />{limit} m limit</span>
+      </div>
+      <div className="relative space-y-1">
+        {rows.map((l) => {
+          const m = l.responseMin ?? scale;
+          const bg = l.responseMin == null ? "color-mix(in oklab, currentColor 25%, transparent)" : tone(l.late ? 0 : 100);
+          return (
+            <div key={l.id} className="flex items-center gap-2 text-xs">
+              <div className="w-40 shrink-0 truncate text-muted-foreground">{l.name || l.phone || "Lead"}</div>
+              <div className="relative h-3 flex-1">
+                <div className="h-full rounded-sm" style={{ width: pos(m), background: bg }} title={l.responseMin == null ? "Not called yet" : minutesText(l.responseMin)} />
+                <div className="absolute -inset-y-0.5 w-px bg-foreground/70" style={{ left: pos(limit) }} aria-hidden />
+              </div>
+              <div className="w-16 shrink-0 text-right tabular-nums">{l.responseMin == null ? "—" : minutesText(l.responseMin)}</div>
+            </div>
+          );
+        })}
+      </div>
+    </figure>
+  );
+}
+
+/** How fast mails were answered, in bands; the late bands are red. */
+function ReplySpeedChart({ mails, lateHours }: { mails: Mail[]; lateHours: number }) {
+  const late = lateHours * 60;
+  const bands = [
+    { name: "Under 1 h", test: (m: number) => m < 60 },
+    { name: `1 h – ${lateHours} h`, test: (m: number) => m >= 60 && m < late },
+    { name: `${lateHours} h – 1 day`, test: (m: number) => m >= late && m < 1440 },
+    { name: "Over 1 day", test: (m: number) => m >= 1440 },
+  ];
+  const replied = mails.map((m) => m.replyMin).filter((m): m is number => m != null);
+  const rows = [
+    ...bands.map((b, k) => ({ name: b.name, value: replied.filter(b.test).length, color: k < (late > 60 ? 2 : 1) ? tone(100) : tone(0) })),
+    { name: "Not replied", value: mails.filter((m) => m.action === "WAITING").length, color: "color-mix(in oklab, currentColor 25%, transparent)" },
+  ];
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  if (!rows.some((r) => r.value)) return null;
+  return (
+    <figure className="m-0" aria-label="How fast mails were replied to">
+      <h3 className="mb-2 text-sm font-medium">How fast they replied</h3>
+      <div className="space-y-2">
+        {rows.map((r) => (
+          <div key={r.name} className="flex items-center gap-2 text-xs">
+            <div className="w-28 shrink-0 text-muted-foreground">{r.name}</div>
+            <div className="h-4 flex-1"><div className="h-full rounded-sm" style={{ width: `${(r.value / max) * 100}%`, background: r.color, minWidth: r.value ? 4 : 0 }} /></div>
+            <div className="w-8 shrink-0 text-right tabular-nums">{r.value}</div>
+          </div>
+        ))}
+      </div>
+    </figure>
+  );
+}
+
 function DelaysCard({ repId, from, to }: { repId: string; from: string; to: string }) {
   const q = useQuery({ queryKey: ["perf-delays", repId, from, to], queryFn: () => api<Delays>(`/api/performance/${repId}/delays${qs({ from, to })}`) });
   if (q.isPending) return <Spinner label="Loading delays" />;
@@ -359,6 +424,7 @@ function DelaysCard({ repId, from, to }: { repId: string; from: string; to: stri
           <h3 className="mb-2 text-sm font-medium">
             New leads in these dates ({q.data.newLeads.length}){avg != null && <span className="font-normal text-muted-foreground"> · first call on average after {minutesText(avg)}</span>}
           </h3>
+          {q.data.newLeads.length > 0 && <LeadResponseChart leads={q.data.newLeads} limit={q.data.leadUntouchedMin} />}
           {q.data.newLeads.length === 0 ? (
             <Hint>No new leads given to this rep in these dates.</Hint>
           ) : (
@@ -434,6 +500,24 @@ function EmailCard({ repId, from, to }: { repId: string; from: string; to: strin
           <Stat label="Late" icon={TimerOff} value={d.totals.late} meter={pctOf(d.totals.late, d.totals.received)} bad />
           <Stat label="Mails sent" icon={Send} value={d.totals.sent} spark={d.days.map((x) => x.sent)} />
           <Stat label="People emailed" icon={AtSign} value={d.totals.peopleEmailed} />
+        </div>
+        <div className="grid gap-6 lg:grid-cols-2">
+          {d.days.some((x) => x.received || x.sent) && (
+            <div>
+              <h3 className="mb-1 text-sm font-medium">Mail per day</h3>
+              <StackedBars
+                label="Mails received and sent per day"
+                xKey="day"
+                formatX={(x) => dayLabel(x).replace(/^\w+, /, "")}
+                data={d.days.map((x) => ({ day: x.day, received: x.received, sent: x.sent }))}
+                series={[
+                  { key: "received", name: "Received" },
+                  { key: "sent", name: "Sent" },
+                ]}
+              />
+            </div>
+          )}
+          <ReplySpeedChart mails={d.mails} lateHours={d.replyLateHours} />
         </div>
         <div>
           <h3 className="mb-1 text-sm font-medium">What they did with each mail</h3>
