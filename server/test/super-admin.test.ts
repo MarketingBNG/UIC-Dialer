@@ -67,4 +67,18 @@ describe("super admin and department admins", () => {
     await patch(sh, other.id, { role: "MANAGER" });
     expect((await t.db.user.findUniqueOrThrow({ where: { id: other.id } })).superAdmin).toBe(false);
   });
+  it("plain admins can't sign a super admin out (dashboard sign-ins, phones) or change their SIM numbers", async () => {
+    const sup = await mk("ADMIN", { superAdmin: true });
+    const admin = await mk("ADMIN");
+    const ah = await t.sessionFor(admin.email);
+    const ws = await t.db.webSession.create({ data: { userId: sup.id, kind: "browser" } });
+    expect((await t.app.inject({ method: "POST", url: `/api/web-sessions/${ws.id}/revoke`, headers: ah })).statusCode).toBe(403);
+    expect((await t.db.webSession.findUniqueOrThrow({ where: { id: ws.id } })).revokedAt).toBeNull();
+    const dev = await t.db.device.create({ data: { userId: sup.id, installId: `inst-${Date.now()}` } });
+    expect((await t.app.inject({ method: "POST", url: `/api/devices/${dev.id}/revoke`, headers: ah })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: "PUT", url: `/api/devices/${dev.id}/sims`, headers: ah, payload: { simKey: "a", number: null } })).statusCode).toBe(403);
+    // Another super admin may.
+    const sh = await t.sessionFor((await mk("ADMIN", { superAdmin: true })).email);
+    expect((await t.app.inject({ method: "POST", url: `/api/web-sessions/${ws.id}/revoke`, headers: sh })).statusCode).toBe(204);
+  });
 });

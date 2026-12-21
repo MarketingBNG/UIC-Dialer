@@ -574,11 +574,23 @@ async function pushCalls(deps: Deps, client: SalesOsClient, reps: RepMatch[], no
   const where: Prisma.CallWhereInput[] = [];
   if (leadByPhone.size > 0) where.push({ OR: [...leadByPhone].map(([phoneE164, l]) => ({ phoneE164, startedAt: { gte: l.since } })) });
   if (repEmails.length > 0) {
-    where.push({
-      phoneE164: { not: null, ...(leadByPhone.size > 0 ? { notIn: [...leadByPhone.keys()] } : {}) },
-      startedAt: { gte: windowStart },
-      user: { email: { in: repEmails, mode: "insensitive" } },
-    });
+    // Raw, so the lead numbers go as one array parameter: a NOT IN list of every lead number (90 days) would hit
+    // Postgres's bind-parameter limit and stop every push pass once there are ~10k of them.
+    const lower = repEmails.map((e) => e.toLowerCase());
+    const leadPhones = [...leadByPhone.keys()];
+    const unmatched = await deps.db.$queryRaw<{ id: string }[]>`
+      SELECT c."id" FROM "calls" c
+      JOIN "users" u ON u."id" = c."user_id"
+      LEFT JOIN "sales_os_call_pushes" p ON p."call_id" = c."id"
+      WHERE lower(u."email") = ANY(${lower}::text[])
+        AND c."started_at" >= ${windowStart}
+        AND c."phone_e164" IS NOT NULL
+        AND NOT (c."phone_e164" = ANY(${leadPhones}::text[]))
+        AND (c."direction" = 'OUTGOING' OR (c."direction" = 'INCOMING' AND c."duration_s" > 0))
+        AND (p."call_id" IS NULL OR (p."status" = 'ERROR' AND p."attempts" < ${PUSH_MAX_ATTEMPTS} AND p."next_attempt_at" <= ${now}))
+      ORDER BY c."started_at" ASC
+      LIMIT ${PUSHES_PER_PASS}`;
+    if (unmatched.length) where.push({ id: { in: unmatched.map((r) => r.id) } });
   }
   if (where.length === 0) return out;
   const calls = await deps.db.call.findMany({

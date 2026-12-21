@@ -661,8 +661,14 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   /** Admin sets or corrects the number of a SIM; the rep can't change it after this. null clears it. */
+  // A super admin's phones and sign-ins: only another super admin may change or sign them out.
+  const guardSuper = async (req: FastifyRequest, owner: { superAdmin: boolean } | null | undefined) => {
+    if (owner?.superAdmin && !currentUser(req).superAdmin) throw new HttpError(403, "Only a super admin can change a super admin");
+  };
+
   app.put("/api/devices/:id/sims", admins, async (req, reply) => {
     const id = idParam(req);
+    await guardSuper(req, (await deps.db.device.findUnique({ where: { id }, select: { user: { select: { superAdmin: true } } } }))?.user);
     const body = z.object({ simKey: z.string().min(1).max(100), number: z.string().max(40).nullable() }).parse(req.body);
     if (!(await deps.db.deviceSim.findUnique({ where: { deviceId_simKey: { deviceId: id, simKey: body.simKey } } }))) {
       throw new HttpError(404, "SIM not found");
@@ -676,6 +682,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
 
   app.post("/api/devices/:id/revoke", admins, async (req, reply) => {
     const id = idParam(req);
+    await guardSuper(req, (await deps.db.device.findUnique({ where: { id }, select: { user: { select: { superAdmin: true } } } }))?.user);
     if (!(await deps.tokens.revokeDevice(id))) throw new HttpError(404, "Device not found");
     await audit(req, "DEVICE_REVOKE", undefined, { deviceId: id });
     return reply.code(204).send();
@@ -701,6 +708,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
 
   app.post("/api/web-sessions/:id/revoke", admins, async (req, reply) => {
     const id = idParam(req);
+    await guardSuper(req, (await deps.db.webSession.findUnique({ where: { id }, select: { user: { select: { superAdmin: true } } } }))?.user);
     const { count } = await deps.db.webSession.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: new Date() } });
     if (!count) throw new HttpError(404, "Sign-in not found");
     await audit(req, "DEVICE_REVOKE", undefined, { webSessionId: id });

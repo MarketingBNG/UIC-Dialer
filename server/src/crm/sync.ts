@@ -983,6 +983,7 @@ export class CrmSync {
    */
   async followUpTick(limit = CRM_FOLLOW_UPS_PER_TICK): Promise<number> {
     if (this.cur.syncFollowUps === false) return 0;
+    await this.releaseConnected();
     const now = this.now();
     const rows = await this.db.$queryRaw<{ id: string }[]>`
       UPDATE "contacts" SET "crm_locked_until" = ${new Date(now.getTime() + CRM_LEASE_MS)}
@@ -1025,7 +1026,14 @@ export class CrmSync {
     const w = fw.w;
     // The Note (changes saved with the shared token) goes on the lead's own record, when the dialer knows it.
     const noteOn = async (r: { module: string; id: string } | null) => {
-      if (r) await this.noteShared(fw, r.module, r.id);
+      if (!fw.viaShared.length) return;
+      // Not linked here yet (lead status sync off, say): find the lead by its number for the Note.
+      let on = r;
+      if (!on) {
+        const m = await matchLeadFirst(this.client, c.phoneE164).catch(() => null);
+        on = m ? { module: m.module, id: m.record.id } : null;
+      }
+      if (on) await this.noteShared(fw, on.module, on.id);
     };
     const known = c.crmRecordModule && c.crmRecordId ? { module: c.crmRecordModule, id: c.crmRecordId } : null;
     try {
@@ -1084,8 +1092,26 @@ export class CrmSync {
     }
   }
 
+  /**
+   * Held lead changes (see ownerWriter) whose owner now has a working Zoho sign-in go on this pass: covers a lead moved
+   * to a rep who was already connected, and a rep connecting while their lead was being held (else up to an hour late,
+   * and a held follow-up never). Cheap: two indexed updates, nothing when nothing is held.
+   */
+  private async releaseConnected() {
+    if (!this.o.reps || this.cur.useRepZoho === false) return;
+    await this.db.$executeRaw`
+      UPDATE "contacts" SET "crm_next_attempt_at" = NULL
+      WHERE "crm_status" = ${WAITING_ZOHO} AND "crm_next_attempt_at" IS NOT NULL
+        AND "owner_id" IN (SELECT "user_id" FROM "zoho_connections" WHERE "failed_at" IS NULL)`;
+    await this.db.$executeRaw`
+      UPDATE "contacts" SET "crm_follow_up_at" = NULL, "crm_follow_up_error" = NULL
+      WHERE "crm_follow_up_error" LIKE ${WAITING_NOTE + "%"}
+        AND "owner_id" IN (SELECT "user_id" FROM "zoho_connections" WHERE "failed_at" IS NULL)`;
+  }
+
   async contactTick(): Promise<number> {
     await this.refresh();
+    await this.releaseConnected();
     const ids = await this.claimContacts();
     for (let i = 0; i < ids.length; i++) {
       try {
@@ -1207,6 +1233,9 @@ export class CrmSync {
       if (remove.length) await w.request("POST", `${module}/${id}/actions/remove_tags`, tagBody(remove));
       await this.noteShared(ow, module, id);
     } catch (err) {
+      // A change already saved with the shared token keeps its Note even when a later step failed (the retry may then
+      // save the rest as the rep, and the shared name would stay unexplained).
+      if (ow.viaShared.length && !isNotFound(err)) await this.noteShared(ow, module, id).catch(() => {});
       // The linked record was deleted or converted in Zoho: forget it so the retry matches by phone again.
       if (isNotFound(err)) {
         await this.db.contact.update({ where: { id: c.id }, data: { crmRecordModule: null, crmRecordId: null, crmSyncedTags: [] } });

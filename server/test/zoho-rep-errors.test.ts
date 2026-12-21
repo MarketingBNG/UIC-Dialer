@@ -150,4 +150,29 @@ describe("rep Zoho token errors", () => {
     expect(z.writes.length).toBeGreaterThan(0);
     expect(z.writes.every((w) => w === "rep-tok")).toBe(true);
   });
+  it("a held follow-up goes to Zoho as the owner once the lead's owner has a working sign-in (e.g. moved to a connected rep)", async () => {
+    const z = fakeZoho(() => null);
+    const reps = { clientFor: async () => z.client("rep-rt"), markUsed: async () => {}, markFailed: async () => {} } as unknown as RepZoho;
+    const sync = new CrmSync(t.db, z.client("shared-rt"), { publicUrl: "https://rec.example.com", summarizeEnabled: false, createUnknownLeads: false, reps });
+    const next = new Date(Date.now() + 2 * 86_400_000);
+    const lead = await t.db.contact.create({
+      data: {
+        phoneE164: `+9196${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`, ownerId: userId, crmRecordModule: "Leads", crmRecordId: "lf1",
+        nextFollowUpAt: next, crmFollowUpAt: next, crmFollowUpError: "Waiting for Someone to connect Zoho",
+      },
+    });
+    // Not connected yet: stays held.
+    await sync.followUpTick(500);
+    expect((await t.db.contact.findUniqueOrThrow({ where: { id: lead.id } })).crmFollowUpCallId).toBeNull();
+    await t.db.zohoConnection.upsert({
+      where: { userId },
+      create: { userId, zohoUserId: "zu1", zohoEmail: "rep@zoho.test", refreshTokenEnc: "x", accountsUrl: "https://accounts.zoho.in", apiUrl: "https://www.zohoapis.in" },
+      update: { failedAt: null },
+    });
+    await sync.followUpTick(500);
+    const after = await t.db.contact.findUniqueOrThrow({ where: { id: lead.id } });
+    expect(after.crmFollowUpError).toBeNull();
+    expect(after.crmFollowUpCallId).not.toBeNull();
+    expect(z.writes.every((w) => w === "rep-tok")).toBe(true);
+  });
 });
