@@ -563,27 +563,38 @@ async function pushCalls(deps: Deps, client: SalesOsClient, reps: RepMatch[], no
       leadByPhone.set(e.contact.phoneE164, { leadId: e.externalId, since: e.createdAt > windowStart ? e.createdAt : windowStart });
     }
   }
-  if (leadByPhone.size === 0) return out;
+  const repByEmail = new Map(reps.filter((r) => r.email).map((r) => [r.email!.toLowerCase(), r.key]));
+  // Also the calls of Sales OS's own reps to numbers the dialer has no Sales OS lead for (their leads weren't added
+  // here, e.g. Settings > Sales OS "Add leads" off): sent without a lead id so Sales OS matches the number itself.
+  // Without this Sales OS never heard of those calls and moved the leads on as "did not call in time" (21 Dec 2026).
+  // A number Sales OS doesn't know answers 404: marked NO_LEAD and never sent again.
+  const repEmails = [...repByEmail.keys()];
+  const due = { OR: [{ salesOsPush: null }, { salesOsPush: { status: "ERROR", attempts: { lt: PUSH_MAX_ATTEMPTS }, nextAttemptAt: { lte: now } } }] };
+  const answeredOrOut = { OR: [{ direction: "OUTGOING" as const }, { direction: "INCOMING" as const, durationS: { gt: 0 } }] };
+  const where: Prisma.CallWhereInput[] = [];
+  if (leadByPhone.size > 0) where.push({ OR: [...leadByPhone].map(([phoneE164, l]) => ({ phoneE164, startedAt: { gte: l.since } })) });
+  if (repEmails.length > 0) {
+    where.push({
+      phoneE164: { not: null, ...(leadByPhone.size > 0 ? { notIn: [...leadByPhone.keys()] } : {}) },
+      startedAt: { gte: windowStart },
+      user: { email: { in: repEmails, mode: "insensitive" } },
+    });
+  }
+  if (where.length === 0) return out;
   const calls = await deps.db.call.findMany({
-    where: {
-      OR: [...leadByPhone].map(([phoneE164, l]) => ({ phoneE164, startedAt: { gte: l.since } })),
-      AND: [
-        { OR: [{ direction: "OUTGOING" }, { direction: "INCOMING", durationS: { gt: 0 } }] },
-        { OR: [{ salesOsPush: null }, { salesOsPush: { status: "ERROR", attempts: { lt: PUSH_MAX_ATTEMPTS }, nextAttemptAt: { lte: now } } }] },
-      ],
-    },
+    where: { OR: where, AND: [answeredOrOut, due] },
     orderBy: { startedAt: "asc" },
     take: PUSHES_PER_PASS,
     select: { id: true, phoneE164: true, startedAt: true, durationS: true, user: { select: { email: true } }, salesOsPush: { select: { attempts: true } } },
   });
-  const repByEmail = new Map(reps.filter((r) => r.email).map((r) => [r.email!.toLowerCase(), r.key]));
   for (const c of calls) {
     const rep = repByEmail.get(c.user.email.toLowerCase());
     const attempts = (c.salesOsPush?.attempts ?? 0) + 1;
+    const known = leadByPhone.get(c.phoneE164!);
     try {
       const leadId = await client.pushCall({
         callId: c.id,
-        leadId: leadByPhone.get(c.phoneE164!)!.leadId,
+        ...(known ? { leadId: known.leadId } : {}),
         phone: c.phoneE164!,
         startedAt: c.startedAt.toISOString(),
         ...(c.durationS != null ? { durationSec: c.durationS } : {}),

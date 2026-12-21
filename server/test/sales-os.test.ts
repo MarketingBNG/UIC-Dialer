@@ -36,6 +36,8 @@ class FakeSalesOs {
   leadCalls = 0;
   broken = new Set<string>();
   pushed: DialerCallPush[] = [];
+  /** Sales OS's own lead for a phone: what it matches a call sent without a lead id to. */
+  phoneLeads = new Map<string, string>();
   outcomes: { leadId: string; outcome: string; callbackAt?: string; callId?: string }[] = [];
   /** People (emails, lower case) over their own Sales OS limit: every call acting for them gets 429. */
   limited = new Set<string>();
@@ -79,7 +81,7 @@ class FakeSalesOs {
       },
       pushCall: async (c: DialerCallPush) => {
         this.pushed.push(c);
-        return c.leadId ?? null;
+        return c.leadId ?? this.phoneLeads.get(c.phone) ?? null;
       },
       setOutcome: async (leadId: string, outcome: string, actAs: string, callbackAt?: string, callId?: string) => {
         this.actAs.push(actAs);
@@ -1080,6 +1082,37 @@ describe("Sales OS leads switched off", () => {
       await saveSalesOsSettings(t.db, { ...base, importOnlyFor: [tester.id] });
       expect(await names(other.id)).not.toContain("Real Lead");
       expect(await names(tester.id)).toContain("Test Lead");
+    } finally {
+      await saveSalesOsSettings(t.db, defaultsSalesOs());
+    }
+  });
+});
+
+describe("Sales OS calls when leads aren't added here", () => {
+  it("a Sales OS rep's call to a number with no lead here still goes to Sales OS (no lead id) for it to match; unknown numbers aren't sent again; non-reps' calls stay here", async () => {
+    const [rep, outsider] = await Promise.all([
+      t.db.user.create({ data: { email: uniqueEmail("sosnolead"), name: "Rep" } }),
+      t.db.user.create({ data: { email: uniqueEmail("sosnotrep"), name: "Not a rep" } }),
+    ]);
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "nl", name: "Rep", email: rep.email }];
+    const [known, unknown] = [`+91${randomMobile()}`, `+91${randomMobile()}`];
+    const leadId = `zl_${randomUUID().slice(0, 8)}`;
+    fake.phoneLeads.set(known, leadId);
+    const mk = (userId: string, phoneE164: string) =>
+      t.db.call.create({ data: { userId, phoneE164, direction: "OUTGOING", startedAt: new Date(), durationS: 30, originalSha256: randomUUID() } });
+    const [c1, c2, c3] = [await mk(rep.id, known), await mk(rep.id, unknown), await mk(outsider.id, known)];
+    // Leads are not added for anyone (the live setting on 21 Dec 2026).
+    await saveSalesOsSettings(t.db, { ...defaultsSalesOs(), enabled: true, baseUrl: "https://sales.example.com", apiKey: "sos_live_abcdefghij1234", importLeads: false });
+    try {
+      const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+      await loop.runOnce();
+      expect(fake.pushed.find((p) => p.callId === c1.id)).toEqual({ callId: c1.id, phone: known, startedAt: c1.startedAt.toISOString(), durationSec: 30, rep: "nl" });
+      expect(await t.db.salesOsCallPush.findUnique({ where: { callId: c1.id } })).toMatchObject({ status: "SENT", salesOsLeadId: leadId });
+      expect(await t.db.salesOsCallPush.findUnique({ where: { callId: c2.id } })).toMatchObject({ status: "NO_LEAD" });
+      expect(fake.pushed.some((p) => p.callId === c3.id)).toBe(false);
+      await loop.runOnce();
+      expect(fake.pushed.filter((p) => p.callId === c1.id || p.callId === c2.id)).toHaveLength(2);
     } finally {
       await saveSalesOsSettings(t.db, defaultsSalesOs());
     }
