@@ -8,6 +8,8 @@ import { setupTestApp, sha256, uniqueEmail } from "./helpers.js";
 /** Fake Zoho: searches find a Contact, writes succeed; `fail` decides per token whether a request errors. */
 function fakeZoho(fail: (token: string, method: string) => Response | null) {
   const writes: string[] = [];
+  /** Every write: who sent it, where, and what (for checking the shared-token Note). */
+  const log: { token: string; path: string; body: string }[] = [];
   const fetch = (async (input: string | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     if (url.pathname === "/oauth/v2/token") {
@@ -24,13 +26,14 @@ function fakeZoho(fail: (token: string, method: string) => Response | null) {
     if (path.endsWith("/search")) return new Response(null, { status: 204 });
     if (method !== "GET") {
       writes.push(token);
+      log.push({ token, path, body: String(init?.body ?? "") });
       return Response.json({ data: [{ code: "SUCCESS", status: "success", message: "ok", details: { id: `z${writes.length}` } }] });
     }
     return new Response("{}", { status: 404 });
   }) as typeof globalThis.fetch;
   const client = (rt: string) =>
     new ZohoClient({ clientId: "cid", clientSecret: "sec", refreshToken: rt, accountsUrl: "https://accounts.zoho.in", apiUrl: "https://www.zohoapis.in", fetch, sleep: async () => {} });
-  return { writes, client };
+  return { writes, log, client };
 }
 
 describe("rep Zoho token errors", () => {
@@ -89,14 +92,29 @@ describe("rep Zoho token errors", () => {
     expect(z.writes.every((w) => w === "rep-tok")).toBe(true);
   });
 
-  it("a lead change the owner's Zoho profile may not make is never sent as the shared user: that lead fails (retried later), their sign-in isn't marked failed", async () => {
+  it("a lead change the owner's Zoho profile may not make is saved with the shared token plus a Note on the lead saying why; their sign-in isn't marked failed", async () => {
     const { z, failed, sync } = setup((token, method) => (token === "rep-tok" && method !== "GET" ? Response.json({ code: "NO_PERMISSION", status: "error", message: "no" }, { status: 403 }) : null));
+    const lead = await mkLead();
+    const r = await sync.syncContact(lead.id);
+    expect([r.status, r.error ?? null]).toEqual(["SYNCED", null]);
+    expect(z.writes.length).toBeGreaterThan(0);
+    expect(z.writes.every((w) => w === "shared-tok")).toBe(true);
+    expect(failed).toEqual([]);
+    const note = z.log.find((l) => l.path === "Notes");
+    expect(note).toBeDefined();
+    expect(note!.body).toContain("Rep E's own Zoho profile is not allowed");
+    expect(note!.body).toContain("set Lead Status to Contacted");
+    expect(note!.body).toContain(lead.crmRecordId!);
+  });
+
+  it("a rate limit on the owner's own sign-in fails only that lead (retried later as them), nothing goes as the shared user", async () => {
+    const { z, sync } = setup((token, method) => (token === "rep-tok" && method !== "GET" ? Response.json({ code: "TOO_MANY_REQUESTS", status: "error", message: "slow" }, { status: 429 }) : null));
     const lead = await mkLead();
     expect((await sync.syncContact(lead.id)).status).toBe("ERROR");
     expect(z.writes).toEqual([]);
-    expect(failed).toEqual([]);
     expect((await t.db.contact.findUniqueOrThrow({ where: { id: lead.id } })).crmSyncError).toContain("Zoho as Rep E");
   });
+
 
   it("an owner who hasn't connected Zoho, or no owner: the change waits (nothing written as the shared user) and goes as them once they connect", async () => {
     const z = fakeZoho(() => null);

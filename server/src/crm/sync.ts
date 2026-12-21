@@ -73,7 +73,21 @@ export const LEAD_SOURCE = "UIC Dialer";
 export type CrmStatus = "SYNCED" | "NO_MATCH" | "ERROR" | typeof WAITING_ZOHO;
 /** A lead change that waits for someone (see ownerWriter): what for, shown as "Waiting for …". */
 type Hold = { hold: string };
-const isHold = (w: ZohoClient | Hold): w is Hold => "hold" in w && typeof (w as Hold).hold === "string";
+/** The owner's writer, its name, and what had to be saved with the shared token (for the Note). */
+type OwnerWriter = { w: ZohoClient; who: string; viaShared: string[] };
+const isHold = (w: OwnerWriter | Hold): w is Hold => "hold" in w;
+/** In words, for the Note: which change went through the shared token. */
+function sharedWhat(method: string, args: unknown[]): string {
+  const module = String(args[0] ?? "");
+  // create(module, record) · update(module, id, record) · request(method, path, body)
+  const raw = method === "create" ? args[1] : args[2];
+  const rec = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined;
+  if (method === "request") return String(args[1] ?? "").includes("remove_tags") ? "removed tags" : "added tags";
+  if (module === "Calls") return rec?.["Outgoing_Call_Status"] === "Cancelled" ? "cancelled the scheduled follow-up call" : "scheduled the follow-up call";
+  if (method === "create") return `created this ${module === "Leads" ? "lead" : "record"}`;
+  if (rec && "Lead_Status" in rec) return `set Lead Status to ${String(rec["Lead_Status"])}`;
+  return "updated this record";
+}
 class HoldError extends Error {}
 /** Held lead changes are looked at again this often (an owner assigned since, or connected on another server). */
 const WAIT_RECHECK_MS = 60 * 60_000;
@@ -452,21 +466,23 @@ export class CrmSync {
 
   /**
    * The writer for a lead's own changes (status, tags, a new Lead, its scheduled follow-up): the owner's own Zoho sign-in,
-   * so Zoho shows the rep. Never the shared token's user (21 Dec 2026: lead changes all showed Karan Narania, and the
-   * owner asked that his name never be used for them): no owner, or an owner who hasn't connected Zoho (or whose
-   * sign-in Zoho refused), gives a Hold, and the change waits until they connect (RepZoho.releaseWaiting). A write
-   * their sign-in can't make right now (profile not allowed, rate limit, Zoho busy) fails just this lead (retried
-   * later, as them), without pausing everyone's sync. Reps' own sign-ins switched off (Settings > Zoho CRM) or not set
-   * up at all: the shared client, as before.
+   * so Zoho shows the rep. No owner, or an owner who hasn't connected Zoho (or whose sign-in Zoho refused), gives a Hold:
+   * the change waits until they connect (RepZoho.releaseWaiting); the shared token's user (Karan Narania, 21 Dec 2026)
+   * is never used for that. Only when the owner's own Zoho profile may not make a change (NO_PERMISSION / 403) is it
+   * saved with the shared token, and noteShared() then adds a Note on the lead saying why that name shows. A rate limit
+   * or Zoho busy on their sign-in fails just this lead (retried later, as them). Reps' own sign-ins switched off
+   * (Settings > Zoho CRM) or not set up: the shared client, as before (no note: the admin chose that).
    */
-  private async ownerWriter(owner: { id: string; name: string | null; email: string } | null): Promise<ZohoClient | Hold> {
+  private async ownerWriter(owner: { id: string; name: string | null; email: string } | null): Promise<OwnerWriter | Hold> {
     const reps = this.o.reps;
-    if (!reps || this.cur.useRepZoho === false) return this.client;
+    if (!reps || this.cur.useRepZoho === false) return { w: this.client, who: "", viaShared: [] };
     if (!owner) return { hold: "a rep to own this lead (assign it), then their Zoho sign-in" };
     const who = owner.name || owner.email;
     const own = await reps.clientFor(owner.id).catch(() => null);
     if (!own) return { hold: `${who} to connect Zoho` };
-    return new Proxy(own, {
+    const shared = this.client;
+    const viaShared: string[] = [];
+    const w = new Proxy(own, {
       get(target, prop, recv) {
         const v = Reflect.get(target, prop, recv);
         if (typeof v !== "function") return v;
@@ -482,13 +498,37 @@ export class CrmSync {
               await reps.markFailed(owner.id, err instanceof Error ? err.message : String(err));
               throw new HoldError(`${who} to connect Zoho again`);
             }
+            if (kind === "permission") {
+              const r = await (Reflect.get(shared, prop) as (...a: unknown[]) => unknown).apply(shared, args);
+              viaShared.push(sharedWhat(String(prop), args));
+              return r;
+            }
             // Only this lead fails (a plain error: not a global one that would pause everyone).
-            if (kind || busy) throw new Error(`Zoho as ${who}: ${err instanceof Error ? err.message : String(err)}`);
+            if (busy) throw new Error(`Zoho as ${who}: ${err instanceof Error ? err.message : String(err)}`);
             throw err;
           }
         };
       },
     });
+    return { w, who, viaShared };
+  }
+
+  /** A Note on the lead for changes saved with the shared token (see ownerWriter): why that name shows instead of the rep. */
+  private async noteShared(ow: OwnerWriter, module: string, id: string) {
+    if (!ow.viaShared.length) return;
+    const what = [...new Set(ow.viaShared)].join(", ");
+    try {
+      await this.client.create("Notes", {
+        Note_Title: "UIC Dialer: why this change shows the shared Zoho user",
+        Note_Content:
+          `UIC Dialer made this change for ${ow.who} (${what}). ${ow.who}'s own Zoho profile is not allowed to make it, ` +
+          `so it was saved through UIC's shared Zoho connection, which is why that user's name shows on it. ` +
+          `To have it saved under ${ow.who}'s name, give their Zoho profile permission to edit this record.`,
+        Parent_Id: { module: { api_name: module }, id },
+      });
+    } catch (e) {
+      if (isGlobalError(e)) throw e; // the note is extra: anything else doesn't undo the change
+    }
   }
 
   /**
@@ -977,12 +1017,17 @@ export class CrmSync {
       this.db.contact.update({ where: { id: c.id }, data: { crmFollowUpAt: next, crmFollowUpError: null, ...data } });
     // The scheduled call is written as the lead's owner too (their own Zoho sign-in), like their logged calls; nobody to
     // write as: noted and left until they connect (RepZoho.releaseWaiting) or the follow-up changes.
-    const ow = await this.ownerWriter(c.owner);
-    if (isHold(ow)) {
-      await mark({ crmFollowUpError: `${WAITING_NOTE}${ow.hold}` });
+    const fw = await this.ownerWriter(c.owner);
+    if (isHold(fw)) {
+      await mark({ crmFollowUpError: `${WAITING_NOTE}${fw.hold}` });
       return;
     }
-    const w = ow;
+    const w = fw.w;
+    // The Note (changes saved with the shared token) goes on the lead's own record, when the dialer knows it.
+    const noteOn = async (r: { module: string; id: string } | null) => {
+      if (r) await this.noteShared(fw, r.module, r.id);
+    };
+    const known = c.crmRecordModule && c.crmRecordId ? { module: c.crmRecordModule, id: c.crmRecordId } : null;
     try {
       if (!next) {
         // Cleared (done, or the outcome needs no follow-up): the Zoho one stops being a pending callback.
@@ -991,6 +1036,7 @@ export class CrmSync {
             if (isGlobalError(e) || e instanceof HoldError) throw e; // refused (picklist) or gone: nothing more to do
           });
         }
+        await noteOn(known);
         await mark({ crmFollowUpCallId: null });
         return;
       }
@@ -998,6 +1044,7 @@ export class CrmSync {
       if (c.crmFollowUpCallId) {
         try {
           await w.update("Calls", c.crmFollowUpCallId, when);
+          await noteOn(known);
           await mark({});
           return;
         } catch (e) {
@@ -1028,6 +1075,7 @@ export class CrmSync {
         ...(owner ? { Owner: { id: owner } } : {}),
         ...(rec.module === "Contacts" ? { Who_Id: { id: rec.id } } : { What_Id: { id: rec.id }, $se_module: rec.module }),
       });
+      await noteOn(rec);
       await mark({ crmFollowUpCallId: id });
     } catch (e) {
       if (isGlobalError(e)) throw e;
@@ -1118,8 +1166,9 @@ export class CrmSync {
     let id = module ? c.crmRecordId : null;
     let created = false;
     // Writes as the lead's owner (their own Zoho sign-in); searches stay on the shared client. Nobody to write as: wait.
-    const w = await this.ownerWriter(c.owner);
-    if (isHold(w)) return this.holdContact(c.id, w.hold);
+    const ow = await this.ownerWriter(c.owner);
+    if (isHold(ow)) return this.holdContact(c.id, ow.hold);
+    const w = ow.w;
     if (!id) {
       const m = await matchLeadFirst(this.client, c.phoneE164);
       if (m) {
@@ -1156,6 +1205,7 @@ export class CrmSync {
       const remove = [...synced].filter((t) => !c.tags.includes(t) && allowed.has(t));
       if (add.length) await w.request("POST", `${module}/${id}/actions/add_tags`, tagBody(add));
       if (remove.length) await w.request("POST", `${module}/${id}/actions/remove_tags`, tagBody(remove));
+      await this.noteShared(ow, module, id);
     } catch (err) {
       // The linked record was deleted or converted in Zoho: forget it so the retry matches by phone again.
       if (isNotFound(err)) {
