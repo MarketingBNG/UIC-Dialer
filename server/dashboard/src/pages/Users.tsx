@@ -18,7 +18,6 @@ import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { BlockedEmails } from "../components/BlockedEmails";
 
-const ROLES: Role[] = ["AGENT", "MANAGER", "ADMIN"];
 const roleLabel = (r: Role) => r.charAt(0) + r.slice(1).toLowerCase();
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -127,13 +126,17 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [team, setTeam] = useState("");
-  const [role, setRole] = useState<Role>("AGENT");
+  const [level, setLevel] = useState<Level>("AGENT");
+  const role: Role = level === "HEAD" ? "MANAGER" : level;
   const add = useMutation({
-    mutationFn: () =>
-      api<User>("/api/users", {
+    mutationFn: async () => {
+      const u = await api<User>("/api/users", {
         method: "POST",
         body: { email: email.trim(), role, ...(name.trim() ? { name: name.trim() } : {}), ...(team.trim() ? { team: team.trim() } : {}) },
-      }),
+      });
+      // A Head is a manager flagged head of their department: set with the edit call (it replaces any current Head).
+      return level === "HEAD" ? api<User>(`/api/users/${u.id}`, { method: "PATCH", body: { isHead: true } }) : u;
+    },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["users"] });
       close();
@@ -143,11 +146,11 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
     setEmail("");
     setName("");
     setTeam("");
-    setRole("AGENT");
+    setLevel("AGENT");
     add.reset();
     onClose();
   };
-  const valid = EMAIL_RE.test(email.trim());
+  const valid = EMAIL_RE.test(email.trim()) && !(level === "HEAD" && !team.trim());
   return (
     <Dialog open={open} onOpenChange={(o) => !o && !add.isPending && close()}>
       <DialogContent>
@@ -181,7 +184,8 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
           </Label>
           <Input id="nu-team" maxLength={100} value={team} onChange={(e) => setTeam(e.target.value)} />
         </div>
-        <RolePicker value={role} onChange={setRole} />
+        <LevelPicker value={level} onChange={setLevel} />
+        {level === "HEAD" && !team.trim() && <Hint>A Head needs a team: type the department above.</Hint>}
         <FormError error={add.error} />
       </form>
         <DialogFooter>
@@ -216,22 +220,6 @@ function LevelPicker({ value, onChange, disabled }: { value: Level; onChange: (r
       <Hint id="level-picker-hint">
         Agents see their own calls. Managers see their team's calls. A Head sees their whole department (one per department; needs a team). Admins see everything and manage settings.
       </Hint>
-    </div>
-  );
-}
-
-function RolePicker({ value, onChange, disabled }: { value: Role; onChange: (r: Role) => void; disabled?: boolean }) {
-  return (
-    <div>
-      <Label htmlFor="role-picker">Role</Label>
-      <NativeSelect id="role-picker" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value as Role)} aria-describedby="role-picker-hint">
-        {ROLES.map((r) => (
-          <option key={r} value={r}>
-            {roleLabel(r)}
-          </option>
-        ))}
-      </NativeSelect>
-      <Hint id="role-picker-hint">Agents see their own calls. Managers see their team's calls. Admins see everything and manage settings.</Hint>
     </div>
   );
 }
