@@ -77,4 +77,23 @@ describe("rep Zoho token errors", () => {
     expect(z.writes.every((w) => w === "shared-tok")).toBe(true);
     expect(failed).toEqual([]);
   });
+  const mkLead = () =>
+    t.db.contact.create({
+      data: { phoneE164: `+9198${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`, ownerId: userId, leadStatus: "Contacted", tags: ["hot"], crmRecordModule: "Leads", crmRecordId: `l${randomUUID().slice(0, 6)}` },
+    });
+
+  it("a lead's status and tags go to Zoho as its owner (their own sign-in), not the shared user", async () => {
+    const { z, sync } = setup(() => null);
+    expect((await sync.syncContact((await mkLead()).id)).status).toBe("SYNCED");
+    expect(z.writes.length).toBeGreaterThan(0);
+    expect(z.writes.every((w) => w === "rep-tok")).toBe(true);
+  });
+
+  it("a lead change the owner's Zoho profile may not make goes with the shared token; their sign-in isn't marked failed", async () => {
+    const { z, failed, sync } = setup((token, method) => (token === "rep-tok" && method !== "GET" ? Response.json({ code: "NO_PERMISSION", status: "error", message: "no" }, { status: 403 }) : null));
+    expect((await sync.syncContact((await mkLead()).id)).status).toBe("SYNCED");
+    expect(z.writes.length).toBeGreaterThan(0);
+    expect(z.writes.every((w) => w === "shared-tok")).toBe(true);
+    expect(failed).toEqual([]);
+  });
 });

@@ -445,6 +445,41 @@ export class CrmSync {
   }
 
   /**
+   * The writer for a lead's own changes (status, tags, a new Lead, its scheduled follow-up): the owner's own Zoho sign-in,
+   * so Zoho shows the rep, not the user of the shared token (21 Dec 2026: lead changes all showed Karan Narania). Each
+   * write that the rep's token can't do (refused sign-in, profile not allowed, rate limit / Zoho busy) is sent again
+   * with the shared token at once, so nothing is held back. Off (Settings > Zoho "reps' own sign-in"), or no owner /
+   * not connected: the shared client.
+   */
+  private async ownerWriter(userId: string | null | undefined): Promise<ZohoClient> {
+    const reps = this.o.reps;
+    if (!reps || !userId || this.cur.useRepZoho === false) return this.client;
+    const own = await reps.clientFor(userId).catch(() => null);
+    if (!own) return this.client;
+    const shared = this.client;
+    return new Proxy(own, {
+      get(target, prop, recv) {
+        const v = Reflect.get(target, prop, recv);
+        if (typeof v !== "function") return v;
+        return async (...args: unknown[]) => {
+          try {
+            const r = await v.apply(target, args);
+            await reps.markUsed(userId).catch(() => {});
+            return r;
+          } catch (err) {
+            const kind = repTokenError(err);
+            const busy = err instanceof ZohoError && (err.status === 429 || err.status >= 500);
+            if (!kind && !busy) throw err;
+            if (kind === "auth") await reps.markFailed(userId, err instanceof Error ? err.message : String(err));
+            const fn = Reflect.get(shared, prop) as (...a: unknown[]) => unknown;
+            return fn.apply(shared, args);
+          }
+        };
+      },
+    });
+  }
+
+  /**
    * The rep's own Zoho sign-in writes their call (Created By = the rep). If Zoho refuses their token, it is marked failed
    * (they connect again) and the call goes with the shared token; a record their Zoho profile may not write also goes
    * with the shared token, this time only.
@@ -926,13 +961,15 @@ export class CrmSync {
     const c = await this.db.contact.findUnique({ where: { id: contactId }, include: { owner: { select: { email: true } } } });
     if (!c) return;
     const next = c.nextFollowUpAt;
+    // The scheduled call is written as the lead's owner too (their own Zoho sign-in), like their logged calls.
+    const w = await this.ownerWriter(c.ownerId);
     const mark = (data: { crmFollowUpCallId?: string | null; crmFollowUpError?: string | null }) =>
       this.db.contact.update({ where: { id: c.id }, data: { crmFollowUpAt: next, crmFollowUpError: null, ...data } });
     try {
       if (!next) {
         // Cleared (done, or the outcome needs no follow-up): the Zoho one stops being a pending callback.
         if (c.crmFollowUpCallId) {
-          await this.client.update("Calls", c.crmFollowUpCallId, { Outgoing_Call_Status: "Cancelled" }).catch((e: unknown) => {
+          await w.update("Calls", c.crmFollowUpCallId, { Outgoing_Call_Status: "Cancelled" }).catch((e: unknown) => {
             if (isGlobalError(e)) throw e; // refused (picklist) or gone: nothing more to do
           });
         }
@@ -942,7 +979,7 @@ export class CrmSync {
       const when = { Call_Start_Time: zohoDateTime(next), Outgoing_Call_Status: "Scheduled" };
       if (c.crmFollowUpCallId) {
         try {
-          await this.client.update("Calls", c.crmFollowUpCallId, when);
+          await w.update("Calls", c.crmFollowUpCallId, when);
           await mark({});
           return;
         } catch (e) {
@@ -964,7 +1001,7 @@ export class CrmSync {
       }
       const owner = c.owner ? await this.ownerId(c.owner.email) : undefined;
       const name = c.name?.trim() || c.phoneE164;
-      const id = await this.client.create("Calls", {
+      const id = await w.create("Calls", {
         Subject: `Call scheduled with ${name}`.slice(0, 255),
         Call_Type: "Outbound",
         ...when,
@@ -1051,6 +1088,8 @@ export class CrmSync {
     let module = c.crmRecordModule as ZohoModule | null;
     let id = module ? c.crmRecordId : null;
     let created = false;
+    // Writes as the lead's owner (their own Zoho sign-in); searches stay on the shared client.
+    const w = await this.ownerWriter(c.ownerId);
     if (!id) {
       const m = await matchLeadFirst(this.client, c.phoneE164);
       if (m) {
@@ -1059,7 +1098,7 @@ export class CrmSync {
       } else if (this.cur.createUnknownLeads) {
         module = "Leads";
         const owner = c.owner ? await this.ownerId(c.owner.email) : undefined;
-        id = await this.client.create("Leads", {
+        id = await w.create("Leads", {
           Last_Name: c.name?.trim() || c.phoneE164,
           Phone: c.phoneE164,
           Lead_Source: LEAD_SOURCE,
@@ -1080,13 +1119,13 @@ export class CrmSync {
 
     try {
       // Only a status UIC knows: null means "not set here", and sending it would wipe the status Zoho has.
-      if (module === "Leads" && !created && c.leadStatus) await this.client.update("Leads", id, { Lead_Status: c.leadStatus });
+      if (module === "Leads" && !created && c.leadStatus) await w.update("Leads", id, { Lead_Status: c.leadStatus });
       const synced = new Set(created ? [] : c.crmSyncedTags);
       const add = c.tags.filter((t) => !synced.has(t));
       const allowed = new Set((await getLeadSettings(this.db)).allowedTags);
       const remove = [...synced].filter((t) => !c.tags.includes(t) && allowed.has(t));
-      if (add.length) await this.client.request("POST", `${module}/${id}/actions/add_tags`, tagBody(add));
-      if (remove.length) await this.client.request("POST", `${module}/${id}/actions/remove_tags`, tagBody(remove));
+      if (add.length) await w.request("POST", `${module}/${id}/actions/add_tags`, tagBody(add));
+      if (remove.length) await w.request("POST", `${module}/${id}/actions/remove_tags`, tagBody(remove));
     } catch (err) {
       // The linked record was deleted or converted in Zoho: forget it so the retry matches by phone again.
       if (isNotFound(err)) {
