@@ -130,10 +130,8 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
    * the new leads given to the rep in the period with how long until their first call / message (none yet = still
    * untouched), flagged once over Settings' leadUntouchedMin.
    */
-  app.get("/api/performance/:userId/delays", page, async (req) => {
-    const repId = z.uuid().parse((req.params as { userId: string }).userId);
-    await assertViewable(currentUser(req), repId);
-    const { from, to } = perfRange(RangeQuery.parse(req.query));
+  const delaysOf = async (repId: string, q: z.infer<typeof RangeQuery>) => {
+    const { from, to } = perfRange(q);
     const now = new Date();
     const { leadUntouchedMin } = await getPerfSettings(deps.db);
     const [contacts, tasks, leads] = await Promise.all([
@@ -179,6 +177,11 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
       return { id: l.id, name: l.name, phone: l.phone, source: l.source, at: l.start, touchedAt: l.touched, responseMin, untouched: !l.touched, late: waitedMin > leadUntouchedMin };
     });
     return { leadUntouchedMin, followUps, newLeads };
+  };
+  app.get("/api/performance/:userId/delays", page, async (req) => {
+    const repId = z.uuid().parse((req.params as { userId: string }).userId);
+    await assertViewable(currentUser(req), repId);
+    return delaysOf(repId, RangeQuery.parse(req.query));
   });
 
   /**
@@ -186,10 +189,8 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
    * replied (and after how long), forwarded, archived / deleted without a reply, or still waiting; a reply later
    * than Settings' replyLateHours, or no reply yet past it, is late. Plus mails sent and how many people.
    */
-  app.get("/api/performance/:userId/email", page, async (req) => {
-    const repId = z.uuid().parse((req.params as { userId: string }).userId);
-    await assertViewable(currentUser(req), repId);
-    const { from, to, days } = perfRange(RangeQuery.parse(req.query));
+  const emailOf = async (repId: string, q: z.infer<typeof RangeQuery>) => {
+    const { from, to, days } = perfRange(q);
     const now = new Date();
     const [{ replyLateHours }, conn] = await Promise.all([getPerfSettings(deps.db), deps.db.gmailConnection.findUnique({ where: { userId: repId } })]);
     const connection = { connected: !!conn && !conn.failedAt, email: conn?.email ?? null, lastSyncAt: conn?.lastSyncAt ?? null, needsReconnect: !!conn?.failedAt };
@@ -244,13 +245,16 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
       days: [...perDay.values()],
       mails,
     };
+  };
+  app.get("/api/performance/:userId/email", page, async (req) => {
+    const repId = z.uuid().parse((req.params as { userId: string }).userId);
+    await assertViewable(currentUser(req), repId);
+    return emailOf(repId, RangeQuery.parse(req.query));
   });
 
   /** Per India day: calls, answered, talk time and the outcomes picked; plus the period's totals. */
-  app.get("/api/performance/:userId/summary", page, async (req) => {
-    const repId = z.uuid().parse((req.params as { userId: string }).userId);
-    await assertViewable(currentUser(req), repId);
-    const { from, to, days } = perfRange(RangeQuery.parse(req.query));
+  const summaryOf = async (repId: string, q: z.infer<typeof RangeQuery>) => {
+    const { from, to, days } = perfRange(q);
     const daily = new Map<string, DayPoint>();
     const [nums, done, acts] = await Promise.all([
       activityNumbers(deps.db, [repId], from, to, daily),
@@ -277,6 +281,41 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
       totals: { ...n, followUpsDone: done.get(repId) ?? 0, outcomes: totalOutcomes },
       days: days.map((d) => ({ day: d, calls: daily.get(d)?.calls ?? 0, connected: daily.get(d)?.connected ?? 0, outcomes: outcomes.get(d) ?? {} })),
     };
+  };
+  app.get("/api/performance/:userId/summary", page, async (req) => {
+    const repId = z.uuid().parse((req.params as { userId: string }).userId);
+    await assertViewable(currentUser(req), repId);
+    return summaryOf(repId, RangeQuery.parse(req.query));
+  });
+
+  /**
+   * Team ranking (admins): what each person's Scorecard needs, for everyone the viewer may see, in one request (a
+   * browser runs only ~6 requests at a time, so three per person held up the rest of the page). 4 people at a time.
+   */
+  app.get("/api/performance/ranking", page, async (req) => {
+    const q = RangeQuery.parse(req.query);
+    const reps = await viewable(req);
+    const items: unknown[] = [];
+    for (let i = 0; i < reps.length; i += 4) {
+      items.push(
+        ...(await Promise.all(
+          reps.slice(i, i + 4).map(async (r) => {
+            const [summary, delays, email] = await Promise.all([summaryOf(r.id, q), delaysOf(r.id, q), emailOf(r.id, q)]);
+            return {
+              repId: r.id,
+              summary: { totals: summary.totals, days: [] },
+              delays: {
+                leadUntouchedMin: delays.leadUntouchedMin,
+                followUps: delays.followUps.map(() => ({})),
+                newLeads: delays.newLeads.map((l) => ({ responseMin: l.responseMin, late: l.late, untouched: l.untouched })),
+              },
+              email: { connection: email.connection, replyLateHours: email.replyLateHours, totals: email.totals, days: [], mails: [] },
+            };
+          }),
+        )),
+      );
+    }
+    return { items };
   });
 }
 

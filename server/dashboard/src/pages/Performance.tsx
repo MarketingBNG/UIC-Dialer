@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { AlertTriangle, AtSign, Clock, Gauge, Inbox, MessageCircle, Phone, PhoneIncoming, Reply, Send, TimerOff, CalendarCheck, Percent, type LucideIcon } from "lucide-react";
@@ -86,15 +86,6 @@ export function PerformancePage() {
     <div className="space-y-6">
       <PageHeader title="Performance" subtitle="Calls, what was discussed, and anything running late." />
       <div className="flex flex-wrap items-end gap-4">
-        {isAdmin && <Tabs value={repId} onValueChange={setRepId} className="w-full min-w-0">
-          <TabsList className="h-auto w-full flex-wrap justify-start">
-            {reps.data.items.map((r) => (
-              <TabsTrigger key={r.id} value={r.id}>
-                {repName(r)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>}
         <div>
           <Label htmlFor="pf-from">From</Label>
           <DateInput id="pf-from" value={from} max={to} onChange={(e) => setFrom(e.target.value || from)} />
@@ -104,9 +95,20 @@ export function PerformancePage() {
           <DateInput id="pf-to" value={to} min={from} max={today} onChange={(e) => setTo(e.target.value || to)} />
         </div>
       </div>
+      {isAdmin && reps.data.items.length > 1 && <TeamRankingCard reps={reps.data.items} from={from} to={to} onPick={(id) => { setRepId(id); document.getElementById("perf-person")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} />}
+      {isAdmin && (
+        <Tabs id="perf-person" value={repId} onValueChange={setRepId} className="w-full min-w-0 scroll-mt-4">
+          <TabsList className="h-auto w-full flex-wrap justify-start">
+            {reps.data.items.map((r) => (
+              <TabsTrigger key={r.id} value={r.id}>
+                {repName(r)}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+      )}
       {repId && (
         <>
-          {isAdmin && reps.data.items.length > 1 && <TeamRankingCard reps={reps.data.items} from={from} to={to} onPick={setRepId} />}
           <ScorecardCard repId={repId} from={from} to={to} />
           <DelaysCard repId={repId} from={from} to={to} />
           <EmailCard repId={repId} from={from} to={to} />
@@ -172,16 +174,15 @@ function scoreOf(sum?: Summary, del?: Delays, mail?: EmailStats): { factors: Fac
 
 /** Admins: everyone side by side, best overall score first; click a row to open that person below. */
 function TeamRankingCard({ reps, from, to, onPick }: { reps: Rep[]; from: string; to: string; onPick: (id: string) => void }) {
-  const qs3 = useQueries({
-    queries: reps.flatMap((r) => [
-      { queryKey: ["perf-summary", r.id, from, to], queryFn: () => api<Summary>(`/api/performance/${r.id}/summary${qs({ from, to })}`) },
-      { queryKey: ["perf-delays", r.id, from, to], queryFn: () => api<Delays>(`/api/performance/${r.id}/delays${qs({ from, to })}`) },
-      { queryKey: ["perf-email", r.id, from, to], queryFn: () => api<EmailStats>(`/api/performance/${r.id}/email${qs({ from, to })}`) },
-    ]),
+  // One request for everyone (the server works it out), so the selected person's own cards aren't held up.
+  const q = useQuery({
+    queryKey: ["perf-ranking", from, to],
+    queryFn: () => api<{ items: { repId: string; summary: Summary; delays: Delays; email: EmailStats }[] }>(`/api/performance/ranking${qs({ from, to })}`),
   });
-  const loading = qs3.some((q) => q.isPending);
+  const loading = q.isPending;
+  const byRep = new Map((q.data?.items ?? []).map((x) => [x.repId, x]));
   const rows = reps
-    .map((r, k) => ({ rep: r, ...scoreOf(qs3[k * 3]?.data as Summary | undefined, qs3[k * 3 + 1]?.data as Delays | undefined, qs3[k * 3 + 2]?.data as EmailStats | undefined) }))
+    .map((r) => { const x = byRep.get(r.id); return { rep: r, ...scoreOf(x?.summary, x?.delays, x?.email) }; })
     .sort((a, b) => (b.overall ?? -1) - (a.overall ?? -1));
   const labels = ["Calls answered", "Lead response", "Follow-ups on time", "Emails replied", "Reply time"];
   const scored = rows.filter((r) => r.overall != null).length;
@@ -193,7 +194,8 @@ function TeamRankingCard({ reps, from, to, onPick }: { reps: Rep[]; from: string
       </CardHeader>
       <CardContent>
         {loading && <Spinner label="Working out everyone's scores" />}
-        {!loading && (
+        {q.isError && <ErrorBox error={q.error} onRetry={() => void q.refetch()} />}
+        {q.data && (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
