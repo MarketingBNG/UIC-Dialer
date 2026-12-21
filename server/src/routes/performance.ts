@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { requireSession } from "../auth/guards.js";
+import { isDeptHead, requireSession } from "../auth/guards.js";
 import { requirePage } from "../auth/pages.js";
 import type { Prisma, User } from "../generated/prisma/client.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
@@ -321,6 +321,8 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
 
 /** Who the viewer sees on the Performance page: admins see active reps and managers; anyone else only themselves. */
 export function perfScope(viewer: User): Prisma.UserWhereInput {
+  // A department Head sees themselves and their department's reps and managers, never another department.
+  if (isDeptHead(viewer)) return { OR: [{ id: viewer.id }, { active: true, role: { in: ["AGENT", "MANAGER"] }, team: viewer.team }] };
   if (viewer.role !== "ADMIN") return { id: viewer.id };
   // Super admin: everyone active, other admins too (not themselves).
   if (viewer.superAdmin) return { active: true, id: { not: viewer.id } };

@@ -14,6 +14,19 @@ afterAll(async () => {
 const mk = (role: "ADMIN" | "MANAGER" | "AGENT", name?: string) => t.db.user.create({ data: { email: uniqueEmail("perf"), role, name: name ?? null } });
 
 describe("performance page access", () => {
+  it("a department Head sees only their own department", async () => {
+    const team = "Dept" + uniqueEmail("x").replace(/[^a-z]/g, "").slice(0, 6);
+    const head = await t.db.user.create({ data: { email: uniqueEmail("perf"), role: "MANAGER", team, isHead: true } });
+    const mine = await t.db.user.create({ data: { email: uniqueEmail("perf"), role: "AGENT", team } });
+    const other = await t.db.user.create({ data: { email: uniqueEmail("perf"), role: "AGENT", team: team + "B" } });
+    const adm = await t.db.user.create({ data: { email: uniqueEmail("perf"), role: "ADMIN", team } });
+    const h = await t.sessionFor(head.email);
+    const ids = (await t.app.inject({ method: "GET", url: "/api/performance/reps", headers: h })).json().items.map((u: { id: string }) => u.id);
+    expect(ids.sort()).toEqual([head.id, mine.id].sort());
+    expect((await t.app.inject({ method: "GET", url: `/api/performance/${other.id}/summary`, headers: h })).statusCode).toBe(403);
+    expect((await t.app.inject({ method: "GET", url: `/api/performance/${adm.id}/summary`, headers: h })).statusCode).toBe(403);
+  });
+
   it("admins only: they see every active rep and manager; nobody else gets in", async () => {
     const admin = await mk("ADMIN");
     const mgr = await mk("MANAGER", "Amit");

@@ -68,7 +68,7 @@ const KIND_LABEL: Record<string, string> = { FOLLOW_UP: "Follow-up", MISSED_CALL
 /** Performance: admins pick a rep; a rep or manager sees only their own stats. Calls, outcomes, discussions and delays. */
 export function PerformancePage() {
   const me = useQuery<Me | null>({ queryKey: ["me"], queryFn: fetchMe, enabled: false });
-  const isAdmin = me.data?.role === "ADMIN";
+  const isAdmin = me.data?.role === "ADMIN" || (me.data?.role === "MANAGER" && !!me.data?.isHead && !!me.data?.team);
   const reps = useQuery({ queryKey: ["perf-reps"], queryFn: () => api<{ items: Rep[] }>("/api/performance/reps") });
   const [repId, setRepId] = useState<string>("");
   const today = istDay();
