@@ -25,10 +25,10 @@ describe("page access", () => {
 
     // Defaults: today's behaviour.
     const me = (await t.app.inject({ method: "GET", url: "/api/me", headers: await t.sessionFor(rep.email) })).json();
-    expect(me.pages).toEqual(["today", "contacts", "calls", "lists"]);
+    expect(me.pages).toEqual(["today", "contacts", "calls", "lists", "performance"]);
     expect(await get(rep.email, "/api/team/stats")).toBe(403);
     expect(await get(mgr.email, "/api/team/stats")).toBe(200);
-    expect(await get(mgr.email, "/api/performance/reps")).toBe(403);
+    expect(await get(mgr.email, "/api/performance/reps")).toBe(200);
     expect(await get(rep.email, "/api/calls")).toBe(200);
 
     // Only admins change access.
@@ -37,10 +37,10 @@ describe("page access", () => {
     // Grant view pages; Settings and Performance can't be granted to a rep (ignored).
     const g = await set(rep.id, ["team", "settings", "performance"], ["calls"]);
     expect(g.statusCode, g.body).toBe(200);
-    expect(g.json().pages).toEqual(["today", "contacts", "lists", "team"]);
+    expect(g.json().pages).toEqual(["today", "contacts", "lists", "team", "performance"]);
     expect(await get(rep.email, "/api/team/stats")).toBe(200);
-    // Performance stays admins only, even when asked for.
-    expect(await get(rep.email, "/api/performance/reps")).toBe(403);
+    // Performance: a rep sees only their own stats.
+    expect(await get(rep.email, "/api/performance/reps")).toBe(200);
     expect(await get(rep.email, "/api/settings/ai")).toBe(403);
     expect(await get(rep.email, "/api/calls")).toBe(403);
     // A granted rep still can't change the Performance limits.

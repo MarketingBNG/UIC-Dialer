@@ -15,10 +15,10 @@ export type Page = (typeof PAGES)[number];
 
 export const ROLE_PAGES: Record<Role, readonly Page[]> = {
   ADMIN: PAGES,
-  MANAGER: ["today", "contacts", "calls", "lists", "team", "health", "users"],
-  AGENT: ["today", "contacts", "calls", "lists"],
+  MANAGER: ["today", "contacts", "calls", "lists", "team", "health", "users", "performance"],
+  AGENT: ["today", "contacts", "calls", "lists", "performance"],
 };
-/** Pages an admin may turn on for a rep or manager (view only). Performance stays admins only (the brief). */
+/** Pages an admin may turn on for a rep or manager (view only). Performance is a role page: reps and managers see only their own stats there. */
 export const GRANTABLE: readonly Page[] = ["team", "spending", "audit"];
 
 export function effectivePages(u: Pick<User, "role"> & { pagesGranted?: string[] | null; pagesRevoked?: string[] | null }): Page[] {

@@ -40,12 +40,13 @@ export function perfRange(q: { from?: string; to?: string }, now = new Date()) {
 }
 
 /**
- * Performance page: admins only. Shows each active rep and manager: calls, outcomes, discussions, delays, email.
+ * Performance page. Admins see each active rep and manager; a rep or manager sees only their own stats.
+ * Calls, outcomes, discussions, delays, email.
  */
 export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
   const admins = { preHandler: requireSession(deps, ["ADMIN"]) };
-  // Admins only: the page shows every rep in every department, so a page grant must not open it to others.
-  const page = { preHandler: requirePage(deps, "performance", ["ADMIN"]) };
+  // Everyone with the page; perfScope limits a non-admin to their own stats.
+  const page = { preHandler: requirePage(deps, "performance") };
 
   /** The reps the signed-in user may see on the Performance page; 403 when none. */
   const viewable = async (req: FastifyRequest) =>
@@ -279,8 +280,9 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
   });
 }
 
-/** Who admins see on the Performance page: active reps and managers. */
+/** Who the viewer sees on the Performance page: admins see active reps and managers; anyone else only themselves. */
 export function perfScope(viewer: User): Prisma.UserWhereInput {
+  if (viewer.role !== "ADMIN") return { id: viewer.id };
   // Super admin: everyone active, other admins too (not themselves).
   if (viewer.superAdmin) return { active: true, id: { not: viewer.id } };
   // An admin placed in a department sees only that department's reps and managers; one with none sees them all.

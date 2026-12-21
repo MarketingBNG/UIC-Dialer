@@ -25,8 +25,8 @@ export interface Me {
 export type PageKey = "today" | "contacts" | "calls" | "lists" | "team" | "health" | "users" | "departments" | "settings" | "audit" | "spending" | "performance";
 export const ROLE_PAGES: Record<Role, PageKey[]> = {
   ADMIN: ["today", "contacts", "calls", "lists", "team", "health", "users", "departments", "settings", "audit", "spending", "performance"],
-  MANAGER: ["today", "contacts", "calls", "lists", "team", "health", "users"],
-  AGENT: ["today", "contacts", "calls", "lists"],
+  MANAGER: ["today", "contacts", "calls", "lists", "team", "health", "users", "performance"],
+  AGENT: ["today", "contacts", "calls", "lists", "performance"],
 };
 export const PAGE_LABEL: Record<PageKey, string> = {
   today: "Today", contacts: "Contacts", calls: "Calls", lists: "Call lists", team: "Team", health: "Sync health", users: "Users",

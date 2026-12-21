@@ -27,9 +27,13 @@ describe("performance page access", () => {
     expect(ids).not.toContain(admin.id);
     for (const u of [mgr, rep]) {
       const h = await t.sessionFor(u.email);
-      expect((await t.app.inject({ method: "GET", url: "/api/me", headers: h })).json().perfViewer).toBe(false);
-      expect((await t.app.inject({ method: "GET", url: "/api/performance/reps", headers: h })).statusCode).toBe(403);
-      expect((await t.app.inject({ method: "GET", url: `/api/performance/${rep.id}/summary`, headers: h })).statusCode).toBe(403);
+      // A rep or manager sees only their own stats.
+      expect((await t.app.inject({ method: "GET", url: "/api/me", headers: h })).json().perfViewer).toBe(true);
+      const own = (await t.app.inject({ method: "GET", url: "/api/performance/reps", headers: h })).json().items.map((x: { id: string }) => x.id);
+      expect(own).toEqual([u.id]);
+      expect((await t.app.inject({ method: "GET", url: `/api/performance/${u.id}/summary`, headers: h })).statusCode).toBe(200);
+      const otherId = u.id === rep.id ? mgr.id : rep.id;
+      expect((await t.app.inject({ method: "GET", url: `/api/performance/${otherId}/summary`, headers: h })).statusCode).toBe(403);
     }
     // Admins can't open an admin's page (not a rep or manager): not their own, not another admin's.
     const other = await mk("ADMIN", "Other admin");

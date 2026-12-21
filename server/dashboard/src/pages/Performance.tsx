@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { AlertTriangle, Gauge } from "lucide-react";
 import { toast } from "sonner";
-import { api, qs } from "../api";
+import { api, fetchMe, qs, type Me } from "../api";
 import { formatDuration, formatWhen, istDay } from "../format";
 import { Empty, ErrorBox, FormError, Hint, PageHeader, Pill, Spinner } from "../ui";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -65,8 +65,10 @@ export function minutesText(m: number) {
 const dayLabel = (d: string) => new Date(`${d}T12:00:00+05:30`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 const KIND_LABEL: Record<string, string> = { FOLLOW_UP: "Follow-up", MISSED_CALL: "Missed call", NEW_LEAD: "New lead" };
 
-/** Performance: only for users an admin gave reps to watch (Users > Edit). Calls, outcomes, discussions and delays per rep. */
+/** Performance: admins pick a rep; a rep or manager sees only their own stats. Calls, outcomes, discussions and delays. */
 export function PerformancePage() {
+  const me = useQuery<Me | null>({ queryKey: ["me"], queryFn: fetchMe, enabled: false });
+  const isAdmin = me.data?.role === "ADMIN";
   const reps = useQuery({ queryKey: ["perf-reps"], queryFn: () => api<{ items: Rep[] }>("/api/performance/reps") });
   const [repId, setRepId] = useState<string>("");
   const today = istDay();
@@ -78,13 +80,13 @@ export function PerformancePage() {
 
   if (reps.isPending) return <Spinner label="Loading" />;
   if (reps.isError) return <ErrorBox error={reps.error} onRetry={() => void reps.refetch()} />;
-  if (!reps.data.items.length) return <Empty title="No reps">An admin hasn't given you anyone to watch yet.</Empty>;
+  if (!reps.data.items.length) return <Empty title="No reps">{isAdmin ? "No active reps to show yet." : "Your stats aren't available."}</Empty>;
 
   return (
     <div className="space-y-6">
       <PageHeader title="Performance" subtitle="Calls, what was discussed, and anything running late." />
       <div className="flex flex-wrap items-end gap-4">
-        <Tabs value={repId} onValueChange={setRepId}>
+        {isAdmin && <Tabs value={repId} onValueChange={setRepId}>
           <TabsList>
             {reps.data.items.map((r) => (
               <TabsTrigger key={r.id} value={r.id}>
@@ -92,7 +94,7 @@ export function PerformancePage() {
               </TabsTrigger>
             ))}
           </TabsList>
-        </Tabs>
+        </Tabs>}
         <div>
           <Label htmlFor="pf-from">From</Label>
           <DateInput id="pf-from" value={from} max={to} onChange={(e) => setFrom(e.target.value || from)} />
@@ -104,14 +106,94 @@ export function PerformancePage() {
       </div>
       {repId && (
         <>
+          <ScorecardCard repId={repId} from={from} to={to} />
           <DelaysCard repId={repId} from={from} to={to} />
           <EmailCard repId={repId} from={from} to={to} />
           <SummaryCard repId={repId} from={from} to={to} />
           <CallsCard repId={repId} from={from} to={to} />
-          <SettingsCard />
+          {isAdmin && <SettingsCard />}
         </>
       )}
     </div>
+  );
+}
+
+type Factor = { label: string; pct: number | null; detail: string };
+const tone = (p: number) => (p >= 80 ? "#16a34a" : p >= 50 ? "#d97706" : "#dc2626");
+const pctOf = (good: number, all: number) => (all > 0 ? Math.round((good / all) * 100) : null);
+
+/** A ring gauge: the share as an arc, coloured green / amber / red. */
+function Ring({ pct, size = 96 }: { pct: number | null; size?: number }) {
+  const r = size / 2 - 8;
+  const c = 2 * Math.PI * r;
+  return (
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label={pct == null ? "No data" : `${pct}%`}>
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="currentColor" strokeOpacity={0.12} strokeWidth={8} />
+      {pct != null && (
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={tone(pct)} strokeWidth={8} strokeLinecap="round"
+          strokeDasharray={`${(c * pct) / 100} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+      )}
+      <text x="50%" y="50%" dominantBaseline="central" textAnchor="middle" className="fill-current text-lg font-semibold tabular-nums">
+        {pct == null ? "—" : `${pct}%`}
+      </text>
+    </svg>
+  );
+}
+
+/** Scorecard: each factor as a gauge (calls answered, lead response, follow-ups, email replies) and an overall score. */
+function ScorecardCard({ repId, from, to }: { repId: string; from: string; to: string }) {
+  const sum = useQuery({ queryKey: ["perf-summary", repId, from, to], queryFn: () => api<Summary>(`/api/performance/${repId}/summary${qs({ from, to })}`) });
+  const del = useQuery({ queryKey: ["perf-delays", repId, from, to], queryFn: () => api<Delays>(`/api/performance/${repId}/delays${qs({ from, to })}`) });
+  const mail = useQuery({ queryKey: ["perf-email", repId, from, to], queryFn: () => api<EmailStats>(`/api/performance/${repId}/email${qs({ from, to })}`) });
+  if (sum.isPending || del.isPending || mail.isPending) return <Card><CardContent className="pt-6"><Spinner label="Loading" /></CardContent></Card>;
+
+  const factors: Factor[] = [];
+  if (sum.data) {
+    const t = sum.data.totals;
+    factors.push({ label: "Calls answered", pct: t.connectRate == null ? null : Math.round(t.connectRate * 100), detail: `${t.connected} of ${t.calls} calls` });
+  }
+  if (del.data) {
+    const leads = del.data.newLeads;
+    const onTime = leads.filter((l) => !l.late && !l.untouched).length;
+    const times = leads.map((l) => l.responseMin).filter((m): m is number => m != null).sort((x, y) => x - y);
+    const med = times.length ? times[Math.floor(times.length / 2)] : null;
+    factors.push({ label: "Lead response", pct: pctOf(onTime, leads.length), detail: leads.length ? `${onTime} of ${leads.length} within ${del.data.leadUntouchedMin} m${med != null ? ` · usual ${minutesText(med)}` : ""}` : "No new leads" });
+    const done = sum.data?.totals.followUpsDone ?? 0;
+    const late = del.data.followUps.length;
+    factors.push({ label: "Follow-ups on time", pct: pctOf(done, done + late), detail: `${done} done · ${late} late now` });
+  }
+  if (mail.data && mail.data.connection.connected) {
+    const t = mail.data.totals;
+    factors.push({ label: "Emails replied", pct: pctOf(t.replied, t.received), detail: `${t.replied} of ${t.received} mails` });
+    factors.push({ label: "Reply time", pct: pctOf(t.received - t.late, t.received), detail: `${t.medianReplyMin != null ? `usual ${minutesText(t.medianReplyMin)} · ` : ""}${t.late} late (over ${mail.data.replyLateHours} h)` });
+  }
+  const scored = factors.filter((f) => f.pct != null);
+  const overall = scored.length ? Math.round(scored.reduce((n, f) => n + f.pct!, 0) / scored.length) : null;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Scorecard</CardTitle>
+        <CardDescription>How they are doing on each factor in these dates. Green 80%+, amber 50–79%, red below 50%.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div className="flex flex-wrap items-center gap-8">
+          <div className="flex flex-col items-center gap-1">
+            <Ring pct={overall} size={128} />
+            <div className="text-sm font-medium">Overall</div>
+          </div>
+          <div className="grid flex-1 grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-5">
+            {factors.map((f) => (
+              <div key={f.label} className="flex flex-col items-center gap-1 text-center">
+                <Ring pct={f.pct} />
+                <div className="text-sm font-medium">{f.label}</div>
+                <div className="text-xs text-muted-foreground">{f.detail}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 
