@@ -3,6 +3,7 @@ import { ZodError } from "zod";
 import { SCOPES, requireApiKey, type Scope } from "../auth/apiKey.js";
 import { HttpError, type Deps } from "../context.js";
 import { ingestLead } from "../leads/ingest.js";
+import { getCrmSettings } from "../adminSettings/crm.js";
 import { SpendMonth, spendReport } from "../spend.js";
 import { DATA_ENDPOINTS, publicDataRoutes } from "./publicData.js";
 import { WEBHOOK_ENDPOINTS, webhookAppRoutes } from "./webhooks.js";
@@ -253,6 +254,28 @@ export async function publicApiRoutes(app: FastifyInstance, deps: Deps) {
     const c = req.apiCaller!;
     const source = c.leadSourceId ? await deps.db.leadSource.findUnique({ where: { id: c.leadSourceId }, select: { id: true, name: true } }) : null;
     return { name: c.name, prefix: c.prefix, scopes: c.scopes.filter((s) => s in SCOPES), leadSource: source };
+  });
+
+  /**
+   * Zoho workflow webhook (Leads, on create / edit when Lead Status changes): every UIC contact with that number
+   * shows the new Zoho Lead Status at once. Read only for Zoho. Fields as URL params or a JSON body:
+   * phone, mobile, status (Zoho merge fields ${Leads.Phone}, ${Leads.Mobile}, ${Leads.Lead Status}).
+   */
+  app.post("/v1/zoho/lead-status", { bodyLimit: 16 * 1024, preHandler: requireApiKey(deps, "zoho:webhook") }, async (req) => {
+    const pick = (k: string) => {
+      const b = req.body && typeof req.body === "object" ? (req.body as Record<string, unknown>)[k] : undefined;
+      const v = b ?? (req.query as Record<string, unknown>)[k];
+      return typeof v === "string" ? v.trim() : "";
+    };
+    if (!(await getCrmSettings(deps.db, deps.config)).pullZohoLeadStatus) return { updated: 0, note: "Showing Zoho's Lead Status is off in Settings > Zoho CRM" };
+    const keys = [...new Set([pick("phone"), pick("mobile")].map((p) => p.replace(/\D/g, "")).map((d) => (d.length >= 10 ? d.slice(-10) : d)).filter((d) => d.length >= 6))];
+    if (!keys.length) throw new HttpError(400, "Send phone or mobile (the Zoho Lead's number)");
+    const status = pick("status").slice(0, 100) || null;
+    const updated = await deps.db.$executeRaw`
+      update contacts set zoho_lead_status = ${status}
+      where right(regexp_replace(phone_e164, '[^0-9]', '', 'g'), 10) = any(${keys}::text[])
+        and zoho_lead_status is distinct from ${status}`;
+    return { updated };
   });
 
   app.post("/v1/leads", { bodyLimit: 64 * 1024, preHandler: requireApiKey(deps, "leads:write") }, async (req, reply) => {

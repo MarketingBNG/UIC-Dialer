@@ -73,6 +73,7 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
     dialerSettleMin: initial.dialerSettleMin,
     summaryWaitMin: initial.summaryWaitMin,
     fillNamesFromZoho: initial.fillNamesFromZoho,
+    pullZohoLeadStatus: initial.pullZohoLeadStatus,
     fillCallFields: initial.fillCallFields,
     callPurpose: initial.callPurpose,
     syncFollowUps: initial.syncFollowUps,
@@ -109,6 +110,12 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
           hint="Contacts with no name take the name of the Zoho Contact or Lead with the same number."
           checked={v.fillNamesFromZoho}
           onChange={(x) => set("fillNamesFromZoho", x)}
+        />
+        <SwitchRow
+          label="Show Zoho's Lead Status on contacts"
+          hint="Once a day, and whenever a call matches a Zoho Lead, each contact shows that Lead's status from Zoho. Read only: nothing is sent to Zoho."
+          checked={v.pullZohoLeadStatus}
+          onChange={(x) => set("pullZohoLeadStatus", x)}
         />
         <SwitchRow
           label="Fill Call Result and Voice Recording on Zoho calls"

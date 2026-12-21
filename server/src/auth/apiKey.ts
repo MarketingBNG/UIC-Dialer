@@ -19,6 +19,7 @@ export const SCOPES = {
   "activities:read": "Read activity (calls logged, messages, notes)",
   "followups:write": "Close follow-up tasks",
   "reports:read": "Read spending reports",
+  "zoho:webhook": "Receive Zoho Lead Status changes (Zoho workflow webhook)",
 } as const;
 export type Scope = keyof typeof SCOPES | "salesos:events";
 export const isScope = (s: string): s is keyof typeof SCOPES => Object.hasOwn(SCOPES, s);

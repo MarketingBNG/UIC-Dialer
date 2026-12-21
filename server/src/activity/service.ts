@@ -81,6 +81,7 @@ export function contactDto(c: ContactRow, dnc?: Map<string, DncNumber>) {
     owner: c.owner,
     dnc: dncInfo(dnc?.get(numberKey(c.phoneE164))),
     leadStatus: c.leadStatus,
+    zohoLeadStatus: c.zohoLeadStatus,
     tags: c.tags,
     // Zoho sync of leadStatus / tags: status SYNCED | NO_MATCH | ERROR | null (never tried); queued = waiting to sync.
     crm: { status: c.crmStatus, error: c.crmSyncError, syncedAt: c.crmSyncedAt, queued: c.crmQueuedAt !== null },

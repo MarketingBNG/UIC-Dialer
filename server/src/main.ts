@@ -147,8 +147,10 @@ logCrmError = (err) => app.log.error({ err: err instanceof Error ? err.message :
 // Settings > Zoho CRM "Fill names from Zoho": 5 minutes after start, then once a day.
 const fillNames = () =>
   void (async () => {
-    if (!crm || !(await getCrmSettings(db, config)).fillNamesFromZoho) return;
-    const r = await crm.fillNamesFromZoho();
+    if (!crm) return;
+    const s = await getCrmSettings(db, config);
+    if (!s.fillNamesFromZoho && !s.pullZohoLeadStatus) return;
+    const r = await crm.fillNamesFromZoho({ names: s.fillNamesFromZoho, statuses: s.pullZohoLeadStatus });
     if (r) app.log.info(r, "filled contact names from zoho");
   })().catch((err: unknown) => app.log.error({ err: err instanceof Error ? err.message : err }, "fill names from zoho failed"));
 const namesStart = setTimeout(fillNames, 5 * 60_000);

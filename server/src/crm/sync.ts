@@ -14,7 +14,7 @@ import { getLeadSettings } from "../leads/tags.js";
 import { getAiSettings } from "../adminSettings/ai.js";
 import { getCrmSettings } from "../adminSettings/crm.js";
 import { SALES_OS_SOURCE } from "../salesos/sync.js";
-import { type FillNamesResult, fillNames, isRealName, nameOf, zohoNameIndex } from "./names.js";
+import { type FillNamesResult, fillNames, fillZohoStatuses, isRealName, nameOf, zohoNameIndex } from "./names.js";
 import { type RepZoho, WAITING_NOTE, WAITING_ZOHO, repTokenError } from "./repZoho.js";
 import { type ZohoClient, ZohoError, type ZohoModule, type ZohoRecord, isGlobalError } from "./zoho.js";
 
@@ -115,6 +115,8 @@ export interface CrmLiveOptions {
   summaryWaitMin?: number;
   /** Call_Result + Voice_Recording__s on each Zoho Call (default on; Settings > Zoho CRM). */
   fillCallFields?: boolean;
+  /** Contacts show Zoho's own Lead Status (read only; default on; Settings > Zoho CRM). */
+  pullZohoLeadStatus?: boolean;
   /** Call_Purpose on each Zoho Call (Settings > Zoho CRM; empty / undefined: not sent). */
   callPurpose?: string;
   /** Callbacks both ways with Zoho scheduled Calls (default on; Settings > Zoho CRM). */
@@ -291,12 +293,14 @@ export class CrmSync {
   readonly names: { running: boolean; last: FillNamesResult | null; lastError: string | null } = { running: false, last: null, lastError: null };
 
   /** Names every dialer contact that has none from Zoho (see crm/names.ts). One pass at a time. */
-  async fillNamesFromZoho(): Promise<FillNamesResult | null> {
+  async fillNamesFromZoho(o: { names?: boolean; statuses?: boolean } = {}): Promise<FillNamesResult | null> {
     if (this.names.running) return null;
     this.names.running = true;
     try {
-      const { index, read } = await zohoNameIndex(this.client);
-      const r = { ...(await fillNames(this.db, index, this.now())), zohoRecords: read };
+      const { index, statuses, read } = await zohoNameIndex(this.client);
+      const named = o.names === false ? { at: this.now().toISOString(), withoutName: 0, filled: 0 } : await fillNames(this.db, index, this.now());
+      const statusesChanged = o.statuses === false ? 0 : await fillZohoStatuses(this.db, statuses);
+      const r = { ...named, zohoRecords: read, statusesChanged };
       this.names.last = r;
       this.names.lastError = null;
       return r;
@@ -310,6 +314,10 @@ export class CrmSync {
 
   /** A call matched a Zoho record: its dialer contact takes that name if it has no real one yet. */
   private async nameContact(phoneE164: string | null, module: ZohoModule, r: ZohoRecord): Promise<void> {
+    if (phoneE164 && module === "Leads" && this.cur.pullZohoLeadStatus !== false) {
+      const s = typeof r["Lead_Status"] === "string" && r["Lead_Status"].trim() ? r["Lead_Status"].trim().slice(0, 100) : null;
+      if (s) await this.db.contact.updateMany({ where: { phoneE164, OR: [{ zohoLeadStatus: null }, { zohoLeadStatus: { not: s } }] }, data: { zohoLeadStatus: s } });
+    }
     const m = phoneE164 ? nameOf(module, r) : null;
     if (!m || !phoneE164) return;
     const c = await this.db.contact.findUnique({ where: { phoneE164 }, select: { id: true, name: true, company: true } });
@@ -1567,6 +1575,7 @@ export async function crmLiveFromSettings(db: Db, config: Config): Promise<CrmLi
     dialerSettleMin: crm.dialerSettleMin,
     summaryWaitMin: crm.summaryWaitMin,
     fillCallFields: crm.fillCallFields,
+    pullZohoLeadStatus: crm.pullZohoLeadStatus,
     callPurpose: crm.callPurpose,
     syncFollowUps: crm.syncFollowUps,
     syncMissedCalls: crm.syncMissedCalls,

@@ -10,7 +10,7 @@ import type { ZohoClient, ZohoModule, ZohoRecord } from "./zoho.js";
 
 const FIELDS: Record<ZohoModule, string[]> = {
   Contacts: ["Full_Name", "First_Name", "Last_Name", "Account_Name", "Phone", "Mobile", "Home_Phone", "Other_Phone", "Modified_Time"],
-  Leads: ["Full_Name", "First_Name", "Last_Name", "Company", "Phone", "Mobile", "Modified_Time"],
+  Leads: ["Full_Name", "First_Name", "Last_Name", "Company", "Phone", "Mobile", "Modified_Time", "Lead_Status"],
 };
 const PHONE_FIELDS = ["Phone", "Mobile", "Home_Phone", "Other_Phone"];
 
@@ -38,13 +38,28 @@ export function nameOf(module: ZohoModule, r: ZohoRecord): ZohoNameMatch | null 
 export const better = (a: ZohoNameMatch | undefined, b: ZohoNameMatch) =>
   !a || (a.module === b.module ? b.modified > a.modified : b.module === "Contacts") ? b : a;
 
-export async function zohoNameIndex(client: ZohoClient): Promise<{ index: Map<string, ZohoNameMatch>; read: number }> {
+export async function zohoNameIndex(
+  client: ZohoClient,
+): Promise<{ index: Map<string, ZohoNameMatch>; statuses: Map<string, { status: string; modified: number }>; read: number }> {
   const index = new Map<string, ZohoNameMatch>();
+  // Number -> Lead Status of the newest Zoho Lead with it.
+  const statuses = new Map<string, { status: string; modified: number }>();
   let read = 0;
   for (const module of ["Contacts", "Leads"] as const) {
     for await (const page of client.allRecords(module, FIELDS[module])) {
       read += page.length;
       for (const r of page) {
+        const status = module === "Leads" ? str(r["Lead_Status"]) : null;
+        if (status) {
+          const modified = Date.parse(r.Modified_Time ?? "") || 0;
+          for (const f of PHONE_FIELDS) {
+            const v = r[f];
+            const key = typeof v === "string" ? numberKey(v) : "";
+            if (key.length < 6) continue;
+            const had = statuses.get(key);
+            if (!had || modified > had.modified) statuses.set(key, { status: status.slice(0, 100), modified });
+          }
+        }
         const m = nameOf(module, r);
         if (!m) continue;
         for (const f of PHONE_FIELDS) {
@@ -57,12 +72,36 @@ export async function zohoNameIndex(client: ZohoClient): Promise<{ index: Map<st
       }
     }
   }
-  return { index, read };
+  return { index, statuses, read };
+}
+
+/** Every contact takes Zoho's Lead Status for its number (null when no Zoho Lead has it). Returns how many changed. */
+export async function fillZohoStatuses(db: Db, statuses: Map<string, { status: string }>): Promise<number> {
+  const rows = await db.$queryRaw<{ id: string; phone: string; cur: string | null }[]>`
+    select id::text, phone_e164 as phone, zoho_lead_status as cur from contacts`;
+  const ids: string[] = [];
+  const vals: (string | null)[] = [];
+  for (const r of rows) {
+    const v = statuses.get(numberKey(r.phone))?.status ?? null;
+    if (v === r.cur) continue;
+    ids.push(r.id);
+    vals.push(v);
+  }
+  let n = 0;
+  for (let i = 0; i < ids.length; i += 1000) {
+    n += await db.$executeRaw`
+      update contacts c set zoho_lead_status = v.s
+      from unnest(${ids.slice(i, i + 1000)}::uuid[], ${vals.slice(i, i + 1000)}::text[]) as v(id, s)
+      where c.id = v.id`;
+  }
+  return n;
 }
 
 export interface FillNamesResult {
   at: string;
   zohoRecords: number;
+  /** Contacts whose Zoho Lead Status changed in this pass. */
+  statusesChanged?: number;
   withoutName: number;
   filled: number;
 }

@@ -432,7 +432,14 @@ function RowLabel({ c }: { c: ContactListItem }) {
         Do not call
       </Badge></Tip>
     );
-  return <OutcomePill c={c} />;
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <OutcomePill c={c} />
+      {c.zohoLeadStatus && (
+        <Tip content="Lead Status in Zoho"><Badge variant="outline" className="whitespace-nowrap">Zoho: {c.zohoLeadStatus}</Badge></Tip>
+      )}
+    </div>
+  );
 }
 
 /** The status pill; once an outcome is logged, clicking it changes that outcome (a wrong pick is fixed in place). */

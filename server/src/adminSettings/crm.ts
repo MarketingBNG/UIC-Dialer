@@ -14,6 +14,8 @@ export const CrmSettings = z.object({
   summaryWaitMin: z.number().int().min(0).max(240),
   // Once a day, dialer contacts without a name take the name of the Zoho Contact / Lead with the same number.
   fillNamesFromZoho: z.boolean(),
+  // Once a day (and on each call matched in Zoho), contacts show Zoho's own Lead Status for their number. Read only.
+  pullZohoLeadStatus: z.boolean(),
   // Each Zoho Call also gets Call_Result (from the rep's outcome) and Voice_Recording__s (the UIC recording link).
   fillCallFields: z.boolean(),
   // Zoho Calls "Call_Purpose" picklist value on every call UIC logs; "" leaves it empty.
@@ -34,6 +36,7 @@ export const defaultsCrm = (env: Pick<Config, "ZOHO_CREATE_UNKNOWN_LEADS">): Crm
   dialerSettleMin: 15,
   summaryWaitMin: 30,
   fillNamesFromZoho: true,
+  pullZohoLeadStatus: true,
   fillCallFields: true,
   callPurpose: "Prospecting",
   syncFollowUps: true,
