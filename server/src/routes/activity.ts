@@ -273,11 +273,11 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     const foreign =
       !!existing && existing.ownerId !== null && existing.ownerId !== userId &&
       !(await deps.db.contact.findFirst({ where: { AND: [{ id: existing.id }, scope] }, select: { id: true } }));
-    const lead = foreign ? {} : await leadUpdate(deps.db, cur, body).catch(async (e: unknown) => {
+    const lead = foreign ? {} : await leadUpdate(deps.db, cur, body, new Date(), userId).catch(async (e: unknown) => {
       // Queued offline, an admin may have removed a tag since: keep the outcome, drop only those tags.
       if (!(e instanceof HttpError) || e.statusCode !== 400 || !body.tags) throw e;
       const allowed = new Set((await getLeadSettings(deps.db)).allowedTags);
-      return leadUpdate(deps.db, cur, { ...body, tags: body.tags.filter((t) => allowed.has(t) || cur.tags.includes(t)) });
+      return leadUpdate(deps.db, cur, { ...body, tags: body.tags.filter((t) => allowed.has(t) || cur.tags.includes(t)) }, new Date(), userId);
     });
     const contact = await upsertContact(deps, phoneE164, userId, foreign ? undefined : body.name, foreign ? undefined : body.company);
     const activity = await addActivity(deps, userId, contact.id, resolved, lead);
@@ -447,7 +447,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     const id = idParam(req);
     const body = DevicePatch.parse(req.body);
     const cur = await findContact({ AND: [{ id }, repContactScope(currentUser(req).id)] });
-    const lead = await leadUpdate(deps.db, cur, body);
+    const lead = await leadUpdate(deps.db, cur, body, new Date(), currentUser(req).id);
     const c = await deps.db.contact.update({
       where: { id },
       data: { name: blankToNull(body.name), company: blankToNull(body.company), city: blankToNull(body.city), ...lead },
@@ -645,7 +645,7 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       if (user.role === "AGENT") throw new HttpError(403, "Only managers can change the owner");
       await checkAssignable(deps, user, body.ownerId);
     }
-    const lead = await leadUpdate(deps.db, cur, body);
+    const lead = await leadUpdate(deps.db, cur, body, new Date(), currentUser(req).id);
     const c = await deps.db.contact.update({
       where: { id },
       data: {

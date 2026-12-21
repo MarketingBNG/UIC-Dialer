@@ -195,6 +195,8 @@ describe("Zoho sync of lead status and tags", () => {
     sync = new CrmSync(t.db, zclient(f), { publicUrl: "https://x", summarizeEnabled: false, createUnknownLeads: false });
   });
 
+  // The lead's own changes; UIC's "changed by" note is checked on its own.
+  const changes = () => f.writes().filter((w: { url: string }) => w.url !== "Notes");
   const contact = async (data: { leadStatus?: string | null; tags?: string[]; crmSyncedTags?: string[] }) => {
     const c = await t.db.contact.create({ data: { phoneE164: `+91${randomMobile()}`, name: "Asha", crmQueuedAt: new Date(), ...data } });
     touched.push(c.id);
@@ -206,11 +208,15 @@ describe("Zoho sync of lead status and tags", () => {
     const c = await contact({ leadStatus: "Qualified", tags: ["Prospect/Hot", "Follow-up/Semi Hot", "CNR"], crmSyncedTags: ["CNR", "Busy", "ManualZohoTag"] });
     expect((await sync.syncContact(c.id)).status).toBe("SYNCED");
     expect(f.calls[0]!.url).toContain("Leads/search?phone=");
-    expect(f.writes()).toEqual([
+    expect(changes()).toEqual([
       { method: "PUT", url: "Leads/L1", body: { data: [{ Lead_Status: "Qualified" }] } },
       { method: "POST", url: "Leads/L1/actions/add_tags", body: { tags: [{ name: "Prospect/Hot" },{ name: "Follow-up/Semi Hot" }] } },
       { method: "POST", url: "Leads/L1/actions/remove_tags", body: { tags: [{ name: "Busy" }] } },
     ]);
+    // And a note on the lead saying UIC Dialer made the change (no person kept for this test contact).
+    const note = f.writes().find((w: { url: string }) => w.url === "Notes") as { body: { data: { Note_Content: string; Parent_Id: { id: string } }[] } } | undefined;
+    expect(note?.body.data[0]?.Note_Content).toMatch(/^UIC Dialer set Lead Status to Qualified; added tags Prospect\/Hot, Follow-up\/Semi Hot; removed tag Busy on /);
+    expect(note?.body.data[0]?.Parent_Id.id).toBe("L1");
     const row = await t.db.contact.findUniqueOrThrow({ where: { id: c.id } });
     expect(row).toMatchObject({ crmStatus: "SYNCED", crmRecordModule: "Leads", crmRecordId: "L1", crmQueuedAt: null, crmSyncError: null });
     expect(row.crmSyncedTags).toEqual(["Prospect/Hot", "Follow-up/Semi Hot", "CNR"]);
@@ -219,7 +225,7 @@ describe("Zoho sync of lead status and tags", () => {
     await t.db.contact.update({ where: { id: c.id }, data: { tags: ["CNR"], leadStatus: "Dead Lead", crmQueuedAt: new Date() } });
     f.calls.length = 0;
     expect((await sync.syncContact(c.id)).status).toBe("SYNCED");
-    expect(f.writes()).toEqual([
+    expect(changes()).toEqual([
       { method: "PUT", url: "Leads/L1", body: { data: [{ Lead_Status: "Dead Lead" }] } },
       { method: "POST", url: "Leads/L1/actions/remove_tags", body: { tags: [{ name: "Prospect/Hot" },{ name: "Follow-up/Semi Hot" }] } },
     ]);
@@ -229,27 +235,27 @@ describe("Zoho sync of lead status and tags", () => {
     f.leads = [{ id: "L7", Modified_Time: "2026-11-01T00:00:00+05:30" }];
     const c = await contact({ leadStatus: null, tags: ["CNR"] });
     expect((await sync.syncContact(c.id)).status).toBe("SYNCED");
-    expect(f.writes()).toEqual([{ method: "POST", url: "Leads/L7/actions/add_tags", body: { tags: [{ name: "CNR" }] } }]);
+    expect(changes()).toEqual([{ method: "POST", url: "Leads/L7/actions/add_tags", body: { tags: [{ name: "CNR" }] } }]);
   });
 
   it("Contact module: tags only, no Lead_Status", async () => {
     f.contacts = [{ id: "C9" }];
     const c = await contact({ leadStatus: "Qualified", tags: ["Whatsapp"] });
     expect((await sync.syncContact(c.id)).status).toBe("SYNCED");
-    expect(f.calls.map((x: { url: string }) => x.url.replace("https://www.zohoapis.in/crm/v8/", "").split("?")[0])).toEqual(["Leads/search", "Contacts/search", "Contacts/C9/actions/add_tags"]);
-    expect(f.writes()).toEqual([{ method: "POST", url: "Contacts/C9/actions/add_tags", body: { tags: [{ name: "Whatsapp" }] } }]);
+    expect(f.calls.map((x: { url: string }) => x.url.replace("https://www.zohoapis.in/crm/v8/", "").split("?")[0])).toEqual(["Leads/search", "Contacts/search", "Contacts/C9/actions/add_tags", "Notes"]);
+    expect(changes()).toEqual([{ method: "POST", url: "Contacts/C9/actions/add_tags", body: { tags: [{ name: "Whatsapp" }] } }]);
   });
 
   it("no Zoho record: NO_MATCH, or a new Lead with Lead_Status when creating is on", async () => {
     const c = await contact({ leadStatus: "Follow-up", tags: ["CNR"] });
     expect((await sync.syncContact(c.id)).status).toBe("NO_MATCH");
-    expect(f.writes()).toEqual([]);
+    expect(changes()).toEqual([]);
     expect(await t.db.contact.findUniqueOrThrow({ where: { id: c.id } })).toMatchObject({ crmStatus: "NO_MATCH", crmQueuedAt: null });
 
     const creating = new CrmSync(t.db, zclient(f), { publicUrl: "https://x", summarizeEnabled: false, createUnknownLeads: true });
     await t.db.contact.update({ where: { id: c.id }, data: { crmQueuedAt: new Date() } });
     expect((await creating.syncContact(c.id)).status).toBe("SYNCED");
-    const w = f.writes();
+    const w = changes();
     expect(w[0]).toMatchObject({ method: "POST", url: "Leads", body: { data: [{ Last_Name: "Asha", Phone: c.phoneE164, Lead_Source: "UIC Dialer", Lead_Status: "Follow-up" }] } });
     expect(w[1]).toEqual({ method: "POST", url: "Leads/L500/actions/add_tags", body: { tags: [{ name: "CNR" }] } });
     expect(w).toHaveLength(2);

@@ -580,6 +580,8 @@ model Contact {
   // Zoho CRM sync of leadStatus / tags (src/crm/sync.ts syncContacts). crmStatus: SYNCED | NO_MATCH | ERROR | null.
   crmStatus        String?   @map("crm_status")
   crmSyncError     String?   @map("crm_sync_error")
+  // Who made the last lead status / tag change in UIC (null: the API or before this was kept): named in the Zoho note.
+  crmChangedById   String?   @map("crm_changed_by_id") @db.Uuid
   crmAttempts      Int       @default(0) @map("crm_attempts")
   crmNextAttemptAt DateTime? @map("crm_next_attempt_at")
   crmLockedUntil   DateTime? @map("crm_locked_until")

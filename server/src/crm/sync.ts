@@ -76,6 +76,11 @@ type Hold = { hold: string };
 /** The owner's writer, its name, and what had to be saved with the shared token (for the Note). */
 type OwnerWriter = { w: ZohoClient; who: string; viaShared: string[] };
 const isHold = (w: OwnerWriter | Hold): w is Hold => "hold" in w;
+/** "21 Dec 2026, 2:30 pm" in India time, for notes in Zoho. */
+function istStamp(d: Date): string {
+  return d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true });
+}
+
 /** In words, for the Note: which change went through the shared token. */
 function sharedWhat(method: string, args: unknown[]): string {
   const module = String(args[0] ?? "");
@@ -83,6 +88,8 @@ function sharedWhat(method: string, args: unknown[]): string {
   const raw = method === "create" ? args[1] : args[2];
   const rec = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined;
   if (method === "request") return String(args[1] ?? "").includes("remove_tags") ? "removed tags" : "added tags";
+  // UIC's own "changed by" note: not a change to the lead itself.
+  if (module === "Notes") return "";
   if (module === "Calls") return rec?.["Outgoing_Call_Status"] === "Cancelled" ? "cancelled the scheduled follow-up call" : "scheduled the follow-up call";
   if (method === "create") return `created this ${module === "Leads" ? "lead" : "record"}`;
   if (rec && "Lead_Status" in rec) return `set Lead Status to ${String(rec["Lead_Status"])}`;
@@ -517,7 +524,8 @@ export class CrmSync {
   /** A Note on the lead for changes saved with the shared token (see ownerWriter): why that name shows instead of the rep. */
   private async noteShared(ow: OwnerWriter, module: string, id: string) {
     if (!ow.viaShared.length) return;
-    const what = [...new Set(ow.viaShared)].join(", ");
+    const what = [...new Set(ow.viaShared.filter(Boolean))].join(", ");
+    if (!what) return;
     try {
       await this.client.create("Notes", {
         Note_Title: "UIC Dialer: why this change shows the shared Zoho user",
@@ -649,7 +657,13 @@ export class CrmSync {
       // Settings > Zoho CRM; off: unknown numbers are "not in Zoho". Never for a missed call (spam, personal numbers).
       if (phone && this.cur.createUnknownLeads && call.direction !== "MISSED") {
         const name = call.contactName?.trim() || phone;
-        const id = await w.create("Leads", { Last_Name: name, Phone: call.phoneE164 ?? phone, Lead_Source: LEAD_SOURCE });
+        const id = await w.create("Leads", {
+          Last_Name: name,
+          Phone: call.phoneE164 ?? phone,
+          Lead_Source: LEAD_SOURCE,
+          // Who, so anyone in Zoho can see it came from UIC.
+          Description: `Created by ${call.user.name ?? call.user.email} from UIC Dialer after a call on ${istStamp(call.startedAt)}.`,
+        });
         // Saved before anything else can fail, so a retry reuses this Lead instead of creating another.
         await this.db.call.update({ where: { id: call.id }, data: { crmRecordModule: "Leads", crmRecordId: id } });
         return { module: "Leads", id, account: null };
@@ -682,7 +696,8 @@ export class CrmSync {
         Call_Start_Time: zohoDateTime(call.startedAt),
         Call_Duration: zohoDuration(call.durationS, missed),
         // The UIC call link also identifies the Call by hand (see the crash-window note below).
-        Description: [outcome?.text, t?.summary, missed ? `Call details: ${link}` : `Recording and transcript: ${link}`].filter(Boolean).join("\n\n"),
+        // First line: who logged it, from UIC Dialer (so anyone reading Zoho knows where it came from).
+        Description: [`Logged by ${rep} from UIC Dialer.`, outcome?.text, t?.summary, missed ? `Call details: ${link}` : `Recording and transcript: ${link}`].filter(Boolean).join("\n\n"),
         ...(owner ? { Owner: { id: owner } } : {}),
         // A Contact goes in Who_Id, with its Account (when known) in What_Id; a Lead goes in What_Id.
         ...(mod === "Contacts"
@@ -1042,6 +1057,17 @@ export class CrmSync {
     return ids.length;
   }
 
+  /** Who set the contact's follow-up: the person on its latest activity with a follow-up time, else the owner. */
+  private async followUpSetter(contactId: string, owner: { name: string | null; email: string } | null): Promise<string> {
+    const a = await this.db.activity.findFirst({
+      where: { contactId, followUpAt: { not: null } },
+      orderBy: { occurredAt: "desc" },
+      select: { user: { select: { name: true, email: true } } },
+    });
+    const u = a?.user ?? owner;
+    return u ? u.name || u.email : "someone";
+  }
+
   private async syncFollowUp(contactId: string, now: Date): Promise<void> {
     const c = await this.db.contact.findUnique({ where: { id: contactId }, include: { owner: { select: { id: true, name: true, email: true } } } });
     if (!c) return;
@@ -1111,7 +1137,7 @@ export class CrmSync {
         Call_Type: "Outbound",
         ...when,
         // Zoho shows a scheduled call's note as Call Agenda; Description stays empty on scheduled calls.
-        Call_Agenda: "Follow-up set in the UIC Dialer.",
+        Call_Agenda: `Follow-up set by ${await this.followUpSetter(c.id, c.owner)} in the UIC Dialer.`,
         ...(owner ? { Owner: { id: owner } } : {}),
         ...(rec.module === "Contacts" ? { Who_Id: { id: rec.id } } : { What_Id: { id: rec.id }, $se_module: rec.module }),
       });
@@ -1231,6 +1257,11 @@ export class CrmSync {
     const ow = await this.ownerWriter(c.owner);
     if (isHold(ow)) return this.holdContact(c.id, ow.hold);
     const w = ow.w;
+    // Who made this change in UIC (null: the API, or before this was kept), for the note in Zoho.
+    const actor = c.crmChangedById
+      ? ((await this.db.user.findUnique({ where: { id: c.crmChangedById }, select: { name: true, email: true } })) ?? null)
+      : null;
+    const actorName = actor ? actor.name || actor.email : null;
     if (!id) {
       const m = await matchLeadFirst(this.client, c.phoneE164);
       if (m) {
@@ -1240,6 +1271,7 @@ export class CrmSync {
         module = "Leads";
         const owner = c.owner ? await this.ownerId(c.owner.email) : undefined;
         id = await w.create("Leads", {
+          Description: `Created by ${actorName ?? "someone"} from UIC Dialer on ${istStamp(this.now())}.`,
           Last_Name: c.name?.trim() || c.phoneE164,
           Phone: c.phoneE164,
           Lead_Source: LEAD_SOURCE,
@@ -1267,6 +1299,24 @@ export class CrmSync {
       const remove = [...synced].filter((t) => !c.tags.includes(t) && allowed.has(t));
       if (add.length) await w.request("POST", `${module}/${id}/actions/add_tags`, tagBody(add));
       if (remove.length) await w.request("POST", `${module}/${id}/actions/remove_tags`, tagBody(remove));
+      // A note on the lead: what UIC changed, who did it and when, so anyone in Zoho can see where it came from.
+      const changes = [
+        ...(created ? ["created this lead"] : module === "Leads" && c.leadStatus ? [`set Lead Status to ${c.leadStatus}`] : []),
+        ...(add.length ? [`added ${add.length === 1 ? "tag" : "tags"} ${add.join(", ")}`] : []),
+        ...(remove.length ? [`removed ${remove.length === 1 ? "tag" : "tags"} ${remove.join(", ")}`] : []),
+      ];
+      if (changes.length) {
+        const who = actorName ? `${actorName} from UIC Dialer` : "UIC Dialer";
+        await w
+          .create("Notes", {
+            Note_Title: `UIC Dialer: changed by ${actorName ?? "UIC Dialer"}`.slice(0, 120),
+            Note_Content: `${who} ${changes.join("; ")} on ${istStamp(this.now())}.`,
+            Parent_Id: { module: { api_name: module }, id },
+          })
+          .catch((e: unknown) => {
+            if (isGlobalError(e)) throw e; // the note is extra: anything else doesn't undo the change
+          });
+      }
       await this.noteShared(ow, module, id);
     } catch (err) {
       // A change already saved with the shared token keeps its Note even when a later step failed (the retry may then

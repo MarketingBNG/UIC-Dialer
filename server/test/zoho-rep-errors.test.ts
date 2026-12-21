@@ -107,6 +107,7 @@ describe("rep Zoho token errors", () => {
     expect((await t.db.call.findUniqueOrThrow({ where: { id: call.id } })).crmStatus).toBeNull();
     connected = true;
     expect((await sync.syncCall(call.id)).status).toBe("SYNCED");
+    expect(z.log.find((l) => l.path === "Calls")?.body).toContain("Logged by Rep E from UIC Dialer.");
     expect(z.writes.length).toBeGreaterThan(0);
     expect(z.writes.every((w) => w === "rep-tok")).toBe(true);
     await t.db.zohoConnection.deleteMany({ where: { userId } }); // the other tests' rep isn't connected
@@ -124,7 +125,7 @@ describe("rep Zoho token errors", () => {
 
   const mkLead = () =>
     t.db.contact.create({
-      data: { phoneE164: `+9198${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`, ownerId: userId, leadStatus: "Contacted", tags: ["hot"], crmRecordModule: "Leads", crmRecordId: `l${randomUUID().slice(0, 6)}` },
+      data: { phoneE164: `+9198${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`, ownerId: userId, crmChangedById: userId, leadStatus: "Contacted", tags: ["hot"], crmRecordModule: "Leads", crmRecordId: `l${randomUUID().slice(0, 6)}` },
     });
 
   it("a lead's status and tags go to Zoho as its owner (their own sign-in), not the shared user", async () => {
@@ -132,6 +133,10 @@ describe("rep Zoho token errors", () => {
     expect((await sync.syncContact((await mkLead()).id)).status).toBe("SYNCED");
     expect(z.writes.length).toBeGreaterThan(0);
     expect(z.writes.every((w) => w === "rep-tok")).toBe(true);
+    // A note says who changed it, from UIC Dialer.
+    const note = z.log.find((l) => l.path === "Notes");
+    expect(note?.body).toContain("Rep E from UIC Dialer set Lead Status to Contacted; added tag hot on ");
+    expect(note?.token).toBe("rep-tok");
   });
 
   it("a lead change the owner's Zoho profile may not make is saved with the shared token plus a Note on the lead saying why; their sign-in isn't marked failed", async () => {
@@ -142,7 +147,7 @@ describe("rep Zoho token errors", () => {
     expect(z.writes.length).toBeGreaterThan(0);
     expect(z.writes.every((w) => w === "shared-tok")).toBe(true);
     expect(failed).toEqual([]);
-    const note = z.log.find((l) => l.path === "Notes");
+    const note = z.log.find((l) => l.path === "Notes" && l.body.includes("why this change shows"));
     expect(note).toBeDefined();
     expect(note!.body).toContain("Rep E's own Zoho profile is not allowed");
     expect(note!.body).toContain("set Lead Status to Contacted");

@@ -69,6 +69,8 @@ export async function leadUpdate(
   cur: { leadStatus: string | null; tags: string[] },
   input: { leadStatus?: string | null | undefined; tags?: string[] | undefined },
   now = new Date(),
+  /** Who is making the change (named in the Zoho note); null = the API. */
+  actorId: string | null = null,
 ): Promise<Prisma.ContactUncheckedUpdateInput> {
   const data: Prisma.ContactUncheckedUpdateInput = {};
   if (input.leadStatus !== undefined && input.leadStatus !== cur.leadStatus) data.leadStatus = input.leadStatus;
@@ -80,6 +82,6 @@ export async function leadUpdate(
     const same = tags.length === cur.tags.length && tags.every((t) => cur.tags.includes(t));
     if (!same) data.tags = tags;
   }
-  if (Object.keys(data).length) Object.assign(data, { crmQueuedAt: now, crmAttempts: 0, crmNextAttemptAt: null });
+  if (Object.keys(data).length) Object.assign(data, { crmQueuedAt: now, crmAttempts: 0, crmNextAttemptAt: null, crmChangedById: actorId });
   return data;
 }

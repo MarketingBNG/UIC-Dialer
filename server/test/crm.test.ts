@@ -225,7 +225,9 @@ describe("CrmSync", () => {
     const put = f.calls.filter((c) => c.method === "PUT" && c.url.includes("/Calls/")).at(-1)!;
     const rec = put.body.data[0];
     expect(rec.Subject).toBe("Outbound call by Rep One – Demo booked");
-    expect(rec.Description.startsWith("Outcome: Demo booked\nNote: Thursday 3 pm\n\nAsked for a demo")).toBe(true);
+    // First paragraph: who logged it, from UIC Dialer; then the outcome.
+    expect(rec.Description).toMatch(/^Logged by .+ from UIC Dialer\.\n\n/);
+    expect(rec.Description.split("\n\n").slice(1).join("\n\n").startsWith("Outcome: Demo booked\nNote: Thursday 3 pm\n\nAsked for a demo")).toBe(true);
     expect(rec.Call_Result).toBe("Interested"); // custom outcome mapped by its base outcome
   });
 
@@ -420,7 +422,7 @@ describe("CrmSync", () => {
     expect(rec).toMatchObject({ Subject: "Missed call by Rep One", Call_Type: "Missed", Call_Duration: "00:00", What_Id: { id: "lead-m" } });
     expect(rec.Outgoing_Call_Status).toBeUndefined();
     expect(rec.Voice_Recording__s).toBeUndefined();
-    expect(rec.Description).toBe(`Call details: https://rec.example.com/calls/${known.id}`);
+    expect(rec.Description).toMatch(new RegExp(`^Logged by .+ from UIC Dialer\\.\\n\\nCall details: https://rec\\.example\\.com/calls/${known.id}$`));
 
     // Not in Zoho: skipped even with "create a Lead for unknown numbers" on.
     f.leads = [];
