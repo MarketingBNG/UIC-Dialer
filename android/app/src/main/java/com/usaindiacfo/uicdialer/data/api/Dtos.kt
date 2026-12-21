@@ -782,6 +782,8 @@ data class FollowUpItem(
     val reassignAt: String? = null,
     /** When to alert again if the lead is still not called (Settings > Sales OS); null = no second alert. */
     val remindAt: String? = null,
+    /** Zoho's own Lead Status (read only); a change notifies the rep. Null on older servers. */
+    val zohoLeadStatus: String? = null,
 )
 
 @Serializable data class FollowUpCounts(val overdue: Int = 0, val today: Int = 0)

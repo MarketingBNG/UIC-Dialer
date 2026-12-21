@@ -9,6 +9,7 @@ import { sourcesVisible } from "../ai/brief.js";
 import { headsUpBrief, salesOsResearch } from "../salesos/research.js";
 import { getSalesOsSettings, salesOsLeadsFor } from "../adminSettings/salesOs.js";
 import { SALES_OS_SOURCE } from "../salesos/sync.js";
+import { getPerfSettings } from "../routes/performance.js";
 
 /** The dashboard calls the phone "online" when its last heartbeat is newer than this. */
 export const PHONE_ONLINE_MS = 75 * 60 * 1000;
@@ -56,6 +57,8 @@ export interface FollowUpItem {
   source: string | null;
   /** The contact's Zoho Lead Status and tags (null / [] without a contact). */
   leadStatus: string | null;
+  /** Zoho's own Lead Status (read only); the phone notifies the rep when it changes. */
+  zohoLeadStatus?: string | null;
   tags: string[];
   /** Short call brief for the phone's heads-up: next call plan goal/opener and Sales OS tier/why/opener (null: none). */
   brief: string | null;
@@ -79,7 +82,7 @@ export function countItems(items: FollowUpItem[]) {
   return { overdue, today: items.length - overdue };
 }
 
-const contactSelect = { id: true, phoneE164: true, name: true, company: true, status: true, nextFollowUpAt: true, source: true, leadStatus: true, tags: true } as const;
+const contactSelect = { id: true, phoneE164: true, name: true, company: true, status: true, nextFollowUpAt: true, source: true, leadStatus: true, zohoLeadStatus: true, tags: true } as const;
 type ContactLite = Prisma.ContactGetPayload<{ select: typeof contactSelect }>;
 const taskInclude = {
   contact: { select: contactSelect },
@@ -114,6 +117,7 @@ function contactItem(c: ContactLite, start: Date, notes: Map<string, string>): F
     lastNote: notes.get(c.id) ?? null,
     source: c.source,
     leadStatus: c.leadStatus,
+    zohoLeadStatus: c.zohoLeadStatus,
     tags: c.tags,
     brief: null,
   };
@@ -135,6 +139,7 @@ function taskItem(t: TaskRow, notes: Map<string, string>, start: Date = istDay()
     lastNote: (t.contactId && notes.get(t.contactId)) || null,
     source: t.contact?.source ?? null,
     leadStatus: t.contact?.leadStatus ?? null,
+    zohoLeadStatus: t.contact?.zohoLeadStatus ?? null,
     tags: t.contact?.tags ?? [],
     brief: null,
     ...(t.kind === "NEW_LEAD" && (t.leadEvent?.slaDueAt || t.leadEvent?.reassignAt)
@@ -146,6 +151,18 @@ function taskItem(t: TaskRow, notes: Map<string, string>, start: Date = istDay()
 /** The phone's second "call now" alert for a new Sales OS lead: at its call-by time (Settings > Sales OS). */
 export function applyLeadReminders(items: FollowUpItem[], on: boolean) {
   for (const i of items) if (i.kind === "NEW_LEAD" && i.slaDueAt !== undefined) i.remindAt = on ? (i.slaDueAt ?? null) : null;
+}
+
+/**
+ * Every other new lead: the phone's "not called yet" alert once the lead is past the Performance limit (Settings on the
+ * Performance page, default 30 m after it arrived). Only recent ones, so an old untouched lead doesn't ring now.
+ */
+export function applyLateLeadReminders(items: FollowUpItem[], limitMin: number, now = new Date()) {
+  for (const i of items) {
+    if (i.kind !== "NEW_LEAD" || i.slaDueAt !== undefined || i.remindAt) continue;
+    const at = new Date(new Date(i.dueAt).getTime() + limitMin * 60_000);
+    if (at.getTime() >= now.getTime() - 15 * 60_000) i.remindAt = at;
+  }
 }
 
 /**
@@ -257,6 +274,7 @@ export async function followUpsToday(deps: Deps, userId: string, now = new Date(
   const briefs = await briefsFor(deps, userId, [...new Map(all.map((i) => [i.contactId!, { id: i.contactId!, phoneE164: i.phoneE164 }])).values()]);
   for (const i of all) i.brief = briefs.get(i.contactId!) ?? null;
   applyLeadReminders(items, sos.leadReminder);
+  applyLateLeadReminders(items, (await getPerfSettings(deps.db)).leadUntouchedMin, now);
   return {
     items,
     upcoming: upcomingItems,

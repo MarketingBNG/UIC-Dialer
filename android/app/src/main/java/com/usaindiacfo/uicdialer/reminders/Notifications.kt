@@ -25,6 +25,7 @@ object Notifications {
     const val CALLER_ID = 9002
     const val MISSED_SUMMARY_ID = 9003
     const val NEW_LEADS_SUMMARY_ID = 9007
+    const val ZOHO_SUMMARY_ID = 9008
     const val SIGNED_OUT_ID = 9006
 
     fun createChannels(context: Context) {
@@ -170,6 +171,30 @@ object Notifications {
             .addAction(0, "WhatsApp", action(context, NotificationActionActivity.ACTION_WHATSAPP, item.phoneE164, id, item.key))
             .build()
         notify(context, id, n)
+    }
+
+    /** A lead's Lead Status changed in Zoho. */
+    fun showZohoStatus(context: Context, item: com.usaindiacfo.uicdialer.data.api.FollowUpItem) {
+        val tag = "zoho:${item.contactId}"
+        val n = NotificationCompat.Builder(context, CH_FOLLOWUPS)
+            .setSmallIcon(R.drawable.ic_stat_call)
+            .setContentTitle("${item.name?.takeIf { it.isNotBlank() } ?: item.phoneE164}: ${item.zohoLeadStatus}")
+            .setContentText("Lead Status changed in Zoho")
+            .setAutoCancel(true)
+            .setContentIntent(openApp(context, "today", null, tag))
+            .build()
+        notify(context, tag.hashCode(), n)
+    }
+
+    fun showZohoSummary(context: Context, count: Int) {
+        val n = NotificationCompat.Builder(context, CH_FOLLOWUPS)
+            .setSmallIcon(R.drawable.ic_stat_call)
+            .setContentTitle("$count leads changed in Zoho")
+            .setContentText("Their Lead Status changed in Zoho")
+            .setAutoCancel(true)
+            .setContentIntent(openApp(context, "today", null, "zoho-summary"))
+            .build()
+        notify(context, ZOHO_SUMMARY_ID, n)
     }
 
     /** Many new leads at once (a batch from Sales OS, or the first sync): one notification instead of a flood. */

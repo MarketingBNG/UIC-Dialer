@@ -6,7 +6,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.work.CoroutineWorker
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -34,6 +38,7 @@ import java.util.concurrent.TimeUnit
 object Reminders {
     const val SYNC = "uic-reminder-sync"
     const val MORNING = "uic-morning-summary"
+    const val LEAD_CHECK = "uic-lead-check"
 
     /** More missed calls than this in one scan get one summary notification instead of one each. */
     private const val MAX_MISSED_NOTIFICATIONS = 3
@@ -44,6 +49,13 @@ object Reminders {
     fun init(context: Context) {
         Notifications.createChannels(context)
         enqueueSync(context, ExistingWorkPolicy.KEEP)
+        // New leads, late leads and Zoho changes: checked every 15 minutes (Android's shortest), no Firebase.
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            LEAD_CHECK, ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<ReminderSyncWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build(),
+        )
         scheduleMorning(context, ExistingWorkPolicy.KEEP)
     }
 
@@ -138,12 +150,24 @@ object Reminders {
             c.dncCheck.prefetch(today.items.map { it.phoneE164 })
             ReminderScheduler.reschedule(context, today)
             notifyNewLeads(context, today.items)
+            notifyZohoStatus(context, today.items + today.upcoming)
             true
         } catch (_: IOException) {
             false
         } catch (_: kotlinx.serialization.SerializationException) { // e.g. a proxy page with status 200
             false
         }
+    }
+
+    /** "Zoho: <name> is now <status>" when a lead's Zoho Lead Status changes (not the first time it is seen). */
+    fun notifyZohoStatus(context: Context, items: List<FollowUpItem>) {
+        val store = ReminderStore(context)
+        val seen = store.zohoStatuses
+        val now = items.filter { it.contactId != null && !it.zohoLeadStatus.isNullOrBlank() }.associateBy({ it.contactId!! }, { it })
+        val changed = now.filter { (id, it) -> seen[id] != null && seen[id] != it.zohoLeadStatus }.values
+        if (changed.size > MAX_NEW_LEAD_NOTIFICATIONS) Notifications.showZohoSummary(context, changed.size)
+        else changed.forEach { Notifications.showZohoStatus(context, it) }
+        store.zohoStatuses = seen + now.mapValues { it.value.zohoLeadStatus!! }
     }
 
     /** "New lead: <name>" once per NEW_LEAD task (the server assigned the lead to this rep). */
