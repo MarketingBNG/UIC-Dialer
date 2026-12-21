@@ -8,10 +8,10 @@ import { formatDuration, formatWhen, istDay } from "../format";
 import { Empty, ErrorBox, FormError, Hint, PageHeader, Pill, Spinner } from "../ui";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
 import { DateInput } from "@/components/ui/date-input";
 import { RankedBars, StackedBars } from "../components/Charts";
 
@@ -85,7 +85,8 @@ export function PerformancePage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Performance" subtitle="Calls, what was discussed, and anything running late." />
-      <div className="flex flex-wrap items-end gap-4">
+      {/* Filters stay on screen while scrolling (below the phone header on small screens). */}
+      <div className="sticky top-[calc(3.5rem+env(safe-area-inset-top))] z-20 flex flex-wrap items-end gap-4 rounded-lg border bg-background/95 px-3 py-3 shadow-sm backdrop-blur md:top-2">
         <div>
           <Label htmlFor="pf-from">From</Label>
           <DateInput id="pf-from" value={from} max={to} onChange={(e) => setFrom(e.target.value || from)} />
@@ -94,18 +95,24 @@ export function PerformancePage() {
           <Label htmlFor="pf-to">To</Label>
           <DateInput id="pf-to" value={to} min={from} max={today} onChange={(e) => setTo(e.target.value || to)} />
         </div>
+        {reps.data.items.length > 1 && (
+          <div className="min-w-56">
+            <Label htmlFor="pf-person">Person</Label>
+            <NativeSelect id="pf-person" value={repId} onChange={(e) => setRepId(e.target.value)}>
+              {reps.data.items.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {repName(r)}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
+        )}
       </div>
-      {isAdmin && reps.data.items.length > 1 && <TeamRankingCard reps={reps.data.items} from={from} to={to} onPick={(id) => { setRepId(id); document.getElementById("perf-person")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} />}
-      {isAdmin && (
-        <Tabs id="perf-person" value={repId} onValueChange={setRepId} className="w-full min-w-0 scroll-mt-4">
-          <TabsList className="h-auto w-full flex-wrap justify-start">
-            {reps.data.items.map((r) => (
-              <TabsTrigger key={r.id} value={r.id}>
-                {repName(r)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+      {isAdmin && reps.data.items.length > 1 && (
+        <TeamRankingCard reps={reps.data.items} from={from} to={to} onPick={(id) => { setRepId(id); document.getElementById("perf-person")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} />
+      )}
+      {repId && reps.data.items.length > 1 && (
+        <h2 id="perf-person" className="scroll-mt-28 text-lg font-semibold">{repName(reps.data.items.find((r) => r.id === repId) ?? reps.data.items[0]!)}</h2>
       )}
       {repId && (
         <>
@@ -354,7 +361,8 @@ function SummaryCard({ repId, from, to }: { repId: string; from: string; to: str
                 )}
               </div>
             </div>}
-            <Table>
+            <div className="max-h-96 overflow-auto rounded-md border [&_[data-slot=table-container]]:overflow-visible">
+<Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Day</TableHead>
@@ -382,6 +390,7 @@ function SummaryCard({ repId, from, to }: { repId: string; from: string; to: str
                 ))}
               </TableBody>
             </Table>
+</div>
           </>
         )}
       </CardContent>
@@ -470,7 +479,8 @@ function DelaysCard({ repId, from, to }: { repId: string; from: string; to: stri
           {q.data.followUps.length === 0 ? (
             <Hint>None. Every follow-up is on time.</Hint>
           ) : (
-            <Table>
+            <div className="max-h-96 overflow-auto rounded-md border [&_[data-slot=table-container]]:overflow-visible">
+<Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Who</TableHead>
@@ -492,6 +502,7 @@ function DelaysCard({ repId, from, to }: { repId: string; from: string; to: stri
                 ))}
               </TableBody>
             </Table>
+</div>
           )}
         </section>
         <section>
@@ -502,7 +513,8 @@ function DelaysCard({ repId, from, to }: { repId: string; from: string; to: stri
           {q.data.newLeads.length === 0 ? (
             <Hint>No new leads given to this rep in these dates.</Hint>
           ) : (
-            <Table>
+            <div className="max-h-96 overflow-auto rounded-md border [&_[data-slot=table-container]]:overflow-visible">
+<Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Lead</TableHead>
@@ -528,6 +540,7 @@ function DelaysCard({ repId, from, to }: { repId: string; from: string; to: stri
                 ))}
               </TableBody>
             </Table>
+</div>
           )}
         </section>
       </CardContent>
@@ -608,7 +621,8 @@ function EmailCard({ repId, from, to }: { repId: string; from: string; to: strin
         {shown.length === 0 ? (
           <Hint>{onlyLate ? "Nothing late." : "No mail in these dates."}</Hint>
         ) : (
-          <Table>
+          <div className="max-h-96 overflow-auto rounded-md border [&_[data-slot=table-container]]:overflow-visible">
+<Table>
             <TableHeader>
               <TableRow>
                 <TableHead>From</TableHead>
@@ -637,6 +651,7 @@ function EmailCard({ repId, from, to }: { repId: string; from: string; to: strin
               ))}
             </TableBody>
           </Table>
+</div>
         )}
       </CardContent>
     </Card>
@@ -665,7 +680,7 @@ function CallsCard({ repId, from, to }: { repId: string; from: string; to: strin
         ) : rows.length === 0 ? (
           <Hint>No calls in these dates.</Hint>
         ) : (
-          <ul className="divide-y">
+          <ul className="max-h-[32rem] divide-y overflow-y-auto">
             {rows.map((c) => (
               <li key={`${c.kind}-${c.id}`} className="py-3">
                 <div className="flex flex-wrap items-center gap-2 text-sm">
