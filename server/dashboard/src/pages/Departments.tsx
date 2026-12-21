@@ -233,20 +233,24 @@ function Zone({
     e.dataTransfer.dropEffect = "move";
     if (!isOver) setOver(id);
   };
+  // The whole zone takes the drop (a big card: its title and hint too), not only the dashed box inside it.
+  const dnd = {
+    onDragOver: accept,
+    onDragEnter: accept,
+    onDragLeave: (e: DragEvent) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null);
+    },
+    onDrop: (e: DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setOver(null);
+      const uid = e.dataTransfer.getData(DRAG_TYPE);
+      if (uid) onDrop(uid);
+    },
+  };
   const body = (
     <div
-      onDragOver={accept}
-      onDragEnter={accept}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null);
-      }}
-      onDrop={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setOver(null);
-        const uid = e.dataTransfer.getData(DRAG_TYPE);
-        if (uid) onDrop(uid);
-      }}
+      
       className={`space-y-2 rounded-lg border-2 border-dashed p-2 transition-colors ${
         isOver ? "border-primary bg-primary/5" : "border-transparent"
       } ${compact ? "min-h-14" : "min-h-24"}`}
@@ -256,7 +260,7 @@ function Zone({
   );
   if (compact)
     return (
-      <div>
+      <div {...dnd}>
         <div className="mb-1 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
           {icon}
           {title}
@@ -266,7 +270,7 @@ function Zone({
       </div>
     );
   return (
-    <Card className={`gap-2 p-4 ${tone === "muted" ? "bg-muted/40" : ""}`}>
+    <Card {...dnd} className={`gap-2 p-4 ${tone === "muted" ? "bg-muted/40" : ""}`}>
       <div>
         <div className="flex items-center gap-1.5 font-semibold">
           {icon}
