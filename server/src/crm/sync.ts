@@ -397,6 +397,7 @@ export class CrmSync {
    */
   async claim(limit = CRM_BATCH): Promise<string[]> {
     await this.refresh();
+    await this.releaseConnected();
     const now = this.now();
     const rows = await this.db.$queryRaw<{ id: string }[]>`
       UPDATE "calls" SET "crm_locked_until" = ${new Date(now.getTime() + CRM_LEASE_MS)}
@@ -532,17 +533,22 @@ export class CrmSync {
   }
 
   /**
-   * The rep's own Zoho sign-in writes their call (Created By = the rep). If Zoho refuses their token, it is marked failed
-   * (they connect again) and the call goes with the shared token; a record their Zoho profile may not write also goes
-   * with the shared token, this time only.
+   * A call is written to Zoho only as the rep who made it (their own Zoho sign-in): the shared token's user (the
+   * owner, 21 Dec 2026) shows only on what he does himself. Rep not connected, or Zoho refused their sign-in: the call
+   * waits (WAITING_ZOHO, "Waiting for …", looked at again hourly, released at once when they connect). Their Zoho
+   * profile may not write it (NO_PERMISSION / 403): saved with the shared token plus a Note on the Call saying why. A
+   * rate limit / Zoho busy on their sign-in: just this call is retried later (plain error, not a global pause). Reps'
+   * own sign-ins switched off (Settings > Zoho CRM) or not set up: the shared client, as before.
    */
   private async syncWithRep(callId: string, fieldsOnly: boolean): Promise<CrmStatus | "SKIPPED"> {
     const reps = this.o.reps;
-    const userId = reps && this.cur.useRepZoho !== false && !fieldsOnly
-      ? (await this.db.call.findUnique({ where: { id: callId }, select: { userId: true } }))?.userId
-      : undefined;
-    const own = userId ? await reps!.clientFor(userId).catch(() => null) : null;
-    if (!own) return this.syncInner(callId, fieldsOnly, this.client);
+    if (!reps || this.cur.useRepZoho === false) return this.syncInner(callId, fieldsOnly, this.client);
+    const rep = (await this.db.call.findUnique({ where: { id: callId }, select: { user: { select: { id: true, name: true, email: true } } } }))?.user;
+    if (!rep) return this.syncInner(callId, fieldsOnly, this.client);
+    const who = rep.name || rep.email;
+    const own = await reps.clientFor(rep.id).catch(() => null);
+    // The older-calls fill skips reps who aren't connected (oldFieldsSql); one who just dropped off is left for later.
+    if (!own) return fieldsOnly ? "SKIPPED" : this.holdCall(callId, `${who} to connect Zoho`);
     // Searches still use the shared client: only an error the rep's own client threw is the rep's.
     const fromRep = new WeakSet<object>();
     const tagged = new Proxy(own, {
@@ -562,18 +568,34 @@ export class CrmSync {
     });
     try {
       const r = await this.syncInner(callId, fieldsOnly, tagged);
-      await reps!.markUsed(userId!).catch(() => {});
+      await reps.markUsed(rep.id).catch(() => {});
       return r;
     } catch (err) {
       if (!(err && typeof err === "object" && fromRep.has(err))) throw err;
       const kind = repTokenError(err);
-      // A rate limit / Zoho error on one rep's token is per user: send this call with the shared token instead of
-      // pausing everyone's sync.
+      if (kind === "auth") {
+        await reps.markFailed(rep.id, err instanceof Error ? err.message : String(err));
+        return fieldsOnly ? "SKIPPED" : this.holdCall(callId, `${who} to connect Zoho again`);
+      }
+      if (kind === "permission") {
+        const r = await this.syncInner(callId, fieldsOnly, this.client);
+        const crmCallId = (await this.db.call.findUnique({ where: { id: callId }, select: { crmCallId: true } }))?.crmCallId;
+        if (crmCallId) await this.noteShared({ w: this.client, who, viaShared: ["logged this call"] }, "Calls", crmCallId);
+        return r;
+      }
       const busy = err instanceof ZohoError && (err.status === 429 || err.status >= 500);
-      if (!kind && !busy) throw err;
-      if (kind === "auth") await reps!.markFailed(userId!, err instanceof Error ? err.message : String(err));
-      return this.syncInner(callId, fieldsOnly, this.client);
+      if (busy) throw new Error(`Zoho as ${who}: ${err instanceof Error ? err.message : String(err)}`);
+      throw err;
     }
+  }
+
+  /** The call waits for its rep's Zoho sign-in (see syncWithRep); no try is counted. */
+  private async holdCall(callId: string, what: string): Promise<typeof WAITING_ZOHO> {
+    await this.db.call.update({
+      where: { id: callId },
+      data: { crmStatus: WAITING_ZOHO, crmSyncError: `${WAITING_NOTE}${what}`.slice(0, 500), crmNextAttemptAt: new Date(this.now().getTime() + WAIT_RECHECK_MS) },
+    });
+    return WAITING_ZOHO;
   }
 
   /**
@@ -849,12 +871,15 @@ export class CrmSync {
     const cutoff = await fieldsBackfillCutoff(this.db);
     if (!cutoff) return [];
     const now = this.now();
+    // Rewritten only as the rep who made the call: reps not connected to Zoho wait until they are.
+    const repMode = !!this.o.reps && this.cur.useRepZoho !== false;
     const rows = await this.db.$queryRaw<{ id: string }[]>`
       UPDATE "calls" SET "crm_locked_until" = ${new Date(now.getTime() + CRM_LEASE_MS)}
       WHERE "id" IN (
         SELECT c."id" FROM "calls" c
         WHERE ${oldFieldsSql(cutoff)}
           AND (c."crm_locked_until" IS NULL OR c."crm_locked_until" <= ${now})
+          ${repMode ? Prisma.sql`AND c."user_id" IN (SELECT "user_id" FROM "zoho_connections" WHERE "failed_at" IS NULL)` : Prisma.empty}
         ORDER BY c."started_at" DESC LIMIT ${limit}
         FOR UPDATE OF c SKIP LOCKED)
       RETURNING "id"`;
@@ -1103,6 +1128,10 @@ export class CrmSync {
       UPDATE "contacts" SET "crm_next_attempt_at" = NULL
       WHERE "crm_status" = ${WAITING_ZOHO} AND "crm_next_attempt_at" IS NOT NULL
         AND "owner_id" IN (SELECT "user_id" FROM "zoho_connections" WHERE "failed_at" IS NULL)`;
+    await this.db.$executeRaw`
+      UPDATE "calls" SET "crm_next_attempt_at" = NULL
+      WHERE "crm_status" = ${WAITING_ZOHO} AND "crm_next_attempt_at" IS NOT NULL
+        AND "user_id" IN (SELECT "user_id" FROM "zoho_connections" WHERE "failed_at" IS NULL)`;
     await this.db.$executeRaw`
       UPDATE "contacts" SET "crm_follow_up_at" = NULL, "crm_follow_up_error" = NULL
       WHERE "crm_follow_up_error" LIKE ${WAITING_NOTE + "%"}

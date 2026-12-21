@@ -38,14 +38,18 @@ export async function zohoStatus(deps: Deps, userId: string) {
   const row = available ? await deps.db.zohoConnection.findUnique({ where: { userId } }) : null;
   const { useRepZoho } = await getCrmSettings(deps.db, deps.config);
   // Their leads whose changes wait for this sign-in (status / tags, or a follow-up): never sent as the shared user.
-  const waiting = available && useRepZoho && (!row || row.failedAt)
+  const ask = available && useRepZoho && (!row || row.failedAt);
+  const waiting = ask
     ? await deps.db.contact.count({
         where: { ownerId: userId, OR: [{ crmStatus: WAITING_ZOHO }, { crmFollowUpError: { startsWith: WAITING_NOTE } }] },
       })
     : 0;
+  const waitingCalls = ask ? await deps.db.call.count({ where: { userId, crmStatus: WAITING_ZOHO } }) : 0;
   return {
     /** Leads of theirs waiting to go to Zoho until they connect. */
     waiting,
+    /** Their calls waiting to go to Zoho until they connect. */
+    waitingCalls,
     // Off (no Zoho client set up, or Settings > Zoho CRM switched off): nothing to ask reps to do.
     available: available && useRepZoho,
     connected: !!row && !row.failedAt,

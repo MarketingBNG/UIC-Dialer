@@ -87,7 +87,9 @@ export function CrmSyncLine({ crm }: { crm?: ContactCrm }) {
   if (!crm) return null;
   let text: string;
   let cls = "text-muted-foreground";
-  if (crm.queued) text = "Zoho: waiting to sync";
+  // Held until the lead's owner connects Zoho: say who it waits for.
+  if (crm.status === "WAITING_ZOHO") text = `Zoho: ${(crm.error ?? "waiting for the owner to connect Zoho").replace(/^Waiting/, "waiting")}`;
+  else if (crm.queued) text = "Zoho: waiting to sync";
   else if (crm.status === "SYNCED") text = `Zoho: synced${crm.syncedAt ? ` ${formatWhen(crm.syncedAt)}` : ""}`;
   else if (crm.status === "NO_MATCH") text = "Zoho: no matching lead found";
   else if (crm.status === "ERROR") {

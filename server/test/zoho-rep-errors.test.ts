@@ -73,13 +73,44 @@ describe("rep Zoho token errors", () => {
     expect(failed).toEqual([]);
   });
 
-  it("a rate limit on the rep's own token sends the call with the shared token instead of pausing everyone", async () => {
+  it("a rate limit on the rep's own token retries just that call later, as them: nothing goes as the shared user, nobody is paused", async () => {
     const { z, failed, sync } = setup((token, method) => (token === "rep-tok" && method !== "GET" ? Response.json({ code: "TOO_MANY_REQUESTS", status: "error", message: "slow" }, { status: 429 }) : null));
-    expect((await sync.syncCall((await mkCall()).id)).status).toBe("SYNCED");
-    expect(z.writes.length).toBeGreaterThan(0);
-    expect(z.writes.every((w) => w === "shared-tok")).toBe(true);
+    const call = await mkCall();
+    const r = await sync.syncCall(call.id);
+    expect(r.status).toBe("ERROR");
+    expect(r.error ?? "").not.toMatch(/paused/i);
+    expect(z.writes).toEqual([]);
     expect(failed).toEqual([]);
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: call.id } })).crmSyncError).toContain("Zoho as Rep E");
   });
+
+  it("a rep who hasn't connected Zoho: their call waits (nothing as the shared user) and goes as them once they connect", async () => {
+    const z = fakeZoho(() => null);
+    let connected = false;
+    const reps = { clientFor: async () => (connected ? z.client("rep-rt") : null), markUsed: async () => {}, markFailed: async () => {} } as unknown as RepZoho;
+    const sync = new CrmSync(t.db, z.client("shared-rt"), { publicUrl: "https://rec.example.com", summarizeEnabled: false, createUnknownLeads: false, reps });
+    const call = await mkCall();
+    expect((await sync.syncCall(call.id)).status).toBe("WAITING_ZOHO");
+    const held = await t.db.call.findUniqueOrThrow({ where: { id: call.id } });
+    expect(held.crmSyncError).toBe("Waiting for Rep E to connect Zoho");
+    expect(held.crmAttempts).toBe(0);
+    expect(z.writes).toEqual([]);
+    connected = true;
+    expect((await sync.syncCall(call.id)).status).toBe("SYNCED");
+    expect(z.writes.length).toBeGreaterThan(0);
+    expect(z.writes.every((w) => w === "rep-tok")).toBe(true);
+  });
+
+  it("a call the rep's Zoho profile may not write is saved with the shared token plus a Note on the Call saying why", async () => {
+    const { z, sync } = setup((token, method) => (token === "rep-tok" && method !== "GET" ? Response.json({ code: "NO_PERMISSION", status: "error", message: "no" }, { status: 403 }) : null));
+    const call = await mkCall();
+    expect((await sync.syncCall(call.id)).status).toBe("SYNCED");
+    expect(z.writes.every((w) => w === "shared-tok")).toBe(true);
+    const note = z.log.find((l) => l.path === "Notes" && l.body.includes("why this change shows"));
+    expect(note?.body).toContain("logged this call");
+    expect(note?.body).toContain('"api_name":"Calls"');
+  });
+
   const mkLead = () =>
     t.db.contact.create({
       data: { phoneE164: `+9198${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`, ownerId: userId, leadStatus: "Contacted", tags: ["hot"], crmRecordModule: "Leads", crmRecordId: `l${randomUUID().slice(0, 6)}` },

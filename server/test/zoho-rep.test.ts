@@ -233,19 +233,26 @@ describe("rep Zoho sign-in", () => {
     expect(f.writes.map((w) => w.token)).toEqual([expect.stringMatching(/^rep-tok-/), expect.stringMatching(/^rep-tok-/)]); // Call + Note
     expect((await t.db.zohoConnection.findUniqueOrThrow({ where: { userId: user.id } })).lastUsedAt).not.toBeNull();
 
-    // The rep revoked UIC in Zoho: the call goes with the shared token and the rep is asked to connect again.
+    // The rep revoked UIC in Zoho: the call waits (never sent as the shared user) and the rep is asked to connect again.
     const row = await t.db.zohoConnection.findUniqueOrThrow({ where: { userId: user.id } });
     f.dead.add(decryptToken(t.config.SESSION_SECRET, row.refreshTokenEnc));
     t.deps.repZoho = new RepZoho(t.db, { clientId: "cid", clientSecret: "sec", secret: t.config.SESSION_SECRET, accountsUrl: "https://accounts.zoho.in", fetch: f.fetch });
     const sync2 = new CrmSync(t.db, shared, { publicUrl: "https://rec.example.com", summarizeEnabled: false, createUnknownLeads: false, reps: t.deps.repZoho });
     f.writes.length = 0;
-    expect((await sync2.syncCall((await mkCall()).id)).status).toBe("SYNCED");
-    expect(f.writes.every((w) => w.token === "shared-tok")).toBe(true);
-    expect((await t.app.inject({ method: "GET", url: "/v1/me/zoho", headers: s.headers })).json()).toMatchObject({ connected: false, needsReconnect: true });
+    const waitingCall = await mkCall();
+    expect((await sync2.syncCall(waitingCall.id)).status).toBe("WAITING_ZOHO");
+    expect(f.writes).toEqual([]);
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: waitingCall.id } })).crmSyncError).toMatch(/^Waiting for .* to connect Zoho/);
+    expect((await t.app.inject({ method: "GET", url: "/v1/me/zoho", headers: s.headers })).json()).toMatchObject({ connected: false, needsReconnect: true, waitingCalls: 1 });
+    // They connect again: the waiting call goes, as them.
+    f.dead.clear();
+    await t.db.zohoConnection.update({ where: { userId: user.id }, data: { failedAt: null } });
+    await t.deps.repZoho.releaseWaiting(user.id);
+    expect((await sync2.syncCall(waitingCall.id)).status).toBe("SYNCED");
+    expect(f.writes.length).toBeGreaterThan(0);
+    expect(f.writes.every((w) => w.token.startsWith("rep-tok-"))).toBe(true);
 
     // Settings > Zoho CRM switched off: everyone uses the shared token.
-    await t.db.zohoConnection.update({ where: { userId: user.id }, data: { failedAt: null } });
-    f.dead.clear();
     const off = new CrmSync(t.db, shared, { publicUrl: "https://rec.example.com", summarizeEnabled: false, createUnknownLeads: false, useRepZoho: false, reps: t.deps.repZoho });
     f.writes.length = 0;
     expect((await off.syncCall((await mkCall()).id)).status).toBe("SYNCED");

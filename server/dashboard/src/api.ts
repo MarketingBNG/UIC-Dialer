@@ -352,7 +352,8 @@ export type AuditAction =
 /** Zoho CRM sync state of one call (absent on older servers). */
 export interface CallCrm {
   enabled: boolean;
-  status: "SYNCED" | "NO_MATCH" | "ERROR" | null;
+  /** WAITING_ZOHO: held until the rep / lead owner connects Zoho (error says who). */
+  status: "SYNCED" | "NO_MATCH" | "ERROR" | "WAITING_ZOHO" | null;
   module: string | null;
   recordId: string | null;
   recordUrl: string | null;
@@ -499,7 +500,8 @@ export interface Contact {
 }
 /** Zoho sync state for a contact's lead status and tags. */
 export interface ContactCrm {
-  status: "SYNCED" | "NO_MATCH" | "ERROR" | null;
+  /** WAITING_ZOHO: held until the rep / lead owner connects Zoho (error says who). */
+  status: "SYNCED" | "NO_MATCH" | "ERROR" | "WAITING_ZOHO" | null;
   error: string | null;
   syncedAt: string | null;
   queued: boolean;

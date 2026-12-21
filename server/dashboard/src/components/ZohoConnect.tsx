@@ -17,6 +17,8 @@ export interface ZohoStatus {
   lastError: string | null;
   /** Their leads whose changes wait for this sign-in (older servers leave it out). */
   waiting?: number;
+  /** Their calls waiting for this sign-in. */
+  waitingCalls?: number;
 }
 const ME_KEY = ["me", "zoho"] as const;
 
@@ -24,6 +26,14 @@ const ME_KEY = ["me", "zoho"] as const;
 const connect = () => {
   window.location.href = "/auth/zoho";
 };
+
+/** " 18 of your calls and 3 of your leads are waiting to go to Zoho until you do." (empty when nothing waits) */
+export function waitingText(calls: number, leads: number): string {
+  const parts = [calls ? `${calls} of your calls` : "", leads ? `${leads} of your leads` : ""].filter(Boolean);
+  if (!parts.length) return "";
+  const one = parts.length === 1 && calls + leads === 1;
+  return ` ${parts.join(" and ")} ${one ? "is" : "are"} waiting to go to Zoho until you do.`;
+}
 
 /** Every signed-in user who hasn't connected their own Zoho sees this until they do. */
 export function ZohoConnectBanner() {
@@ -39,7 +49,7 @@ export function ZohoConnectBanner() {
             ? "Zoho stopped accepting your sign-in. Connect Zoho again so your calls are logged under your name."
             : "Connect your Zoho account once, so the calls you make are logged in Zoho under your own name."}
           {/* Lead changes are only ever sent as the lead's owner: until they connect, they wait. */}
-          {!!d.waiting && ` ${d.waiting} of your ${d.waiting === 1 ? "leads is" : "leads are"} waiting to go to Zoho until you do.`}
+          {waitingText(d.waitingCalls ?? 0, d.waiting ?? 0)}
         </span>
         <Button size="sm" onClick={connect}>
           Connect Zoho

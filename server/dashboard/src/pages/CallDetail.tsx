@@ -733,7 +733,7 @@ function BackLink() {
   );
 }
 
-const CRM_LABEL = { SYNCED: "Synced", NO_MATCH: "No matching lead or contact", ERROR: "Sync failed" } as const;
+const CRM_LABEL = { SYNCED: "Synced", NO_MATCH: "No matching lead or contact", ERROR: "Sync failed", WAITING_ZOHO: "Waiting for Zoho sign-in" } as const;
 
 /** Zoho CRM link state; admins can resync. syncable: transcribed, or placed from UIC (synced even without a recording). */
 function CrmStatus({ callId, crm, isAdmin, syncable }: { callId: string; crm: CallCrm; isAdmin: boolean; syncable: boolean }) {
@@ -763,6 +763,8 @@ function CrmStatus({ callId, crm, isAdmin, syncable }: { callId: string; crm: Ca
         </p>
       )}
       {crm.status === "ERROR" && crm.error && <p className="break-words text-destructive">{crm.error}</p>}
+      {/* Held until the rep connects Zoho: never sent as the shared Zoho user. */}
+      {crm.status === "WAITING_ZOHO" && crm.error && <p className="break-words text-muted-foreground">{crm.error}</p>}
       {isAdmin && syncable && (
         <Button variant="outline" className="mt-2 min-h-11 w-full" disabled={run.isPending} onClick={() => run.mutate()}>
           <RefreshCw /> {run.isPending ? "Syncing…" : "Resync to CRM"}
