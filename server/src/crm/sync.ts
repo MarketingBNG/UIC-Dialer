@@ -15,7 +15,7 @@ import { getAiSettings } from "../adminSettings/ai.js";
 import { getCrmSettings } from "../adminSettings/crm.js";
 import { SALES_OS_SOURCE } from "../salesos/sync.js";
 import { type FillNamesResult, fillNames, isRealName, nameOf, zohoNameIndex } from "./names.js";
-import { type RepZoho, repTokenError } from "./repZoho.js";
+import { type RepZoho, WAITING_NOTE, WAITING_ZOHO, repTokenError } from "./repZoho.js";
 import { type ZohoClient, ZohoError, type ZohoModule, type ZohoRecord, isGlobalError } from "./zoho.js";
 
 const MIN = 60_000;
@@ -70,7 +70,13 @@ const USERS_TTL_MS = 60 * MIN;
 export const NOTE_MAX_CHARS = 30_000;
 export const LEAD_SOURCE = "UIC Dialer";
 
-export type CrmStatus = "SYNCED" | "NO_MATCH" | "ERROR";
+export type CrmStatus = "SYNCED" | "NO_MATCH" | "ERROR" | typeof WAITING_ZOHO;
+/** A lead change that waits for someone (see ownerWriter): what for, shown as "Waiting for …". */
+type Hold = { hold: string };
+const isHold = (w: ZohoClient | Hold): w is Hold => "hold" in w && typeof (w as Hold).hold === "string";
+class HoldError extends Error {}
+/** Held lead changes are looked at again this often (an owner assigned since, or connected on another server). */
+const WAIT_RECHECK_MS = 60 * 60_000;
 
 /** The admin-editable part of the sync options; read again (cached settings) at the start of every pass. */
 export interface CrmLiveOptions {
@@ -446,17 +452,20 @@ export class CrmSync {
 
   /**
    * The writer for a lead's own changes (status, tags, a new Lead, its scheduled follow-up): the owner's own Zoho sign-in,
-   * so Zoho shows the rep, not the user of the shared token (21 Dec 2026: lead changes all showed Karan Narania). Each
-   * write that the rep's token can't do (refused sign-in, profile not allowed, rate limit / Zoho busy) is sent again
-   * with the shared token at once, so nothing is held back. Off (Settings > Zoho "reps' own sign-in"), or no owner /
-   * not connected: the shared client.
+   * so Zoho shows the rep. Never the shared token's user (21 Dec 2026: lead changes all showed Karan Narania, and the
+   * owner asked that his name never be used for them): no owner, or an owner who hasn't connected Zoho (or whose
+   * sign-in Zoho refused), gives a Hold, and the change waits until they connect (RepZoho.releaseWaiting). A write
+   * their sign-in can't make right now (profile not allowed, rate limit, Zoho busy) fails just this lead (retried
+   * later, as them), without pausing everyone's sync. Reps' own sign-ins switched off (Settings > Zoho CRM) or not set
+   * up at all: the shared client, as before.
    */
-  private async ownerWriter(userId: string | null | undefined): Promise<ZohoClient> {
+  private async ownerWriter(owner: { id: string; name: string | null; email: string } | null): Promise<ZohoClient | Hold> {
     const reps = this.o.reps;
-    if (!reps || !userId || this.cur.useRepZoho === false) return this.client;
-    const own = await reps.clientFor(userId).catch(() => null);
-    if (!own) return this.client;
-    const shared = this.client;
+    if (!reps || this.cur.useRepZoho === false) return this.client;
+    if (!owner) return { hold: "a rep to own this lead (assign it), then their Zoho sign-in" };
+    const who = owner.name || owner.email;
+    const own = await reps.clientFor(owner.id).catch(() => null);
+    if (!own) return { hold: `${who} to connect Zoho` };
     return new Proxy(own, {
       get(target, prop, recv) {
         const v = Reflect.get(target, prop, recv);
@@ -464,15 +473,18 @@ export class CrmSync {
         return async (...args: unknown[]) => {
           try {
             const r = await v.apply(target, args);
-            await reps.markUsed(userId).catch(() => {});
+            await reps.markUsed(owner.id).catch(() => {});
             return r;
           } catch (err) {
             const kind = repTokenError(err);
             const busy = err instanceof ZohoError && (err.status === 429 || err.status >= 500);
-            if (!kind && !busy) throw err;
-            if (kind === "auth") await reps.markFailed(userId, err instanceof Error ? err.message : String(err));
-            const fn = Reflect.get(shared, prop) as (...a: unknown[]) => unknown;
-            return fn.apply(shared, args);
+            if (kind === "auth") {
+              await reps.markFailed(owner.id, err instanceof Error ? err.message : String(err));
+              throw new HoldError(`${who} to connect Zoho again`);
+            }
+            // Only this lead fails (a plain error: not a global one that would pause everyone).
+            if (kind || busy) throw new Error(`Zoho as ${who}: ${err instanceof Error ? err.message : String(err)}`);
+            throw err;
           }
         };
       },
@@ -958,19 +970,25 @@ export class CrmSync {
   }
 
   private async syncFollowUp(contactId: string, now: Date): Promise<void> {
-    const c = await this.db.contact.findUnique({ where: { id: contactId }, include: { owner: { select: { email: true } } } });
+    const c = await this.db.contact.findUnique({ where: { id: contactId }, include: { owner: { select: { id: true, name: true, email: true } } } });
     if (!c) return;
     const next = c.nextFollowUpAt;
-    // The scheduled call is written as the lead's owner too (their own Zoho sign-in), like their logged calls.
-    const w = await this.ownerWriter(c.ownerId);
     const mark = (data: { crmFollowUpCallId?: string | null; crmFollowUpError?: string | null }) =>
       this.db.contact.update({ where: { id: c.id }, data: { crmFollowUpAt: next, crmFollowUpError: null, ...data } });
+    // The scheduled call is written as the lead's owner too (their own Zoho sign-in), like their logged calls; nobody to
+    // write as: noted and left until they connect (RepZoho.releaseWaiting) or the follow-up changes.
+    const ow = await this.ownerWriter(c.owner);
+    if (isHold(ow)) {
+      await mark({ crmFollowUpError: `${WAITING_NOTE}${ow.hold}` });
+      return;
+    }
+    const w = ow;
     try {
       if (!next) {
         // Cleared (done, or the outcome needs no follow-up): the Zoho one stops being a pending callback.
         if (c.crmFollowUpCallId) {
           await w.update("Calls", c.crmFollowUpCallId, { Outgoing_Call_Status: "Cancelled" }).catch((e: unknown) => {
-            if (isGlobalError(e)) throw e; // refused (picklist) or gone: nothing more to do
+            if (isGlobalError(e) || e instanceof HoldError) throw e; // refused (picklist) or gone: nothing more to do
           });
         }
         await mark({ crmFollowUpCallId: null });
@@ -1013,6 +1031,7 @@ export class CrmSync {
       await mark({ crmFollowUpCallId: id });
     } catch (e) {
       if (isGlobalError(e)) throw e;
+      if (e instanceof HoldError) return void (await mark({ crmFollowUpError: `${WAITING_NOTE}${e.message}` }));
       await mark({ crmFollowUpError: (e instanceof Error ? e.message : String(e)).slice(0, 500) });
     }
   }
@@ -1051,6 +1070,7 @@ export class CrmSync {
     try {
       return await this.syncContactInner(contactId);
     } catch (err) {
+      if (err instanceof HoldError) return this.holdContact(contactId, err.message);
       const msg = (err instanceof Error ? err.message : String(err)).slice(0, 500);
       if (isGlobalError(err)) throw new CrmGlobalError(msg);
       const c = await this.db.contact.findUnique({ where: { id: contactId }, select: { crmAttempts: true } });
@@ -1071,13 +1091,22 @@ export class CrmSync {
     }
   }
 
+  /** Waits (see ownerWriter): still queued, looked at again in WAIT_RECHECK_MS or as soon as the owner connects. */
+  private async holdContact(contactId: string, what: string): Promise<typeof WAITING_ZOHO> {
+    await this.db.contact.update({
+      where: { id: contactId },
+      data: { crmStatus: WAITING_ZOHO, crmSyncError: `${WAITING_NOTE}${what}`.slice(0, 500), crmNextAttemptAt: new Date(this.now().getTime() + WAIT_RECHECK_MS) },
+    });
+    return WAITING_ZOHO;
+  }
+
   /**
    * Pushes the contact's Lead Status and tags to its Zoho record (found by phone: Leads first, then Contacts).
    * Leads get Lead_Status (PUT) and tags; Contacts only tags (they have no Lead_Status). Tags removed in UIC are
    * removed in Zoho only when they are on the allowed list (tags added in Zoho by hand are left alone).
    */
   private async syncContactInner(contactId: string): Promise<CrmStatus | "SKIPPED"> {
-    const c = await this.db.contact.findUnique({ where: { id: contactId }, include: { owner: { select: { email: true } } } });
+    const c = await this.db.contact.findUnique({ where: { id: contactId }, include: { owner: { select: { id: true, name: true, email: true } } } });
     if (!c) return "SKIPPED";
     const now = this.now();
     const queuedAt = c.crmQueuedAt;
@@ -1088,8 +1117,9 @@ export class CrmSync {
     let module = c.crmRecordModule as ZohoModule | null;
     let id = module ? c.crmRecordId : null;
     let created = false;
-    // Writes as the lead's owner (their own Zoho sign-in); searches stay on the shared client.
-    const w = await this.ownerWriter(c.ownerId);
+    // Writes as the lead's owner (their own Zoho sign-in); searches stay on the shared client. Nobody to write as: wait.
+    const w = await this.ownerWriter(c.owner);
+    if (isHold(w)) return this.holdContact(c.id, w.hold);
     if (!id) {
       const m = await matchLeadFirst(this.client, c.phoneE164);
       if (m) {

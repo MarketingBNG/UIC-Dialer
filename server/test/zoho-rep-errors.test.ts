@@ -89,11 +89,47 @@ describe("rep Zoho token errors", () => {
     expect(z.writes.every((w) => w === "rep-tok")).toBe(true);
   });
 
-  it("a lead change the owner's Zoho profile may not make goes with the shared token; their sign-in isn't marked failed", async () => {
+  it("a lead change the owner's Zoho profile may not make is never sent as the shared user: that lead fails (retried later), their sign-in isn't marked failed", async () => {
     const { z, failed, sync } = setup((token, method) => (token === "rep-tok" && method !== "GET" ? Response.json({ code: "NO_PERMISSION", status: "error", message: "no" }, { status: 403 }) : null));
-    expect((await sync.syncContact((await mkLead()).id)).status).toBe("SYNCED");
-    expect(z.writes.length).toBeGreaterThan(0);
-    expect(z.writes.every((w) => w === "shared-tok")).toBe(true);
+    const lead = await mkLead();
+    expect((await sync.syncContact(lead.id)).status).toBe("ERROR");
+    expect(z.writes).toEqual([]);
     expect(failed).toEqual([]);
+    expect((await t.db.contact.findUniqueOrThrow({ where: { id: lead.id } })).crmSyncError).toContain("Zoho as Rep E");
+  });
+
+  it("an owner who hasn't connected Zoho, or no owner: the change waits (nothing written as the shared user) and goes as them once they connect", async () => {
+    const z = fakeZoho(() => null);
+    let connected = false;
+    const reps = {
+      clientFor: async () => (connected ? z.client("rep-rt") : null),
+      markUsed: async () => {},
+      markFailed: async () => {},
+    } as unknown as RepZoho;
+    const sync = new CrmSync(t.db, z.client("shared-rt"), { publicUrl: "https://rec.example.com", summarizeEnabled: false, createUnknownLeads: false, reps });
+    const lead = await mkLead();
+    expect((await sync.syncContact(lead.id)).status).toBe("WAITING_ZOHO");
+    const held = await t.db.contact.findUniqueOrThrow({ where: { id: lead.id } });
+    expect(held.crmSyncError).toBe("Waiting for Rep E to connect Zoho");
+    expect(held.crmNextAttemptAt!.getTime()).toBeGreaterThan(Date.now() + 30 * 60_000);
+    expect(z.writes).toEqual([]);
+    // The banner tells them.
+    const me = await t.sessionFor((await t.db.user.findUniqueOrThrow({ where: { id: userId } })).email);
+    t.deps.repZoho ??= reps;
+    const st = (await t.app.inject({ method: "GET", url: "/api/me/zoho", headers: me })).json();
+    expect(st.available).toBe(true);
+    expect(st.waiting).toBeGreaterThanOrEqual(1);
+    // No owner: waits too.
+    const orphan = await t.db.contact.create({ data: { phoneE164: `+9197${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`, leadStatus: "Contacted", crmRecordModule: "Leads", crmRecordId: "lx1" } });
+    expect((await sync.syncContact(orphan.id)).status).toBe("WAITING_ZOHO");
+    expect((await t.db.contact.findUniqueOrThrow({ where: { id: orphan.id } })).crmSyncError).toContain("a rep to own this lead");
+    // They connect: released at once and written as them.
+    connected = true;
+    const { RepZoho: RealRepZoho } = await import("../src/crm/repZoho.js");
+    await RealRepZoho.prototype.releaseWaiting.call({ db: t.db }, userId);
+    expect((await t.db.contact.findUniqueOrThrow({ where: { id: lead.id } })).crmNextAttemptAt).toBeNull();
+    expect((await sync.syncContact(lead.id)).status).toBe("SYNCED");
+    expect(z.writes.length).toBeGreaterThan(0);
+    expect(z.writes.every((w) => w === "rep-tok")).toBe(true);
   });
 });

@@ -87,6 +87,13 @@ export function repTokenError(err: unknown): "auth" | "permission" | null {
   return null;
 }
 
+/**
+ * Lead changes (status, tags, new Lead, scheduled follow-up) are written only as the lead's owner, never as the shared
+ * Zoho user. While the owner hasn't connected Zoho (or the lead has no owner) they wait with this status / note.
+ */
+export const WAITING_ZOHO = "WAITING_ZOHO";
+export const WAITING_NOTE = "Waiting for ";
+
 export class RepZoho {
   private readonly clients = new Map<string, { key: string; client: ZohoClient }>();
   private readonly fetch: typeof fetch;
@@ -164,6 +171,8 @@ export class RepZoho {
       const old = await this.db.zohoConnection.findUnique({ where: { userId } });
       row = await this.db.zohoConnection.upsert({ where: { userId }, create: { userId, ...data }, update: data });
       this.clients.delete(userId);
+      // Their lead changes that waited for this sign-in go to Zoho on the next pass, now as them.
+      await this.releaseWaiting(userId).catch(() => {});
       // The replaced token is no longer needed: revoke it so it doesn't count against the rep's Zoho token limit.
       if (old) await this.revokeStored(old.refreshTokenEnc, old.accountsUrl).catch(() => {});
     } catch (e) {
@@ -236,6 +245,12 @@ export class RepZoho {
   }
 
   /** Zoho refused the rep's token: their calls use the shared token until they connect again. */
+  /** Lead changes and follow-ups held for this rep's Zoho sign-in: sent again on the next pass. */
+  async releaseWaiting(userId: string) {
+    await this.db.contact.updateMany({ where: { ownerId: userId, crmStatus: WAITING_ZOHO }, data: { crmNextAttemptAt: null } });
+    await this.db.contact.updateMany({ where: { ownerId: userId, crmFollowUpError: { startsWith: WAITING_NOTE } }, data: { crmFollowUpAt: null, crmFollowUpError: null } });
+  }
+
   async markFailed(userId: string, message: string) {
     this.clients.delete(userId);
     await this.db.zohoConnection.updateMany({ where: { userId }, data: { failedAt: new Date(), lastError: message.slice(0, 300) } });

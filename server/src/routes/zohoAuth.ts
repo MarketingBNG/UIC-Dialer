@@ -11,7 +11,7 @@ import { requireDevice, requireSession } from "../auth/guards.js";
 import { audit } from "../audit.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { getCrmSettings } from "../adminSettings/crm.js";
-import { WrongZohoUser } from "../crm/repZoho.js";
+import { WAITING_NOTE, WAITING_ZOHO, WrongZohoUser } from "../crm/repZoho.js";
 
 /**
  * The OAuth state is itself sealed (who, from where, one-time id), not tied to a browser cookie: the desktop app
@@ -37,7 +37,15 @@ export async function zohoStatus(deps: Deps, userId: string) {
   const available = !!deps.repZoho;
   const row = available ? await deps.db.zohoConnection.findUnique({ where: { userId } }) : null;
   const { useRepZoho } = await getCrmSettings(deps.db, deps.config);
+  // Their leads whose changes wait for this sign-in (status / tags, or a follow-up): never sent as the shared user.
+  const waiting = available && useRepZoho && (!row || row.failedAt)
+    ? await deps.db.contact.count({
+        where: { ownerId: userId, OR: [{ crmStatus: WAITING_ZOHO }, { crmFollowUpError: { startsWith: WAITING_NOTE } }] },
+      })
+    : 0;
   return {
+    /** Leads of theirs waiting to go to Zoho until they connect. */
+    waiting,
     // Off (no Zoho client set up, or Settings > Zoho CRM switched off): nothing to ask reps to do.
     available: available && useRepZoho,
     connected: !!row && !row.failedAt,

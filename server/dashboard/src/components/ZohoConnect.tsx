@@ -15,6 +15,8 @@ export interface ZohoStatus {
   connectedAt: string | null;
   needsReconnect: boolean;
   lastError: string | null;
+  /** Their leads whose changes wait for this sign-in (older servers leave it out). */
+  waiting?: number;
 }
 const ME_KEY = ["me", "zoho"] as const;
 
@@ -36,6 +38,8 @@ export function ZohoConnectBanner() {
           {d.needsReconnect
             ? "Zoho stopped accepting your sign-in. Connect Zoho again so your calls are logged under your name."
             : "Connect your Zoho account once, so the calls you make are logged in Zoho under your own name."}
+          {/* Lead changes are only ever sent as the lead's owner: until they connect, they wait. */}
+          {!!d.waiting && ` ${d.waiting} of your ${d.waiting === 1 ? "leads is" : "leads are"} waiting to go to Zoho until you do.`}
         </span>
         <Button size="sm" onClick={connect}>
           Connect Zoho
