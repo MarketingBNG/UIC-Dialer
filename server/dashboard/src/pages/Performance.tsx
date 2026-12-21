@@ -307,34 +307,26 @@ function SummaryCard({ repId, from, to }: { repId: string; from: string; to: str
   );
 }
 
-/** One bar per new lead: minutes to the first call or message, against the limit line. Grey = still not touched. */
+/** One bar split into on time / late / not called yet, with counts. */
 function LeadResponseChart({ leads, limit }: { leads: Delays["newLeads"]; limit: number }) {
-  const rows = [...leads].sort((a, b) => a.at.localeCompare(b.at)).slice(-30);
-  const scale = Math.max(limit * 2, ...rows.map((l) => Math.min(l.responseMin ?? limit * 2, limit * 4)));
-  const pos = (m: number) => `${Math.min(100, (m / scale) * 100)}%`;
+  const parts = [
+    { name: `Called within ${limit} m`, value: leads.filter((l) => l.responseMin != null && !l.late).length, color: tone(100) },
+    { name: "Called late", value: leads.filter((l) => l.responseMin != null && l.late).length, color: tone(0) },
+    { name: "Not called yet", value: leads.filter((l) => l.responseMin == null).length, color: "color-mix(in oklab, currentColor 25%, transparent)" },
+  ];
+  const total = Math.max(1, leads.length);
   return (
-    <figure className="m-0 mb-4" aria-label="Time to first call for each new lead">
-      <div className="mb-2 flex flex-wrap gap-4 text-xs text-muted-foreground">
-        <span className="flex items-center gap-1"><i className="size-2.5 rounded-sm" style={{ background: tone(100) }} />On time</span>
-        <span className="flex items-center gap-1"><i className="size-2.5 rounded-sm" style={{ background: tone(0) }} />Late</span>
-        <span className="flex items-center gap-1"><i className="size-2.5 rounded-sm bg-foreground/25" />Not called yet</span>
-        <span className="flex items-center gap-1"><i className="h-3 w-px bg-foreground" />{limit} m limit</span>
+    <figure className="m-0 mb-4" aria-label="New leads: called on time, late, or not yet">
+      <div className="flex h-3 overflow-hidden rounded-full">
+        {parts.map((p) => p.value > 0 && <div key={p.name} style={{ width: `${(p.value / total) * 100}%`, background: p.color }} />)}
       </div>
-      <div className="relative space-y-1">
-        {rows.map((l) => {
-          const m = l.responseMin ?? scale;
-          const bg = l.responseMin == null ? "color-mix(in oklab, currentColor 25%, transparent)" : tone(l.late ? 0 : 100);
-          return (
-            <div key={l.id} className="flex items-center gap-2 text-xs">
-              <div className="w-40 shrink-0 truncate text-muted-foreground">{l.name || l.phone || "Lead"}</div>
-              <div className="relative h-3 flex-1">
-                <div className="h-full rounded-sm" style={{ width: pos(m), background: bg }} title={l.responseMin == null ? "Not called yet" : minutesText(l.responseMin)} />
-                <div className="absolute -inset-y-0.5 w-px bg-foreground/70" style={{ left: pos(limit) }} aria-hidden />
-              </div>
-              <div className="w-16 shrink-0 text-right tabular-nums">{l.responseMin == null ? "—" : minutesText(l.responseMin)}</div>
-            </div>
-          );
-        })}
+      <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
+        {parts.map((p) => (
+          <span key={p.name} className="flex items-center gap-1.5">
+            <i className="size-2.5 rounded-full" style={{ background: p.color }} />
+            {p.name} <b className="font-semibold tabular-nums text-foreground">{p.value}</b>
+          </span>
+        ))}
       </div>
     </figure>
   );
