@@ -445,7 +445,8 @@ function RowLabel({ c }: { c: ContactListItem }) {
 /** The status pill; once an outcome is logged, clicking it changes that outcome (a wrong pick is fixed in place). */
 function OutcomePill({ c }: { c: ContactListItem }) {
   const [open, setOpen] = useState(false);
-  if (c.status === "NEW") return <ContactStatusBadge status={c.status} />;
+  // No outcome logged yet: the lead's Zoho status (shown below) says where it stands, not "New".
+  if (c.status === "NEW") return c.zohoLeadStatus ? null : <ContactStatusBadge status={c.status} />;
   return (
     <>
       <Tip content="Change outcome">
