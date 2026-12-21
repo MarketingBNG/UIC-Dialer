@@ -95,8 +95,12 @@ describe("rep Zoho token errors", () => {
     expect(held.crmSyncError).toBe("Waiting for Rep E to connect Zoho");
     expect(held.crmAttempts).toBe(0);
     expect(z.writes).toEqual([]);
-    // Out of the queue: a normal pass doesn't pick it up again, until the rep has a working sign-in.
+    // Out of the queue: a normal pass doesn't pick it up again, until the rep has a working sign-in. It stays queued,
+    // so even days later (outside the recent windows) it is picked up once released.
     expect(await sync.claim(1000)).not.toContain(call.id);
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: call.id } })).crmQueuedAt).not.toBeNull();
+    await t.db.call.update({ where: { id: call.id }, data: { startedAt: new Date(Date.now() - 40 * 86_400_000) } });
+    await t.db.transcript.update({ where: { callId: call.id }, data: { createdAt: new Date(Date.now() - 40 * 86_400_000) } });
     await t.db.call.updateMany({ where: { crmLockedUntil: { not: null } }, data: { crmLockedUntil: null } });
     await t.db.zohoConnection.upsert({
       where: { userId },
@@ -105,6 +109,8 @@ describe("rep Zoho token errors", () => {
     });
     await sync.claim(0);
     expect((await t.db.call.findUniqueOrThrow({ where: { id: call.id } })).crmStatus).toBeNull();
+    expect((await t.db.call.findUniqueOrThrow({ where: { id: call.id } })).crmSyncError).toBeNull();
+    expect(await sync.candidates(1_000_000)).toContain(call.id);
     connected = true;
     expect((await sync.syncCall(call.id)).status).toBe("SYNCED");
     expect(z.log.find((l) => l.path === "Calls")?.body).toContain("Logged by Rep E from UIC Dialer.");

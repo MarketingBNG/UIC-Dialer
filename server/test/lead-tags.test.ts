@@ -221,6 +221,15 @@ describe("Zoho sync of lead status and tags", () => {
     expect(row).toMatchObject({ crmStatus: "SYNCED", crmRecordModule: "Leads", crmRecordId: "L1", crmQueuedAt: null, crmSyncError: null });
     expect(row.crmSyncedTags).toEqual(["Prospect/Hot", "Follow-up/Semi Hot", "CNR"]);
 
+    // A tag-only change: the unchanged status is neither sent again nor named in the note.
+    await t.db.contact.update({ where: { id: c.id }, data: { tags: ["Prospect/Hot", "Follow-up/Semi Hot", "CNR", "Whatsapp"], crmQueuedAt: new Date() } });
+    f.calls.length = 0;
+    expect((await sync.syncContact(c.id)).status).toBe("SYNCED");
+    expect(changes()).toEqual([{ method: "POST", url: "Leads/L1/actions/add_tags", body: { tags: [{ name: "Whatsapp" }] } }]);
+    const tagNote = f.writes().find((w: { url: string }) => w.url === "Notes") as { body: { data: { Note_Content: string }[] } } | undefined;
+    expect(tagNote?.body.data[0]?.Note_Content).toMatch(/^UIC Dialer added tag Whatsapp on /);
+    await t.db.contact.update({ where: { id: c.id }, data: { tags: ["Prospect/Hot", "Follow-up/Semi Hot", "CNR"], crmSyncedTags: ["Prospect/Hot", "Follow-up/Semi Hot", "CNR"] } });
+
     // Next change reuses the linked record (no search) and only sends the difference.
     await t.db.contact.update({ where: { id: c.id }, data: { tags: ["CNR"], leadStatus: "Dead Lead", crmQueuedAt: new Date() } });
     f.calls.length = 0;

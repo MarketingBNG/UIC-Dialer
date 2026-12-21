@@ -375,6 +375,8 @@ export interface CrmStats {
   oldToFill?: number | null;
   /** Calls waiting for their rep to connect Zoho (never sent as the shared user). */
   waitingForZoho?: number;
+  /** Whose calls wait (most first); a rep who left stays here until switched to another rep or reps' sign-ins go off. */
+  waitingByRep?: { name: string; active: boolean; calls: number }[];
 }
 export interface AuditEntry {
   id: string;

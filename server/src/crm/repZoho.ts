@@ -246,8 +246,8 @@ export class RepZoho {
 
   /** Calls, lead changes and follow-ups held for this rep's Zoho sign-in: sent again on the next pass. */
   async releaseWaiting(userId: string) {
-    await this.db.contact.updateMany({ where: { ownerId: userId, crmStatus: WAITING_ZOHO }, data: { crmStatus: null, crmNextAttemptAt: null } });
-    await this.db.call.updateMany({ where: { userId, crmStatus: WAITING_ZOHO }, data: { crmStatus: null, crmNextAttemptAt: null } });
+    await this.db.contact.updateMany({ where: { ownerId: userId, crmStatus: WAITING_ZOHO }, data: { crmStatus: null, crmNextAttemptAt: null, crmSyncError: null } });
+    await this.db.call.updateMany({ where: { userId, crmStatus: WAITING_ZOHO }, data: { crmStatus: null, crmNextAttemptAt: null, crmSyncError: null } });
     await this.db.contact.updateMany({ where: { ownerId: userId, crmFollowUpError: { startsWith: WAITING_NOTE } }, data: { crmFollowUpAt: null, crmFollowUpError: null } });
   }
 

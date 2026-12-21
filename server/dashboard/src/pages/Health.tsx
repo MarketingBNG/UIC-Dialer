@@ -530,7 +530,8 @@ function CrmPanel({ isAdmin }: { isAdmin: boolean }) {
           {isAdmin && d.enabled && d.errors > 0 && d.lastError && <p className="text-sm text-danger-text">Couldn't add to Zoho – {d.lastError}</p>}
           {d.enabled && !!d.waitingForZoho && (
             <p className="text-sm text-muted-foreground">
-              {d.waitingForZoho} call{d.waitingForZoho === 1 ? "" : "s"} waiting for their rep to connect Zoho (they go under the rep's name once they do).
+              {d.waitingForZoho} call{d.waitingForZoho === 1 ? "" : "s"} waiting for their rep to connect Zoho (they go under the rep's name once they do)
+              {d.waitingByRep?.length ? `: ${d.waitingByRep.map((r) => `${r.name}${r.active ? "" : " (deactivated)"} ${r.calls}`).join(", ")}` : ""}.
             </p>
           )}
           {d.enabled && !!d.oldToFill && (

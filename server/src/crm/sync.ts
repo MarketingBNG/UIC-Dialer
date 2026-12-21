@@ -74,7 +74,7 @@ export type CrmStatus = "SYNCED" | "NO_MATCH" | "ERROR" | typeof WAITING_ZOHO;
 /** A lead change that waits for someone (see ownerWriter): what for, shown as "Waiting for …". */
 type Hold = { hold: string };
 /** The owner's writer, its name, and what had to be saved with the shared token (for the Note). */
-type OwnerWriter = { w: ZohoClient; who: string; viaShared: string[] };
+type OwnerWriter = { w: ZohoClient; raw: ZohoClient | null; who: string; viaShared: string[] };
 const isHold = (w: OwnerWriter | Hold): w is Hold => "hold" in w;
 /** "21 Dec 2026, 2:30 pm" in India time, for notes in Zoho. */
 function istStamp(d: Date): string {
@@ -483,7 +483,7 @@ export class CrmSync {
    */
   private async ownerWriter(owner: { id: string; name: string | null; email: string } | null): Promise<OwnerWriter | Hold> {
     const reps = this.o.reps;
-    if (!reps || this.cur.useRepZoho === false) return { w: this.client, who: "", viaShared: [] };
+    if (!reps || this.cur.useRepZoho === false) return { w: this.client, raw: this.client, who: "", viaShared: [] };
     if (!owner) return { hold: "a rep to own this lead (assign it), then their Zoho sign-in" };
     const who = owner.name || owner.email;
     const own = await reps.clientFor(owner.id).catch(() => null);
@@ -518,7 +518,7 @@ export class CrmSync {
         };
       },
     });
-    return { w, who, viaShared };
+    return { w, raw: own, who, viaShared };
   }
 
   /** A Note on the lead for changes saved with the shared token (see ownerWriter): why that name shows instead of the rep. */
@@ -586,6 +586,9 @@ export class CrmSync {
         return fieldsOnly ? "SKIPPED" : this.holdCall(callId, `${who} to connect Zoho again`);
       }
       if (kind === "permission") {
+        // The explanation goes on the Call once: when this sync creates it (re-syncs for a transcript / late outcome
+        // would add the same note again).
+        const before = (await this.db.call.findUnique({ where: { id: callId }, select: { crmCallId: true } }))?.crmCallId ?? null;
         // The older-calls fill only rewrites fields on a Call already in Zoho: not worth the shared name. Marked done so
         // the fill doesn't pick it again.
         if (fieldsOnly) {
@@ -594,7 +597,7 @@ export class CrmSync {
         }
         const r = await this.syncInner(callId, fieldsOnly, this.client);
         const crmCallId = (await this.db.call.findUnique({ where: { id: callId }, select: { crmCallId: true } }))?.crmCallId;
-        if (crmCallId) await this.noteShared({ w: this.client, who, viaShared: ["logged this call"] }, "Calls", crmCallId);
+        if (crmCallId && !before) await this.noteShared({ w: this.client, raw: null, who, viaShared: ["logged this call"] }, "Calls", crmCallId);
         return r;
       }
       const busy = err instanceof ZohoError && (err.status === 429 || err.status >= 500);
@@ -605,9 +608,12 @@ export class CrmSync {
 
   /** The call waits for its rep's Zoho sign-in (see syncWithRep); no try is counted. */
   private async holdCall(callId: string, what: string): Promise<typeof WAITING_ZOHO> {
+    // Kept queued (crm_queued_at), so once released the readiness rules always pick it up again, however old it is
+    // by then (else a call held for days could fall outside the recent / 30-day windows and never reach Zoho).
+    const cur = await this.db.call.findUnique({ where: { id: callId }, select: { crmQueuedAt: true } });
     await this.db.call.update({
       where: { id: callId },
-      data: { crmStatus: WAITING_ZOHO, crmSyncError: `${WAITING_NOTE}${what}`.slice(0, 500), crmNextAttemptAt: null },
+      data: { crmStatus: WAITING_ZOHO, crmSyncError: `${WAITING_NOTE}${what}`.slice(0, 500), crmNextAttemptAt: null, crmAttempts: 0, crmQueuedAt: cur?.crmQueuedAt ?? this.now() },
     });
     return WAITING_ZOHO;
   }
@@ -1057,15 +1063,14 @@ export class CrmSync {
     return ids.length;
   }
 
-  /** Who set the contact's follow-up: the person on its latest activity with a follow-up time, else the owner. */
-  private async followUpSetter(contactId: string, owner: { name: string | null; email: string } | null): Promise<string> {
+  /** "set by X in the UIC Dialer" for the follow-up: the person whose activity set this exact time; unknown: no name. */
+  private async followUpAgenda(contactId: string, at: Date): Promise<string> {
     const a = await this.db.activity.findFirst({
-      where: { contactId, followUpAt: { not: null } },
+      where: { contactId, followUpAt: at },
       orderBy: { occurredAt: "desc" },
       select: { user: { select: { name: true, email: true } } },
     });
-    const u = a?.user ?? owner;
-    return u ? u.name || u.email : "someone";
+    return a ? `Follow-up set by ${a.user.name || a.user.email} in the UIC Dialer.` : "Follow-up set in the UIC Dialer.";
   }
 
   private async syncFollowUp(contactId: string, now: Date): Promise<void> {
@@ -1137,7 +1142,7 @@ export class CrmSync {
         Call_Type: "Outbound",
         ...when,
         // Zoho shows a scheduled call's note as Call Agenda; Description stays empty on scheduled calls.
-        Call_Agenda: `Follow-up set by ${await this.followUpSetter(c.id, c.owner)} in the UIC Dialer.`,
+        Call_Agenda: await this.followUpAgenda(c.id, next),
         ...(owner ? { Owner: { id: owner } } : {}),
         ...(rec.module === "Contacts" ? { Who_Id: { id: rec.id } } : { What_Id: { id: rec.id }, $se_module: rec.module }),
       });
@@ -1158,11 +1163,11 @@ export class CrmSync {
   private async releaseConnected() {
     if (!this.o.reps || this.cur.useRepZoho === false) return;
     await this.db.$executeRaw`
-      UPDATE "contacts" SET "crm_status" = NULL, "crm_next_attempt_at" = NULL
+      UPDATE "contacts" SET "crm_status" = NULL, "crm_next_attempt_at" = NULL, "crm_sync_error" = NULL
       WHERE "crm_status" = ${WAITING_ZOHO}
         AND "owner_id" IN (SELECT "user_id" FROM "zoho_connections" WHERE "failed_at" IS NULL)`;
     await this.db.$executeRaw`
-      UPDATE "calls" SET "crm_status" = NULL, "crm_next_attempt_at" = NULL
+      UPDATE "calls" SET "crm_status" = NULL, "crm_next_attempt_at" = NULL, "crm_sync_error" = NULL
       WHERE "crm_status" = ${WAITING_ZOHO}
         AND "user_id" IN (SELECT "user_id" FROM "zoho_connections" WHERE "failed_at" IS NULL)`;
     await this.db.$executeRaw`
@@ -1292,7 +1297,9 @@ export class CrmSync {
 
     try {
       // Only a status UIC knows: null means "not set here", and sending it would wipe the status Zoho has.
-      if (module === "Leads" && !created && c.leadStatus) await w.update("Leads", id, { Lead_Status: c.leadStatus });
+      // Only a status UIC changed since it last sent one (a tag-only change doesn't resend or re-announce it).
+      const statusChanged = module === "Leads" && !!c.leadStatus && c.leadStatus !== c.crmSyncedLeadStatus;
+      if (!created && statusChanged) await w.update("Leads", id, { Lead_Status: c.leadStatus });
       const synced = new Set(created ? [] : c.crmSyncedTags);
       const add = c.tags.filter((t) => !synced.has(t));
       const allowed = new Set((await getLeadSettings(this.db)).allowedTags);
@@ -1301,13 +1308,13 @@ export class CrmSync {
       if (remove.length) await w.request("POST", `${module}/${id}/actions/remove_tags`, tagBody(remove));
       // A note on the lead: what UIC changed, who did it and when, so anyone in Zoho can see where it came from.
       const changes = [
-        ...(created ? ["created this lead"] : module === "Leads" && c.leadStatus ? [`set Lead Status to ${c.leadStatus}`] : []),
+        ...(created ? ["created this lead"] : statusChanged ? [`set Lead Status to ${c.leadStatus}`] : []),
         ...(add.length ? [`added ${add.length === 1 ? "tag" : "tags"} ${add.join(", ")}`] : []),
         ...(remove.length ? [`removed ${remove.length === 1 ? "tag" : "tags"} ${remove.join(", ")}`] : []),
       ];
       if (changes.length) {
         const who = actorName ? `${actorName} from UIC Dialer` : "UIC Dialer";
-        await w
+        await (ow.raw ?? w)
           .create("Notes", {
             Note_Title: `UIC Dialer: changed by ${actorName ?? "UIC Dialer"}`.slice(0, 120),
             Note_Content: `${who} ${changes.join("; ")} on ${istStamp(this.now())}.`,
@@ -1330,7 +1337,7 @@ export class CrmSync {
     }
     await this.db.contact.update({
       where: { id: c.id },
-      data: { ...done, crmStatus: "SYNCED", crmRecordModule: module, crmRecordId: id, crmSyncedTags: c.tags },
+      data: { ...done, crmStatus: "SYNCED", crmRecordModule: module, crmRecordId: id, crmSyncedTags: c.tags, ...(module === "Leads" ? { crmSyncedLeadStatus: c.leadStatus } : {}) },
     });
     await clearQueued();
     return "SYNCED";
@@ -1402,6 +1409,17 @@ async function oldCallsToFill(db: Db): Promise<number | null> {
   return Number(r?.n ?? 0);
 }
 
+/** Reps whose calls wait for their Zoho sign-in, most first (Sync health: who to ask to connect). */
+async function waitingByRep(db: Db) {
+  const g = await db.call.groupBy({ by: ["userId"], where: { crmStatus: WAITING_ZOHO }, _count: true });
+  if (!g.length) return [];
+  const users = await db.user.findMany({ where: { id: { in: g.map((x) => x.userId) } }, select: { id: true, name: true, email: true, active: true } });
+  const by = new Map(users.map((u) => [u.id, u]));
+  return g
+    .map((x) => ({ name: by.get(x.userId)?.name || by.get(x.userId)?.email || "?", active: by.get(x.userId)?.active ?? false, calls: x._count }))
+    .sort((a, b) => b.calls - a.calls);
+}
+
 export async function crmStats(db: Db, enabled: boolean, health?: CrmLoopHealth) {
   const [groups, queued, lastError, oldToFill] = await Promise.all([
     db.call.groupBy({ by: ["crmStatus"], _count: true, where: { crmStatus: { not: null } } }),
@@ -1418,8 +1436,9 @@ export async function crmStats(db: Db, enabled: boolean, health?: CrmLoopHealth)
     noMatch: n("NO_MATCH"),
     errors: n("ERROR"),
     queued,
-    // Calls waiting for their rep to connect Zoho (additive).
+    // Calls waiting for their rep to connect Zoho (additive), and whose.
     waitingForZoho: n(WAITING_ZOHO),
+    waitingByRep: await waitingByRep(db),
     lastError: lastError?.crmSyncError ?? null,
     // Whole sync paused by an auth / outage error (additive).
     failing: !!health?.failingSince,
