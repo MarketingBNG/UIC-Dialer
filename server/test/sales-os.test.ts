@@ -972,6 +972,25 @@ describe("Sales OS speed-to-lead", () => {
     expect(item.remindAt ?? null).toBeNull();
     expect(item.slaDueAt ?? null).toBeNull();
   });
+
+  it("a lead without times (timers paused): the 'not called yet' alarm stops once it leaves the open list, and is back if listed again", async () => {
+    await on();
+    const rep = await t.db.user.create({ data: { email: uniqueEmail("sospaused"), name: "Hema Rep" } });
+    const fake = new FakeSalesOs();
+    fake.reps = [{ key: "ps1", name: "H", email: rep.email }];
+    await filed(fake, rep, "ps1", {});
+    const listed = [...fake.open];
+    const loop = new SalesOsLoop(deps(), { clientFor: () => fake.asClient() });
+    const remindAt = async () => (await followUpsToday(deps(), rep.id, new Date(), { v2: true })).items.find((i) => i.kind === "NEW_LEAD")!.remindAt ?? null;
+    await loop.runOnce();
+    expect(await remindAt()).not.toBeNull();
+    fake.open = [];
+    await loop.runOnce();
+    expect(await remindAt()).toBeNull();
+    fake.open = listed;
+    await loop.runOnce();
+    expect(await remindAt()).not.toBeNull();
+  });
 });
 
 describe("Sales OS event webhook", () => {

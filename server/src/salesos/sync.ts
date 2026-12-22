@@ -659,23 +659,26 @@ export function leadAlertAt(e: { slaDueAt: Date | null; reassignAt: Date | null 
 /**
  * Sales OS stops listing a lead as open once it was called anywhere (UIC, a Sales OS click-to-call, a call logged in
  * Zoho) or taken off the board: its clock has stopped. A filed lead of a rep read this pass that is no longer open
- * loses its call-by / taken-away times, so the Today countdown, the second phone alert and the manager alert stop too.
- * (If Sales OS lists it again, e.g. moved back without a call, importLeads puts the new times back.)
+ * loses its call-by / taken-away times, so the Today countdown, the second phone alert and the manager alert stop too,
+ * and is marked (left_open_at) so the phone's "not called yet" alarm doesn't ring either, also when it never had times
+ * (timers paused). If Sales OS lists it again, e.g. moved back without a call, importLeads puts the new times back.
  */
-export async function stopLeftOpenClocks(deps: Deps, open: SalesOsAssignment[], readUserIds: string[]): Promise<number> {
+export async function stopLeftOpenClocks(deps: Deps, open: SalesOsAssignment[], readUserIds: string[], now = new Date()): Promise<number> {
   if (readUserIds.length === 0) return 0;
   const source = await deps.db.leadSource.findUnique({ where: { name: SALES_OS_SOURCE }, select: { id: true } });
   if (!source) return 0;
+  const openIds = open.map((a) => a.leadId);
+  await deps.db.leadEvent.updateMany({ where: { sourceId: source.id, externalId: { in: openIds }, leftOpenAt: { not: null } }, data: { leftOpenAt: null } });
   const { count } = await deps.db.leadEvent.updateMany({
     where: {
       sourceId: source.id,
       // EXISTING_OWNER: filed to the number's owner and handed over to them in Sales OS (only then it has times).
       status: { in: ["ASSIGNED", "EXISTING_OWNER"] },
       assignedToId: { in: readUserIds },
-      externalId: { notIn: open.map((a) => a.leadId) },
-      OR: [{ slaDueAt: { not: null } }, { reassignAt: { not: null } }],
+      externalId: { notIn: openIds },
+      OR: [{ leftOpenAt: null }, { slaDueAt: { not: null } }, { reassignAt: { not: null } }],
     },
-    data: { slaDueAt: null, reassignAt: null },
+    data: { slaDueAt: null, reassignAt: null, leftOpenAt: now },
   });
   return count;
 }
@@ -840,7 +843,7 @@ export class SalesOsLoop {
         importReps.length > 0
           ? await importLeads(this.deps, client, q.open, importReps, now, this.limits, q.timersPaused)
           : { imported: 0, skipped: 0, noPhone: 0, failed: 0, moved: 0, handedOver: 0 };
-      await stopLeftOpenClocks(this.deps, q.open, readNow);
+      await stopLeftOpenClocks(this.deps, q.open, readNow, now);
       this.status.lastRun = { openLeads: q.open.length, notInSalesOs: q.notInSalesOs, held: held.size, ...imp, timersPaused: q.timersPaused };
       this.status.lastError = null;
       this.status.lastOkAt = now;

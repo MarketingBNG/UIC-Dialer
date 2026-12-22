@@ -924,6 +924,8 @@ model LeadEvent {
   slaDueAt     DateTime? @map("sla_due_at")
   reassignAt   DateTime? @map("reassign_at")
   slaAlertedAt DateTime? @map("sla_alerted_at")
+  // Sales OS leads: when Sales OS stopped listing it as open (called anywhere, or off the board); null while open.
+  leftOpenAt   DateTime? @map("left_open_at")
   // Sales OS leads: when the lead was created in Zoho (Today shows only leads created in the chosen period).
   leadCreatedAt DateTime? @map("lead_created_at")
   // Sales OS leads: the Zoho Lead Status when filed ("Untouched Lead", "Not Reachable", …).

@@ -86,7 +86,7 @@ const contactSelect = { id: true, phoneE164: true, name: true, company: true, st
 type ContactLite = Prisma.ContactGetPayload<{ select: typeof contactSelect }>;
 const taskInclude = {
   contact: { select: contactSelect },
-  leadEvent: { select: { slaDueAt: true, reassignAt: true } },
+  leadEvent: { select: { slaDueAt: true, reassignAt: true, leftOpenAt: true } },
 } as const;
 type TaskRow = Prisma.FollowUpTaskGetPayload<{ include: typeof taskInclude }>;
 
@@ -142,7 +142,8 @@ function taskItem(t: TaskRow, notes: Map<string, string>, start: Date = istDay()
     zohoLeadStatus: t.contact?.zohoLeadStatus ?? null,
     tags: t.contact?.tags ?? [],
     brief: null,
-    ...(t.kind === "NEW_LEAD" && (t.leadEvent?.slaDueAt || t.leadEvent?.reassignAt)
+    // Times present (null = no reminder at all): a lead with a Sales OS clock, or one no longer open there (called elsewhere).
+    ...(t.kind === "NEW_LEAD" && t.leadEvent && (t.leadEvent.slaDueAt || t.leadEvent.reassignAt || t.leadEvent.leftOpenAt)
       ? { slaDueAt: t.leadEvent.slaDueAt, reassignAt: t.leadEvent.reassignAt, remindAt: null }
       : {}),
   };

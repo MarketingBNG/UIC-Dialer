@@ -62,6 +62,6 @@ describe("page access", () => {
     expect(JSON.stringify(audit?.detail)).toContain("pages");
 
     // Back to defaults.
-    expect((await set(rep.id, [], [])).json().pages).toEqual(["today", "contacts", "calls", "lists"]);
+    expect((await set(rep.id, [], [])).json().pages).toEqual(["today", "contacts", "calls", "lists", "performance"]);
   });
 });
