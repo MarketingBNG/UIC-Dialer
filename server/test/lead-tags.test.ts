@@ -197,6 +197,8 @@ describe("Zoho sync of lead status and tags", () => {
 
   // The lead's own changes; UIC's "changed by" note is checked on its own.
   const changes = () => f.writes().filter((w: { url: string }) => w.url !== "Notes");
+  // A tag-only change ticks the "By UIC Dialer" column without running Zoho workflows.
+  const tick = (url: string) => ({ method: "PUT", url, body: { data: [{ By_UIC_Dialer: true }], trigger: [] } });
   const contact = async (data: { leadStatus?: string | null; tags?: string[]; crmSyncedTags?: string[] }) => {
     const c = await t.db.contact.create({ data: { phoneE164: `+91${randomMobile()}`, name: "Asha", crmQueuedAt: new Date(), ...data } });
     touched.push(c.id);
@@ -209,7 +211,7 @@ describe("Zoho sync of lead status and tags", () => {
     expect((await sync.syncContact(c.id)).status).toBe("SYNCED");
     expect(f.calls[0]!.url).toContain("Leads/search?phone=");
     expect(changes()).toEqual([
-      { method: "PUT", url: "Leads/L1", body: { data: [{ Lead_Status: "Qualified" }] } },
+      { method: "PUT", url: "Leads/L1", body: { data: [{ Lead_Status: "Qualified", By_UIC_Dialer: true }] } },
       { method: "POST", url: "Leads/L1/actions/add_tags", body: { tags: [{ name: "Prospect/Hot" },{ name: "Follow-up/Semi Hot" }] } },
       { method: "POST", url: "Leads/L1/actions/remove_tags", body: { tags: [{ name: "Busy" }] } },
     ]);
@@ -225,7 +227,7 @@ describe("Zoho sync of lead status and tags", () => {
     await t.db.contact.update({ where: { id: c.id }, data: { tags: ["Prospect/Hot", "Follow-up/Semi Hot", "CNR", "Whatsapp"], crmQueuedAt: new Date() } });
     f.calls.length = 0;
     expect((await sync.syncContact(c.id)).status).toBe("SYNCED");
-    expect(changes()).toEqual([{ method: "POST", url: "Leads/L1/actions/add_tags", body: { tags: [{ name: "Whatsapp" }] } }]);
+    expect(changes()).toEqual([{ method: "POST", url: "Leads/L1/actions/add_tags", body: { tags: [{ name: "Whatsapp" }] } }, tick("Leads/L1")]);
     const tagNote = f.writes().find((w: { url: string }) => w.url === "Notes") as { body: { data: { Note_Content: string }[] } } | undefined;
     expect(tagNote?.body.data[0]?.Note_Content).toMatch(/^UIC Dialer added tag Whatsapp on /);
     await t.db.contact.update({ where: { id: c.id }, data: { tags: ["Prospect/Hot", "Follow-up/Semi Hot", "CNR"], crmSyncedTags: ["Prospect/Hot", "Follow-up/Semi Hot", "CNR"] } });
@@ -235,7 +237,7 @@ describe("Zoho sync of lead status and tags", () => {
     f.calls.length = 0;
     expect((await sync.syncContact(c.id)).status).toBe("SYNCED");
     expect(changes()).toEqual([
-      { method: "PUT", url: "Leads/L1", body: { data: [{ Lead_Status: "Dead Lead" }] } },
+      { method: "PUT", url: "Leads/L1", body: { data: [{ Lead_Status: "Dead Lead", By_UIC_Dialer: true }] } },
       { method: "POST", url: "Leads/L1/actions/remove_tags", body: { tags: [{ name: "Prospect/Hot" },{ name: "Follow-up/Semi Hot" }] } },
     ]);
   });
@@ -244,15 +246,15 @@ describe("Zoho sync of lead status and tags", () => {
     f.leads = [{ id: "L7", Modified_Time: "2026-11-01T00:00:00+05:30" }];
     const c = await contact({ leadStatus: null, tags: ["CNR"] });
     expect((await sync.syncContact(c.id)).status).toBe("SYNCED");
-    expect(changes()).toEqual([{ method: "POST", url: "Leads/L7/actions/add_tags", body: { tags: [{ name: "CNR" }] } }]);
+    expect(changes()).toEqual([{ method: "POST", url: "Leads/L7/actions/add_tags", body: { tags: [{ name: "CNR" }] } }, tick("Leads/L7")]);
   });
 
   it("Contact module: tags only, no Lead_Status", async () => {
     f.contacts = [{ id: "C9" }];
     const c = await contact({ leadStatus: "Qualified", tags: ["Whatsapp"] });
     expect((await sync.syncContact(c.id)).status).toBe("SYNCED");
-    expect(f.calls.map((x: { url: string }) => x.url.replace("https://www.zohoapis.in/crm/v8/", "").split("?")[0])).toEqual(["Leads/search", "Contacts/search", "Contacts/C9/actions/add_tags", "Notes"]);
-    expect(changes()).toEqual([{ method: "POST", url: "Contacts/C9/actions/add_tags", body: { tags: [{ name: "Whatsapp" }] } }]);
+    expect(f.calls.map((x: { url: string }) => x.url.replace("https://www.zohoapis.in/crm/v8/", "").split("?")[0])).toEqual(["Leads/search", "Contacts/search", "Contacts/C9/actions/add_tags", "Contacts/C9", "Notes"]);
+    expect(changes()).toEqual([{ method: "POST", url: "Contacts/C9/actions/add_tags", body: { tags: [{ name: "Whatsapp" }] } }, tick("Contacts/C9")]);
   });
 
   it("no Zoho record: NO_MATCH, or a new Lead with Lead_Status when creating is on", async () => {
@@ -265,9 +267,24 @@ describe("Zoho sync of lead status and tags", () => {
     await t.db.contact.update({ where: { id: c.id }, data: { crmQueuedAt: new Date() } });
     expect((await creating.syncContact(c.id)).status).toBe("SYNCED");
     const w = changes();
-    expect(w[0]).toMatchObject({ method: "POST", url: "Leads", body: { data: [{ Last_Name: "Asha", Phone: c.phoneE164, Lead_Source: "UIC Dialer", Lead_Status: "Follow-up" }] } });
+    expect(w[0]).toMatchObject({ method: "POST", url: "Leads", body: { data: [{ Last_Name: "Asha", Phone: c.phoneE164, Lead_Source: "UIC Dialer", Lead_Status: "Follow-up", By_UIC_Dialer: true }] } });
     expect(w[1]).toEqual({ method: "POST", url: "Leads/L500/actions/add_tags", body: { tags: [{ name: "CNR" }] } });
     expect(w).toHaveLength(2);
+  });
+
+  it("the By UIC Dialer column changed or removed in Zoho: the change still goes through without it", async () => {
+    f.leads = [{ id: "L3" }];
+    const orig = f.fetch;
+    f.fetch = (async (input: string | URL, init?: RequestInit) =>
+      init?.method === "PUT" && String(init.body).includes("By_UIC_Dialer")
+        ? Response.json({ data: [{ code: "INVALID_DATA", status: "error", message: "invalid data", details: { api_name: "By_UIC_Dialer" } }] }, { status: 400 })
+        : orig(input, init)) as typeof fetch;
+    sync = new CrmSync(t.db, zclient(f), { publicUrl: "https://x", summarizeEnabled: false, createUnknownLeads: false });
+    const c = await contact({ leadStatus: "Qualified" });
+    expect((await sync.syncContact(c.id)).status).toBe("SYNCED");
+    expect(changes()).toEqual([{ method: "PUT", url: "Leads/L3", body: { data: [{ Lead_Status: "Qualified" }] } }]);
+    await t.db.contact.update({ where: { id: c.id }, data: { tags: ["CNR"], crmQueuedAt: new Date() } });
+    expect((await sync.syncContact(c.id)).status).toBe("SYNCED");
   });
 
   it("a per-record Zoho error is stored with backoff", async () => {

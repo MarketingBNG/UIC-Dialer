@@ -70,6 +70,22 @@ const USERS_TTL_MS = 60 * MIN;
 /** Zoho does not publish a Note_Content limit; stay well under the 32k long-text size. */
 export const NOTE_MAX_CHARS = 30_000;
 export const LEAD_SOURCE = "UIC Dialer";
+/**
+ * The "By UIC Dialer" column in Zoho (made 22 Dec 2026), so people can filter on what UIC added or changed: a checkbox on
+ * Leads and Contacts, a Yes picklist on Calls (Zoho has no checkboxes there). Notes can't have custom columns.
+ */
+export const MARK_FIELD = "By_UIC_Dialer";
+const CALL_MARK = { [MARK_FIELD]: "Yes" };
+const RECORD_MARK = { [MARK_FIELD]: true };
+/** Sends with the mark; if Zoho refuses that column (changed or removed there), sends again without it. */
+async function withMark<T>(mark: Record<string, unknown>, send: (mark: Record<string, unknown>) => Promise<T>): Promise<T> {
+  try {
+    return await send(mark);
+  } catch (e) {
+    if (e instanceof ZohoError && e.code === "INVALID_DATA" && e.details?.["api_name"] === MARK_FIELD) return send({});
+    throw e;
+  }
+}
 
 export type CrmStatus = "SYNCED" | "NO_MATCH" | "ERROR" | typeof WAITING_ZOHO;
 /** A lead change that waits for someone (see ownerWriter): what for, shown as "Waiting for …". */
@@ -96,6 +112,8 @@ function sharedWhat(method: string, args: unknown[]): string {
   // create(module, record) · update(module, id, record) · request(method, path, body)
   const raw = method === "create" ? args[1] : args[2];
   const rec = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined;
+  // Only ticks the "By UIC Dialer" column, next to a change that is named itself.
+  if (method === "request" && args[0] === "PUT") return "";
   if (method === "request") return String(args[1] ?? "").includes("remove_tags") ? "removed tags" : "added tags";
   // UIC's own "changed by" note: not a change to the lead itself.
   if (module === "Notes") return "";
@@ -561,8 +579,8 @@ export class CrmSync {
           `UIC Dialer made this change for ${ow.who} (${what}). It first tried with ${ow.who}'s own Zoho sign-in, and ` +
           `Zoho refused it, so it was saved through UIC's shared Zoho connection, which is why that user's name shows on it.` +
           (ow.evidence?.length ? `\n\nZoho's answer to ${ow.who}'s sign-in:\n${[...new Set(ow.evidence)].map((x) => `- ${x}`).join("\n")}` : "") +
-          `\n\nTo have it saved under ${ow.who}'s name, give their Zoho profile permission to create and edit this record ` +
-          `(and its notes) through the API.`,
+          `\n\nTo have it saved under ${ow.who}'s name, a Zoho admin turns on API access for their Zoho profile, with ` +
+          `permission to create and edit this record and its notes.`,
         Parent_Id: { module: { api_name: module }, id },
       });
     } catch (e) {
@@ -695,13 +713,14 @@ export class CrmSync {
       // Settings > Zoho CRM; off: unknown numbers are "not in Zoho". Never for a missed call (spam, personal numbers).
       if (phone && this.cur.createUnknownLeads && call.direction !== "MISSED") {
         const name = call.contactName?.trim() || phone;
-        const id = await w.create("Leads", {
+        const id = await withMark(RECORD_MARK, (mark) => w.create("Leads", {
+          ...mark,
           Last_Name: name,
           Phone: call.phoneE164 ?? phone,
           Lead_Source: LEAD_SOURCE,
           // Who, so anyone in Zoho can see it came from UIC.
           Description: `Created by ${call.user.name ?? call.user.email} from UIC Dialer after a call on ${istStamp(call.startedAt)}.`,
-        });
+        }));
         // Saved before anything else can fail, so a retry reuses this Lead instead of creating another.
         await this.db.call.update({ where: { id: call.id }, data: { crmRecordModule: "Leads", crmRecordId: id } });
         return { module: "Leads", id, account: null };
@@ -803,13 +822,13 @@ export class CrmSync {
   /** Creates or updates the Call; if Zoho refuses Call_Result or Voice_Recording__s, sends it again without them. */
   private async writeCall(w: ZohoClient, id: string | null, rec: Record<string, unknown>, recreate = true): Promise<string> {
     try {
-      return await this.upsert(w, "Calls", id, rec, recreate);
+      return await withMark(CALL_MARK, (mark) => this.upsert(w, "Calls", id, { ...rec, ...mark }, recreate));
     } catch (err) {
       const field = err instanceof ZohoError && err.code === "INVALID_DATA" ? String(err.details?.["api_name"] ?? "") : "";
       if (!(OPTIONAL_CALL_FIELDS as readonly string[]).includes(field) || !OPTIONAL_CALL_FIELDS.some((k) => k in rec)) throw err;
       const rest = { ...rec };
       for (const k of OPTIONAL_CALL_FIELDS) delete rest[k];
-      return this.upsert(w, "Calls", id, rest, recreate);
+      return withMark(CALL_MARK, (mark) => this.upsert(w, "Calls", id, { ...rest, ...mark }, recreate));
     }
   }
 
@@ -1146,7 +1165,7 @@ export class CrmSync {
       const when = { Call_Start_Time: zohoDateTime(next), Outgoing_Call_Status: "Scheduled" };
       if (c.crmFollowUpCallId) {
         try {
-          await w.update("Calls", c.crmFollowUpCallId, when);
+          await withMark(CALL_MARK, (mark) => w.update("Calls", c.crmFollowUpCallId!, { ...when, ...mark }));
           await noteOn(known);
           await mark({});
           return;
@@ -1169,15 +1188,17 @@ export class CrmSync {
       }
       const owner = c.owner ? await this.ownerId(c.owner.email) : undefined;
       const name = c.name?.trim() || c.phoneE164;
-      const id = await w.create("Calls", {
+      const agenda = await this.followUpAgenda(c.id, next);
+      const id = await withMark(CALL_MARK, (mark) => w.create("Calls", {
+        ...mark,
         Subject: `Call scheduled with ${name}`.slice(0, 255),
         Call_Type: "Outbound",
         ...when,
         // Zoho shows a scheduled call's note as Call Agenda; Description stays empty on scheduled calls.
-        Call_Agenda: await this.followUpAgenda(c.id, next),
+        Call_Agenda: agenda,
         ...(owner ? { Owner: { id: owner } } : {}),
         ...(rec.module === "Contacts" ? { Who_Id: { id: rec.id } } : { What_Id: { id: rec.id }, $se_module: rec.module }),
-      });
+      }));
       await noteOn(rec);
       await mark({ crmFollowUpCallId: id });
     } catch (e) {
@@ -1307,7 +1328,8 @@ export class CrmSync {
       } else if (this.cur.createUnknownLeads) {
         module = "Leads";
         const owner = c.owner ? await this.ownerId(c.owner.email) : undefined;
-        id = await w.create("Leads", {
+        id = await withMark(RECORD_MARK, (mark) => w.create("Leads", {
+          ...mark,
           Description: `Created by ${actorName ?? "someone"} from UIC Dialer on ${istStamp(this.now())}.`,
           Last_Name: c.name?.trim() || c.phoneE164,
           Phone: c.phoneE164,
@@ -1315,7 +1337,7 @@ export class CrmSync {
           ...(c.company ? { Company: c.company } : {}),
           ...(c.leadStatus ? { Lead_Status: c.leadStatus } : {}),
           ...(owner ? { Owner: { id: owner } } : {}),
-        });
+        }));
         created = true;
         // Saved before anything else can fail, so a retry reuses this Lead.
         await this.db.contact.update({ where: { id: c.id }, data: { crmRecordModule: module, crmRecordId: id, crmSyncedTags: [] } });
@@ -1331,13 +1353,23 @@ export class CrmSync {
       // Only a status UIC knows: null means "not set here", and sending it would wipe the status Zoho has.
       // Only a status UIC changed since it last sent one (a tag-only change doesn't resend or re-announce it).
       const statusChanged = module === "Leads" && !!c.leadStatus && c.leadStatus !== c.crmSyncedLeadStatus;
-      if (!created && statusChanged) await w.update("Leads", id, { Lead_Status: c.leadStatus });
+      if (!created && statusChanged) {
+        const lead = id;
+        await withMark(RECORD_MARK, (mark) => w.update("Leads", lead, { Lead_Status: c.leadStatus, ...mark }));
+      }
       const synced = new Set(created ? [] : c.crmSyncedTags);
       const add = c.tags.filter((t) => !synced.has(t));
       const allowed = new Set((await getLeadSettings(this.db)).allowedTags);
       const remove = [...synced].filter((t) => !c.tags.includes(t) && allowed.has(t));
       if (add.length) await w.request("POST", `${module}/${id}/actions/add_tags`, tagBody(add));
       if (remove.length) await w.request("POST", `${module}/${id}/actions/remove_tags`, tagBody(remove));
+      // A tag-only change ticks the "By UIC Dialer" column on its own. trigger []: no Zoho workflow (some change the
+      // lead's owner) may run just because of the tick. Extra: a refusal doesn't undo the tags.
+      if (!created && !statusChanged && (add.length || remove.length)) {
+        await w.request("PUT", `${module}/${id}`, { data: [RECORD_MARK], trigger: [] }).catch((e: unknown) => {
+          if (isGlobalError(e) || e instanceof HoldError) throw e;
+        });
+      }
       // A note on the lead: what UIC changed, who did it and when, so anyone in Zoho can see where it came from.
       const changes = [
         ...(created ? ["created this lead"] : statusChanged ? [`set Lead Status to ${c.leadStatus}`] : []),

@@ -130,7 +130,7 @@ describe("Zoho Call fields, Contact accounts and Sales OS leads", () => {
     const call = await newCall({ outcome: "NO_ANSWER" });
     expect((await sync().syncCall(call.id)).status).toBe("SYNCED");
     const rec = f.writes("/Calls")[0]!.body.data[0];
-    expect(rec).toMatchObject({ Call_Result: "No response/Busy", Voice_Recording__s: `https://rec.example.com/calls/${call.id}` });
+    expect(rec).toMatchObject({ By_UIC_Dialer: "Yes", Call_Result: "No response/Busy", Voice_Recording__s: `https://rec.example.com/calls/${call.id}` });
   });
 
   it("sets Call_Purpose from Settings, and leaves it out when empty", async () => {
@@ -372,7 +372,7 @@ describe("Zoho Call fields, Contact accounts and Sales OS leads", () => {
     const later = new Date(at.getTime() + 3600_000);
     await t.db.contact.update({ where: { id: c.id }, data: { nextFollowUpAt: later } });
     await sync().followUpTick(500);
-    expect(f.writes(`/Calls/${id}`)[0]!.body.data[0]).toMatchObject({ Call_Start_Time: zohoDateTime(later), Outgoing_Call_Status: "Scheduled" });
+    expect(f.writes(`/Calls/${id}`)[0]!.body.data[0]).toMatchObject({ By_UIC_Dialer: "Yes", Call_Start_Time: zohoDateTime(later), Outgoing_Call_Status: "Scheduled" });
 
     // Cleared: the Zoho call is cancelled and forgotten.
     await t.db.contact.update({ where: { id: c.id }, data: { nextFollowUpAt: null } });
