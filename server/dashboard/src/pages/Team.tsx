@@ -125,7 +125,7 @@ export function TeamPage() {
           {d.items.length === 0 ? (
             <Empty icon={<Users />}>No reps to show yet. Add reps on the Users page and give them a team.</Empty>
           ) : (
-            <div className="grid gap-4 xl:grid-cols-[1fr_18rem]">
+            <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_18rem]">
               <Card className="overflow-hidden p-0">
                 <Table>
                   <TableHeader>
@@ -290,7 +290,7 @@ function LiveNow({ items }: { items: TeamStatsRow[] }) {
                   ? ["bg-call/50", "Phone online"]
                   : ["bg-muted-foreground/40", l.phoneLastSeenAt ? `Phone seen ${dayTimeFmt.format(new Date(l.phoneLastSeenAt))}` : "Phone not set up"];
           return (
-            <Card key={r.user.id} asChild className="flex-row items-center gap-2 rounded-md p-2 text-sm shadow-none"><li>
+            <Card key={r.user.id} asChild className="flex items-center gap-2 rounded-md p-2 text-sm shadow-none"><li>
               <span className={`size-2.5 shrink-0 rounded-full ${dot}`} aria-hidden />
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium">{personName(r.user)}</div>

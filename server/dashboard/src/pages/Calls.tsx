@@ -510,8 +510,8 @@ export function CallsPage() {
                       </TableRow>
                       {g.items.map((c) => (
                         <TableRow key={c.id} className="cursor-pointer" onClick={() => navigate(`/calls/${c.id}`)}>
-                          <TableCell>
-                            <Link to={`/calls/${c.id}`} data-row-link className="block focus-visible:outline-none" onClick={(e) => e.stopPropagation()}>
+                          <TableCell className="max-w-64 lg:max-w-sm">
+                            <Link to={`/calls/${c.id}`} data-row-link className="block rounded-sm" onClick={(e) => e.stopPropagation()}>
                               <ContactCell c={c} company />
                             </Link>
                           </TableCell>

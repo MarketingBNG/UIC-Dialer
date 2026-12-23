@@ -85,7 +85,7 @@ export function ContactDetailPage() {
           </AlertDescription>
         </Alert>
       )}
-      <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0 space-y-4">
           <LastCall items={timeline} />
           <Timeline items={timeline} contactId={contact.id} />

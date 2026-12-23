@@ -90,14 +90,14 @@ export function HealthPage() {
       ) : sorted.length === 0 ? (
         <Empty icon={<Smartphone />}>No phones have signed in yet. Install the UIC Dialer app on a rep's Android phone and sign in with their company account.</Empty>
       ) : (
-        <ul className="grid gap-3 md:grid-cols-2">
+        <ul className="grid gap-3 md:grid-cols-2 [&>li]:min-w-0">
           {sorted.map((d) => {
             const stale = isStale(d, now);
             return (
               <li key={d.id}>
                 <Card className={cn("h-full p-4", d.revokedAt && "opacity-60", stale && "border-warning")}>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 basis-44">
                     <div className="truncate font-medium">{personName(d.user)}</div>
                     <div className="truncate text-sm text-muted-foreground">
                       {d.model ?? "Unknown phone"}
@@ -105,7 +105,7 @@ export function HealthPage() {
                       {d.appVersion ? ` · app ${d.appVersion}` : ""}
                     </div>
                   </div>
-                  <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                  <div className="flex flex-wrap gap-1">
                     {d.revokedAt ? <Badge variant="neutral">Signed out</Badge> : stale ? <Badge variant="warning">Offline over a day</Badge> : toFix(d) > 0 ? <Badge variant="warning">Needs attention</Badge> : <Badge variant="success">OK</Badge>}
                     {!d.revokedAt && !d.permissionsOk && <Badge variant="danger">Permissions missing</Badge>}
                     {!d.revokedAt && d.throttled && <Badge variant="warning">Phone is slowing the app</Badge>}

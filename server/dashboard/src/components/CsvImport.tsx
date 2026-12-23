@@ -84,7 +84,7 @@ export function CsvImportView({ state }: { state: CsvImportState }) {
             <Upload aria-hidden /> {fileName ? "Choose another CSV file" : "Choose CSV file"}
           </label>
         </Button>
-        <Input
+        <input
           id="csv-file"
           type="file"
           accept=".csv,.txt,text/csv,text/plain"

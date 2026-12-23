@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Plus, Save, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -64,10 +64,21 @@ const OLD_TABS: [string, string][] = [
 
 /** Admin settings in tabs (each its own URL). Managers reach Do not call through their own route. */
 export function SettingsPage() {
+  const nav = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  // Small screens scroll the tabs sideways: keep the open one in view.
+  useEffect(() => {
+    const show = () => {
+      const n = nav.current, a = n?.querySelector<HTMLElement>("[aria-current=page]");
+      if (n && a) n.scrollLeft = a.offsetLeft - (n.clientWidth - a.offsetWidth) / 2;
+    };
+    show();
+    void document.fonts.ready.then(show); // the web font makes the tabs a little wider
+  }, [pathname]);
   return (
     <>
       <PageHeader title="Settings" subtitle="What reps see on calls, where leads go, privacy, AI, alerts and Zoho." />
-      <nav aria-label="Settings" className={cn(tabsListClass, "mb-5")}>
+      <nav ref={nav} aria-label="Settings" className={cn(tabsListClass, "relative mb-5 md:flex-wrap")}>
         {TABS.map((t) => (
           <NavLink key={t.to} to={t.to} className={tabLinkClass}>
             {t.label}

@@ -29,7 +29,7 @@ export function OwnerCheckCard() {
         <section>
           <h2 id="owner-h" className="font-semibold">Who owns this customer? ({d.mixups.length})</h2>
           <Hint className="mb-2">Under one person, but a colleague has had the answered calls since. Last {d.settings.days} days.</Hint>
-          <ul className="max-h-96 divide-y overflow-y-auto">
+          <ul className="-mx-1 max-h-96 divide-y overflow-y-auto px-1">
             {d.mixups.map((m) => (
               <li key={m.contactId} className="flex flex-wrap items-center gap-2 py-2 text-sm">
                 <div className="min-w-0 flex-1 basis-60">
@@ -79,7 +79,7 @@ export function NotInZohoCard({ items }: { items: NotInZohoItem[] }) {
 
 function NotInZohoList({ items, showBy }: { items: NotInZohoItem[]; showBy?: boolean }) {
   return (
-    <ul className="max-h-72 divide-y overflow-y-auto">
+    <ul className="-mx-1 max-h-72 divide-y overflow-y-auto px-1">
       {items.map((i) => (
         <li key={i.contactId} className="flex flex-wrap items-baseline justify-between gap-x-3 py-2 text-sm">
           <Link to={`/contacts/${i.contactId}`} className="font-medium hover:underline">{i.name || i.phoneE164}</Link>

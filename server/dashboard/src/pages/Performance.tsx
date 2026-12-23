@@ -220,7 +220,7 @@ function TeamRankingCard({ reps, from, to, onPick }: { reps: Rep[]; from: string
                   return (
                     <tr key={r.rep.id} className="cursor-pointer border-t hover:bg-muted/50" onClick={() => onPick(r.rep.id)}>
                       <td className="py-2 tabular-nums text-muted-foreground">{r.overall == null ? "–" : n + 1}</td>
-                      <td className="py-2">
+                      <td className="py-2 pr-3">
                         <span className="font-medium">{repName(r.rep)}</span>
                         {tag && <span className="ml-2 rounded-full px-2 py-0.5 text-xs" style={{ background: `color-mix(in oklab, ${tag === "Top" ? tone(100) : tone(0)} 15%, transparent)`, color: tag === "Top" ? tone(100) : tone(0) }}>{tag}</span>}
                       </td>
@@ -267,11 +267,11 @@ function ScorecardCard({ repId, from, to }: { repId: string; from: string; to: s
       </CardHeader>
       <CardContent>
         <div className="flex flex-wrap items-center gap-8">
-          <div className="flex flex-col items-center gap-1">
+          <div className="mx-auto flex flex-col items-center gap-1 sm:mx-0">
             <Ring pct={overall} size={128} />
             <div className="text-sm font-medium">Overall</div>
           </div>
-          <div className="grid flex-1 grid-cols-2 gap-6 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="grid min-w-0 grow basis-full grid-cols-2 gap-6 sm:basis-0 sm:grid-cols-3 lg:grid-cols-5">
             {factors.map((f) => (
               <div key={f.label} className="flex flex-col items-center gap-1 text-center">
                 <Ring pct={f.pct} />
@@ -699,7 +699,7 @@ function CallsCard({ repId, from, to }: { repId: string; from: string; to: strin
         ) : rows.length === 0 ? (
           <Hint>No calls in these dates.</Hint>
         ) : (
-          <ul className="max-h-[32rem] divide-y overflow-y-auto">
+          <ul className="-mx-1 max-h-[32rem] divide-y overflow-y-auto px-1">
             {rows.map((c) => (
               <li key={`${c.kind}-${c.id}`} className="py-3">
                 <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -714,7 +714,7 @@ function CallsCard({ repId, from, to }: { repId: string; from: string; to: strin
                     </Link>
                   )}
                 </div>
-                {c.note && <p className="mt-1 text-sm">Note: {c.note}</p>}
+                {c.note && <p className="mt-1 text-sm wrap-anywhere">Note: {c.note}</p>}
                 {c.summary && <p className="mt-1 text-sm text-muted-foreground">{c.summary}</p>}
               </li>
             ))}

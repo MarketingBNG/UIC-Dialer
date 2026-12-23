@@ -159,7 +159,7 @@ export function DepartmentsPage() {
         {depts.map((d) => {
           const st = structure(active, d);
           return (
-            <Card key={d} className="gap-3 p-4">
+            <Card key={d} className="flex flex-col gap-3 p-4">
               <div className="font-semibold">{d}</div>
               <Zone id={`head:${d}`} title="Head" icon={<Crown className="size-4" />} hint="Drop here: sees the whole department. One per department." over={over} setOver={setOver} onDrop={drop({ kind: "head", dept: d })} compact>
                 {st.head ? card(st.head) : <Placeholder>No head yet</Placeholder>}
@@ -270,7 +270,7 @@ function Zone({
       </div>
     );
   return (
-    <Card {...dnd} className={`gap-2 p-4 ${tone === "muted" ? "bg-muted/40" : ""}`}>
+    <Card {...dnd} className={`flex flex-col gap-2 p-4 ${tone === "muted" ? "bg-muted/40" : ""}`}>
       <div>
         <div className="flex items-center gap-1.5 font-semibold">
           {icon}

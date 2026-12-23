@@ -5,8 +5,12 @@ import { requirePage } from "../auth/pages.js";
 import type { Prisma, User } from "../generated/prisma/client.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
 import { audit } from "../audit.js";
+import { BASE_LABEL } from "../crm/sync.js";
 import { loadGroup, saveGroup } from "../adminSettings/index.js";
 import { activityNumbers, callAnswered, followUpsDone, istKey, type DayPoint } from "../activity/stats.js";
+
+/** The picked outcome's own name; outcomes saved without one show the plain name, never the code (NO_ANSWER). */
+const outcomeLabel = (a: { outcome: keyof typeof BASE_LABEL | null; outcomeDef: { label: string } | null }) => a.outcomeDef?.label ?? (a.outcome && BASE_LABEL[a.outcome]);
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 /** India days, both ends included (default: the last 7 days up to today). */
@@ -99,14 +103,14 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
         return {
           kind: "call" as const, id: c.id, at: c.startedAt, phone: c.phoneE164, name: (c.phoneE164 && names.get(c.phoneE164)) || c.contactName,
           direction: c.direction, durationS: c.durationS, answered: callAnswered(c),
-          outcome: a ? (a.outcomeDef?.label ?? a.outcome) : null, note: a?.note ?? null,
+          outcome: a ? outcomeLabel(a) : null, note: a?.note ?? null,
           summary: c.transcript?.summary ?? null, sentiment: c.transcript?.sentiment ?? null,
         };
       }),
       ...loose.map((a) => ({
         kind: "activity" as const, id: a.id, at: a.occurredAt, phone: a.contact.phoneE164, name: a.contact.name,
         direction: "OUTGOING", durationS: a.durationS, answered: (a.durationS ?? 0) > 0,
-        outcome: a.outcomeDef?.label ?? a.outcome, note: a.note, summary: null, sentiment: null,
+        outcome: outcomeLabel(a), note: a.note, summary: null, sentiment: null,
       })),
     ]
       .sort((x, y) => y.at.getTime() - x.at.getTime())
@@ -267,7 +271,7 @@ export async function performanceRoutes(app: FastifyInstance, deps: Deps) {
     const outcomes = new Map<string, Record<string, number>>();
     const totalOutcomes: Record<string, number> = {};
     for (const a of acts) {
-      const label = a.outcomeDef?.label ?? a.outcome!;
+      const label = outcomeLabel(a)!;
       const k = istKey(a.occurredAt);
       const o = outcomes.get(k) ?? {};
       o[label] = (o[label] ?? 0) + 1;

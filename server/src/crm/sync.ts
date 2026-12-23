@@ -264,7 +264,7 @@ export function noteContent(t: { summary: string | null; actionItems: unknown; t
 }
 
 
-const BASE_LABEL = { INTERESTED: "Interested", CALL_BACK: "Call back", NOT_INTERESTED: "Not interested", NO_ANSWER: "No answer" } as const;
+export const BASE_LABEL = { INTERESTED: "Interested", CALL_BACK: "Call back", NOT_INTERESTED: "Not interested", NO_ANSWER: "No answer" } as const;
 
 /** "Outcome: <label>" (+ "\nNote: <note>") for the Zoho Call; null when the call has no outcome. */
 export function outcomeText(

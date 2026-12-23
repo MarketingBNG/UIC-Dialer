@@ -161,7 +161,7 @@ function MyLists({ alwaysShow }: { alwaysShow: boolean }) {
             </div>
             <ProgressBar p={l.progress} />
             <ResultChips results={l.results} />
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button asChild variant="call" className={l.state !== "ACTIVE" ? "pointer-events-none opacity-50" : ""}>
                 <Link to={`/lists/${l.id}/work`} aria-disabled={l.state !== "ACTIVE"}>
                   <PhoneCall /> {l.progress.inProgress ? "Continue" : "Start calling"}
@@ -224,7 +224,7 @@ function ManagedLists() {
               {q.data.items.map((l) => (
                 <TableRow key={l.id}>
                   <TableCell>
-                    <Button variant="link" size="inline" asChild><Link to={`/lists/${l.id}`}>
+                    <Button variant="link" size="inline" asChild className="min-w-40 justify-start whitespace-normal text-left"><Link to={`/lists/${l.id}`}>
                       {l.name}
                     </Link></Button>
                     <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
@@ -232,7 +232,7 @@ function ManagedLists() {
                       {formatShortWhen(l.createdAt)}
                     </div>
                   </TableCell>
-                  <TableCell className="max-w-48">{l.assignees.map(personName).join(", ") || "—"}</TableCell>
+                  <TableCell className="min-w-40 max-w-64">{l.assignees.map(personName).join(", ") || "—"}</TableCell>
                   <TableCell className="max-w-40 truncate">{l.script?.name ?? "—"}</TableCell>
                   <TableCell>
                     <ProgressBar p={l.progress} />
@@ -797,8 +797,8 @@ export function ListSessionPage() {
   return (
     <>
       {header}
-      <div className="grid gap-4 lg:grid-cols-[1fr_22rem]">
-        <div className="space-y-4">
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="min-w-0 space-y-4">
           <Card className="flex flex-row flex-wrap items-center gap-4 p-4">
             <div className="w-full max-w-xs">
               <ProgressBar p={r.progress} />
@@ -889,7 +889,7 @@ export function ListSessionPage() {
             </Card>
           )}
         </div>
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {c && <RecentWithContact phone={c.phoneE164} contactId={c.id} />}
           <ScriptPanel script={list?.script ?? null} />
         </div>

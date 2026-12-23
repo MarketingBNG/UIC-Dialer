@@ -102,10 +102,10 @@ export function DncTab({ standalone = false }: { standalone?: boolean }) {
             </Button>
             {me.role === "ADMIN" && (
               <Button variant="outline" asChild>
-                <label className="cursor-pointer">
+                <label className="relative cursor-pointer focus-within:ring-[3px] focus-within:ring-ring/50">
                   <Upload aria-hidden />
                   {importCsv.isPending ? "Importing…" : "Import CSV"}
-                  <Input
+                  <input
                     type="file"
                     accept=".csv,.txt,text/csv,text/plain"
                     className="sr-only"

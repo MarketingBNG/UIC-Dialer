@@ -244,7 +244,7 @@ export function ClientListPanel() {
         <Button variant="outline" className="min-h-11" disabled={importCsv.isPending} onClick={() => fileRef.current?.click()}>
           <Upload /> {importCsv.isPending ? "Importing…" : "Import CSV"}
         </Button>
-        <Input
+        <input
           ref={fileRef}
           type="file"
           accept=".csv,.txt,text/csv,text/plain"

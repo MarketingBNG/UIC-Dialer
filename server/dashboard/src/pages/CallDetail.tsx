@@ -191,7 +191,7 @@ export function CallDetailPage() {
       <BackLink />
       {/* Header: who, how it went, and the next actions. */}
       <div className="mb-4 space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="truncate text-xl font-semibold sm:text-2xl">{c.contactName || number || "Unknown number"}</h1>
             <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
