@@ -225,6 +225,10 @@ export class Realtime {
     }
   }
 
+  get stopping(): boolean {
+    return this.closed;
+  }
+
   async close(): Promise<void> {
     this.closed = true;
     for (const s of [...this.streams]) s.end();
@@ -252,7 +256,9 @@ async function workerOwner(deps: Deps, req: FastifyRequest): Promise<string | nu
 export async function realtimeRoutes(app: FastifyInstance, deps: Deps) {
   const rt = new Realtime(deps, app.log);
   app.decorate("realtime", rt);
-  app.addHook("onClose", async () => rt.close());
+  // preClose, not onClose: the server waits for open connections before onClose runs, so the streams never ended and
+  // an update left the old server hanging, refusing requests, until Docker killed it 30 s later.
+  app.addHook("preClose", async () => rt.close());
 
   // Must be called on the root instance (not inside app.register) so this hook sees every route.
   app.addHook("onResponse", async (req, reply) => {
@@ -325,6 +331,7 @@ export async function realtimeRoutes(app: FastifyInstance, deps: Deps) {
     };
     // Tell the client how soon to retry, and that it's connected (it refetches on "ready").
     write(`retry: 3000\nevent: ready\ndata: {}\n\n`);
+    if (rt.stopping) return void res.end(); // connected while the server was going away
     const unsubscribe = rt.subscribe({
       userId: user.id,
       ...(req.device ? { deviceId: req.device.id } : {}),

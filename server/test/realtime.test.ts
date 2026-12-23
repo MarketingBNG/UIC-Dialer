@@ -219,3 +219,29 @@ describe("Realtime across instances", () => {
     await b.close();
   });
 });
+
+describe("an update restarts the server", () => {
+  it("open live-update streams don't keep the old server hanging (every update gave 502s until it was killed)", async () => {
+    const o = await setupTestApp();
+    await o.app.listen({ host: "127.0.0.1", port: 0 });
+    const email = uniqueEmail("rt-stop");
+    await o.db.user.create({ data: { email, role: "AGENT" } });
+    let ended = false;
+    const headers = await o.sessionFor(email);
+    await new Promise<void>((resolve, reject) => {
+      http
+        .get(`http://127.0.0.1:${(o.app.server.address() as AddressInfo).port}/api/events`, { headers }, (res) => {
+          res.on("end", () => (ended = true));
+          res.once("data", () => resolve());
+        })
+        .on("error", reject);
+    });
+    const closed = o.app.close().then(() => "closed");
+    const r = await Promise.race([closed, new Promise((x) => setTimeout(() => x("still hanging"), 3000))]);
+    if (r !== "closed") o.app.server.closeAllConnections();
+    await closed;
+    await o.db.$disconnect();
+    expect(r).toBe("closed");
+    expect(ended).toBe(true);
+  });
+});

@@ -410,6 +410,10 @@ export class ApiError extends Error {
   }
 }
 
+/** The server itself isn't there (it restarts for a few seconds at every update) or the network dropped: worth waiting for. */
+export const isServerAway = (err: unknown) =>
+  err instanceof ApiError ? err.status >= 502 && err.status <= 504 && !err.body : err instanceof TypeError && /fetch|network|load failed/i.test(err.message);
+
 /** Called on any 401 so the app drops back to the sign-in page. */
 let onUnauthorized: () => void = () => {};
 export const setUnauthorizedHandler = (fn: () => void) => {
@@ -435,7 +439,7 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
     throw new ApiError(401, "Your session has ended. Sign in again.");
   }
   if (!res.ok) {
-    let msg = `Request failed (${res.status})`;
+    let msg = res.status >= 502 && res.status <= 504 ? "UIC Dialer isn't answering right now. Try again in a few seconds." : `Request failed (${res.status})`;
     let code: string | undefined;
     let body: Record<string, unknown> | undefined;
     try {

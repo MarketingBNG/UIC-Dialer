@@ -237,7 +237,12 @@ syncMail();
 const mailTimer = setInterval(syncMail, 5 * 60_000);
 mailTimer.unref();
 
+let shuttingDown = false;
 const shutdown = async () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  // Never hang: the proxy sends requests here until this process is gone (Docker kills it at 30 s).
+  setTimeout(() => process.exit(0), 20_000).unref();
   stopAlerts();
   stopRetention();
   clearInterval(partialTimer);
@@ -247,8 +252,10 @@ const shutdown = async () => {
   // Let a running CRM pass finish (it releases its claimed calls), but don't hang shutdown on Zoho.
   await Promise.race([crmRunner.stop(), new Promise((r) => setTimeout(r, 10_000))]);
   await zohoUsage.flush(db).catch(() => {});
+  // From here new requests are refused, so be gone quickly: requests under way get 3 seconds.
+  setTimeout(() => app.server.closeAllConnections(), 3000).unref();
   await app.close();
-  await db.$disconnect();
+  await Promise.race([db.$disconnect(), new Promise((r) => setTimeout(r, 1000))]);
   process.exit(0);
 };
 process.on("SIGTERM", shutdown);
