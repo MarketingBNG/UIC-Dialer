@@ -24,9 +24,11 @@ export function HandledCard({ contactId, ownerId }: { contactId: string; ownerId
   const d = q.data;
   const z = check.data?.found;
   return (
-    <Card role="region" aria-labelledby="handled-h" className="gap-3 p-4 text-sm">
-      <h2 id="handled-h" className="text-base font-semibold">Who handled this customer?</h2>
-      <Hint className="-mt-2">Goes by whose phone the call was on; a colleague may have done the talking.</Hint>
+    <Card role="region" aria-labelledby="handled-h" className="block space-y-3 p-4 text-sm">
+      <div>
+        <h2 id="handled-h" className="text-base font-semibold">Who handled this customer?</h2>
+        <Hint>Goes by whose phone the call was on; a colleague may have done the talking.</Hint>
+      </div>
       {q.isPending ? (
         <p className="text-muted-foreground">Loading…</p>
       ) : q.isError || !d ? (
@@ -68,7 +70,7 @@ export function HandledCard({ contactId, ownerId }: { contactId: string; ownerId
           <div>
             <h3 className="font-medium">Owner changes</h3>
             {d.ownerChanges.length ? (
-              <ul className="mt-1 space-y-1 text-muted-foreground">
+              <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto text-muted-foreground">
                 {d.ownerChanges.map((c, i) => (
                   <li key={i}>
                     {formatWhen(c.at)}: {c.from ?? "nobody"} → {c.to ?? "nobody"} ({c.by ? `by ${c.by}` : "automatic"})

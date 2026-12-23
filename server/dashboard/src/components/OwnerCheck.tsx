@@ -24,7 +24,7 @@ export function OwnerCheckCard() {
   const d = q.data;
   if (!d?.settings || (!d.mixups.length && !d.notInZoho.length)) return null;
   return (
-    <Card role="region" aria-labelledby="owner-h" className="mb-4 gap-4 p-4">
+    <Card role="region" aria-labelledby="owner-h" className="mb-4 block space-y-4 p-4">
       {d.mixups.length > 0 && (
         <section>
           <h2 id="owner-h" className="font-semibold">Who owns this customer? ({d.mixups.length})</h2>
@@ -67,7 +67,7 @@ export function OwnerCheckCard() {
 /** Today page: the rep's own Interested customers that Zoho doesn't have. */
 export function NotInZohoCard({ items }: { items: NotInZohoItem[] }) {
   return (
-    <Card role="region" aria-labelledby="nozoho-h" className="gap-2 border-warning/40 p-4">
+    <Card role="region" aria-labelledby="nozoho-h" className="block space-y-2 border-warning/40 p-4">
       <div>
         <h2 id="nozoho-h" className="font-semibold">Interested but not in Zoho ({items.length})</h2>
         <Hint>You marked them Interested. Add them as leads in Zoho so nobody else starts on them.</Hint>
