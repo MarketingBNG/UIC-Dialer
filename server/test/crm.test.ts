@@ -265,7 +265,10 @@ describe("CrmSync", () => {
     const first = await t.db.call.findUniqueOrThrow({ where: { id: call.id } });
     await t.db.transcript.update({ where: { callId: call.id }, data: { textEn: "hello again" } });
     expect((await sync.resync(call.id)).status).toBe("SYNCED");
-    expect(f.calls.filter((c) => c.method === "POST" && !c.url.includes("oauth"))).toHaveLength(2); // one Call + one Note, ever
+    expect(f.calls.filter((c) => c.method === "POST" && !c.url.includes("oauth") && !c.url.includes("/actions/"))).toHaveLength(2); // one Call + one Note, ever
+    // Tagged "UIC Dialer" once, when the Call is first logged: the filter for every call type in Zoho.
+    const tags = f.calls.filter((c) => c.url.includes("/actions/add_tags"));
+    expect(tags.map((c) => [new URL(c.url).pathname, c.body])).toEqual([[`/crm/v8/Calls/${first.crmCallId}/actions/add_tags`, { tags: [{ name: "UIC Dialer" }] }]]);
     const puts = f.calls.filter((c) => c.method === "PUT");
     expect(puts.map((p) => new URL(p.url).pathname)).toEqual([`/crm/v8/Calls/${first.crmCallId}`, `/crm/v8/Notes/${first.crmNoteId}`]);
     expect(puts[1]!.body.data[0].Note_Content).toContain("hello again");

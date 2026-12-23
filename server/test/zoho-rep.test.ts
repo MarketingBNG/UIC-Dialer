@@ -230,7 +230,7 @@ describe("rep Zoho sign-in", () => {
     };
     f.writes.length = 0;
     expect((await sync.syncCall((await mkCall()).id)).status).toBe("SYNCED");
-    expect(f.writes.map((w) => w.token)).toEqual([expect.stringMatching(/^rep-tok-/), expect.stringMatching(/^rep-tok-/)]); // Call + Note
+    expect(f.writes.map((w) => w.token)).toEqual([expect.stringMatching(/^rep-tok-/), expect.stringMatching(/^rep-tok-/), expect.stringMatching(/^rep-tok-/)]); // Call + its tag + Note
     expect((await t.db.zohoConnection.findUniqueOrThrow({ where: { userId: user.id } })).lastUsedAt).not.toBeNull();
 
     // The rep revoked UIC in Zoho: the call waits (never sent as the shared user) and the rep is asked to connect again.

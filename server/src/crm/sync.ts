@@ -81,6 +81,11 @@ export const LEAD_SOURCE = "UIC Dialer";
  * Leads and Contacts, a Yes picklist on Calls (Zoho has no checkboxes there). Notes can't have custom columns.
  */
 export const MARK_FIELD = "By_UIC_Dialer";
+/**
+ * Tag on every Zoho Call UIC logs: the one filter that finds them all. Zoho only allows custom Call columns in its
+ * "outgoing call" section, so MARK_FIELD is silently dropped on incoming and missed calls.
+ */
+export const CALL_TAG = "UIC Dialer";
 const CALL_MARK = { [MARK_FIELD]: "Yes" };
 const RECORD_MARK = { [MARK_FIELD]: true };
 /** Sends with the mark; if Zoho refuses that column (changed or removed there), sends again without it. */
@@ -119,7 +124,7 @@ function sharedWhat(method: string, args: unknown[]): string {
   const raw = method === "create" ? args[1] : args[2];
   const rec = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined;
   // Only ticks the "By UIC Dialer" column, next to a change that is named itself.
-  if (method === "request" && args[0] === "PUT") return "";
+  if (method === "request" && (args[0] === "PUT" || String(args[1] ?? "").startsWith("Calls/"))) return "";
   if (method === "request") return String(args[1] ?? "").includes("remove_tags") ? "removed tags" : "added tags";
   // UIC's own "changed by" note: not a change to the lead itself.
   if (module === "Notes") return "";
@@ -841,6 +846,8 @@ export class CrmSync {
     // Saved straight away so a failing note never causes a second Call record.
     await this.db.call.update({ where: { id: call.id }, data: { crmCallId, crmRecordModule: module, crmRecordId: record.id } });
 
+    if (!call.crmCallId) await this.tagCall(w, crmCallId);
+
     let crmNoteId = call.crmNoteId;
     // Voicemail / no talk / operator message: the Call is logged, but there is nothing worth a Note.
     if (t && !t.tag && !(fieldsOnly && crmNoteId)) {
@@ -851,6 +858,11 @@ export class CrmSync {
     await this.db.call.update({ where: { id: call.id }, data: { ...done, crmStatus: "SYNCED", crmNoteId } });
     await clearQueued();
     return "SYNCED";
+  }
+
+  /** Tags a Call UIC logged (CALL_TAG). Only for filtering: a failure never fails or repeats the call. */
+  private async tagCall(w: ZohoClient, id: string) {
+    await w.request("POST", `Calls/${id}/actions/add_tags`, tagBody([CALL_TAG])).catch(() => {});
   }
 
   /** Creates or updates the Call; if Zoho refuses Call_Result or Voice_Recording__s, sends it again without them. */
@@ -1238,6 +1250,7 @@ export class CrmSync {
         ...(owner ? { Owner: { id: owner } } : {}),
         ...(rec.module === "Contacts" ? { Who_Id: { id: rec.id } } : { What_Id: { id: rec.id }, $se_module: rec.module }),
       }));
+      await this.tagCall(w, id);
       await noteOn(rec);
       await mark({ crmFollowUpCallId: id });
     } catch (e) {
