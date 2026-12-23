@@ -1,6 +1,7 @@
 import type { Db } from "../db.js";
 import type { AlertSender } from "./cliq.js";
 import { sendAlert } from "./cliq.js";
+import { interestedNotInZoho, ownerCheckText, ownerMixups } from "../activity/ownerCheck.js";
 
 /**
  * Daily calling report (Zoho Cliq): yesterday's calls per rep, so managers see who called from UIC vs the
@@ -50,7 +51,7 @@ export async function dailyCallingReport(
   db: Db,
   send: AlertSender,
   now = new Date(),
-  opts: { enabled?: boolean; hour?: number } = {},
+  opts: { enabled?: boolean; hour?: number; ownerCheck?: { enabled: boolean; days: number; minCalls: number } } = {},
 ): Promise<boolean> {
   if (opts.enabled === false) return false;
   const ist = new Date(now.getTime() + IST_MS);
@@ -61,7 +62,12 @@ export async function dailyCallingReport(
   // used to stop the report for the whole day.
   if ((await db.alertState.findUnique({ where: { key } }))?.lastSentAt) return false;
   const { start, end, day } = yesterdayIst(now);
-  return sendAlert(db, send, key, callingReportText(day, await repDays(db, start, end)), now, { repeat: false });
+  const oc = opts.ownerCheck;
+  // Extra to the report: a failure here never stops it.
+  const extra = oc?.enabled ? await Promise.all([ownerMixups(db, oc, now), interestedNotInZoho(db, oc, now)]).then(([m, z]) => ownerCheckText(m, z)).catch(() => "") : "";
+  // Right under the headline: Cliq messages are cut at a fixed length, and a long rep list would push it off the end.
+  const [head, ...rest] = callingReportText(day, await repDays(db, start, end)).split("\n");
+  return sendAlert(db, send, key, [head, extra, ...rest].filter(Boolean).join("\n"), now, { repeat: false });
 }
 
 /** Yesterday 00:00–24:00 IST, as UTC instants, and its IST date. */

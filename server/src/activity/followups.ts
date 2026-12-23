@@ -10,6 +10,8 @@ import { headsUpBrief, salesOsResearch } from "../salesos/research.js";
 import { getSalesOsSettings, salesOsLeadsFor } from "../adminSettings/salesOs.js";
 import { SALES_OS_SOURCE } from "../salesos/sync.js";
 import { getPerfSettings } from "../routes/performance.js";
+import { getAlertSettings } from "../adminSettings/alerts.js";
+import { interestedNotInZoho } from "./ownerCheck.js";
 
 /** The dashboard calls the phone "online" when its last heartbeat is newer than this. */
 export const PHONE_ONLINE_MS = 75 * 60 * 1000;
@@ -276,9 +278,12 @@ export async function followUpsToday(deps: Deps, userId: string, now = new Date(
   for (const i of all) i.brief = briefs.get(i.contactId!) ?? null;
   applyLeadReminders(items, sos.leadReminder);
   applyLateLeadReminders(items, (await getPerfSettings(deps.db)).leadUntouchedMin, now);
+  const { ownerCheck } = await getAlertSettings(deps.db, deps.config);
   return {
     items,
     upcoming: upcomingItems,
+    /** Customers this rep marked Interested that Zoho doesn't have: the rep is told to add them (Settings > Alerts). */
+    notInZoho: ownerCheck.enabled ? await interestedNotInZoho(deps.db, { days: ownerCheck.days, markedBy: userId }, now) : [],
     counts: countItems(items),
     /** The period shown for new Sales OS leads, and how many older open ones it leaves out. */
     leadAge,

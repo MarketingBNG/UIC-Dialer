@@ -628,6 +628,21 @@ export interface FollowUpsToday {
   olderLeads?: number;
   /** Open Sales OS leads no longer Untouched in Zoho (Not Reachable, Follow-up, …), left out. */
   notNewLeads?: number;
+  /** Customers this rep marked Interested that Zoho doesn't have (older servers: missing). */
+  notInZoho?: NotInZohoItem[];
+}
+export interface NotInZohoItem {
+  contactId: string;
+  name: string | null;
+  phoneE164: string;
+  by: string;
+  at: string;
+}
+/** GET /api/team/owner-check; settings null = switched off. */
+export interface OwnerCheck {
+  settings: { enabled: boolean; days: number; minCalls: number } | null;
+  mixups: { contactId: string; name: string | null; phoneE164: string; ownerId: string; owner: string; workerId: string; worker: string; calls: number; lastAt: string; canGive: boolean }[];
+  notInZoho: NotInZohoItem[];
 }
 /** A callback the rep set in Sales OS that the dialer has no follow-up for (day view). */
 export interface SalesOsCallbackItem {

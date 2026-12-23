@@ -37,6 +37,7 @@ import { listErrorText, progressText, useReopenAt } from "./Lists";
 import { DayView } from "../components/DayView";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { StackedBars } from "../components/Charts";
+import { NotInZohoCard } from "../components/OwnerCheck";
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
 const dateFmt = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "short" });
@@ -204,6 +205,7 @@ export function TodayPage() {
             {(fu.data.notNewLeads ?? 0) > 0 && <span className="text-muted-foreground">· {fu.data.notNewLeads} Not Reachable / Follow-up not shown</span>}
           </div>
         )}
+        {!!fu.data?.notInZoho?.length && <NotInZohoCard items={fu.data.notInZoho} />}
         {view === "day" ? (
           <DayView />
         ) : fu.isPending || lists.isPending ? (

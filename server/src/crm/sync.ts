@@ -846,7 +846,8 @@ export class CrmSync {
     // Saved straight away so a failing note never causes a second Call record.
     await this.db.call.update({ where: { id: call.id }, data: { crmCallId, crmRecordModule: module, crmRecordId: record.id } });
 
-    if (!call.crmCallId) await this.tagCall(w, crmCallId);
+    // New here, or made again because someone deleted it in Zoho.
+    if (crmCallId !== call.crmCallId) await this.tagCall(w, crmCallId);
 
     let crmNoteId = call.crmNoteId;
     // Voicemail / no talk / operator message: the Call is logged, but there is nothing worth a Note.

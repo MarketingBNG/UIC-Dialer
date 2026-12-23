@@ -574,6 +574,8 @@ model Contact {
   city           String?
   // Lead source name, "csv" or "manual" (stage 2/3).
   source         String?
+  // Team > "Who owns this customer?": a manager said the owner is right; a colleague's calls before it don't count.
+  ownerConfirmedAt DateTime?   @map("owner_confirmed_at")
   // Zoho Lead_Status picklist value (src/leads/tags.ts LEAD_STATUSES); null = not set.
   leadStatus     String?       @map("lead_status")
   tags           String[]      @default([])

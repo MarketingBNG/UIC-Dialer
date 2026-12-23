@@ -45,6 +45,7 @@ export interface AlertsGroup {
   callingReport: ReportTime;
   systemReport: ReportTime;
   repReport: { enabled: boolean };
+  ownerCheck: { enabled: boolean; days: number; minCalls: number };
 }
 export interface AlertsView extends AlertsGroup {
   cliqWebhook: { set: boolean; host: string | null };

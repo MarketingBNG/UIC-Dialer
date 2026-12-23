@@ -26,6 +26,7 @@ object Notifications {
     const val MISSED_SUMMARY_ID = 9003
     const val NEW_LEADS_SUMMARY_ID = 9007
     const val ZOHO_SUMMARY_ID = 9008
+    const val NOT_IN_ZOHO_ID = 9011
     const val SIGNED_OUT_ID = 9006
 
     fun createChannels(context: Context) {
@@ -229,6 +230,22 @@ object Notifications {
             .setContentIntent(openApp(context, "today", null, tag))
             .build()
         notifyGrouped(context, tag.hashCode(), n, GROUP_LEADS, CH_FOLLOWUPS)
+    }
+
+    /** Customers the rep marked Interested that aren't in Zoho: one notification, however many. */
+    fun showNotInZoho(context: Context, items: List<com.usaindiacfo.uicdialer.data.api.NotInZohoItem>) {
+        val names = items.take(3).joinToString(", ") { it.name?.takeIf { n -> n.isNotBlank() } ?: it.phoneE164 }
+        val text = if (items.size == 1) "Add them as a lead in Zoho." else "$names${if (items.size > 3) " and ${items.size - 3} more" else ""}. Add them as leads in Zoho."
+        val n = NotificationCompat.Builder(context, CH_FOLLOWUPS)
+            .setSmallIcon(R.drawable.ic_stat_call)
+            .setContentTitle(if (items.size == 1) "$names is interested but not in Zoho" else "${items.size} interested customers are not in Zoho")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setAutoCancel(true)
+            // One customer: straight to them; several: Today.
+            .setContentIntent(if (items.size == 1) openApp(context, "contact", items[0].phoneE164, "not-in-zoho") else openApp(context, "today", null, "not-in-zoho"))
+            .build()
+        notify(context, NOT_IN_ZOHO_ID, n)
     }
 
     fun showZohoSummary(context: Context, count: Int) {

@@ -799,7 +799,11 @@ data class FollowUpsToday(
     val olderLeads: Int = 0,
     /** Open Sales OS leads no longer Untouched in Zoho (Not Reachable, Follow-up, …), left out. */
     val notNewLeads: Int = 0,
+    /** Customers this rep marked Interested that Zoho doesn't have (empty: none, or an older server). */
+    val notInZoho: List<NotInZohoItem> = emptyList(),
 )
+
+@Serializable data class NotInZohoItem(val contactId: String, val phoneE164: String, val name: String? = null)
 
 @Serializable data class MissedCallItem(val clientId: String, val phone: String, val occurredAt: String, val callerName: String? = null)
 @Serializable data class MissedCallBatch(val items: List<MissedCallItem>)

@@ -68,6 +68,11 @@ class ReminderStore(context: Context) {
         get() = prefs.getStringSet(KEY_LEADS, null)?.toSet() ?: emptySet()
         set(v) = prefs.edit().putStringSet(KEY_LEADS, v).apply()
 
+    /** Contacts already notified as "interested but not in Zoho". */
+    var notifiedNotInZoho: Set<String>
+        get() = prefs.getStringSet(KEY_NOT_IN_ZOHO, null)?.toSet() ?: emptySet()
+        set(v) = prefs.edit().putStringSet(KEY_NOT_IN_ZOHO, v).apply()
+
     /** Zoho Lead Status last seen per contact ("contactIdstatus"), to notify the rep when it changes. */
     var zohoStatuses: Map<String, String>
         get() = (prefs.getStringSet(KEY_ZOHO, null) ?: emptySet()).mapNotNull { e -> e.split('', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
@@ -75,9 +80,10 @@ class ReminderStore(context: Context) {
 
     /** Sign-out: forget everything tied to the rep, keep the morning-summary setting. */
     fun clearSession() =
-        prefs.edit().remove(KEY_SCHEDULED).remove(KEY_SNOOZES).remove(KEY_FIRED).remove(KEY_LAST_SUMMARY).remove(KEY_MISSED_CURSOR).remove(KEY_LEADS).remove(KEY_ZOHO).apply()
+        prefs.edit().remove(KEY_SCHEDULED).remove(KEY_SNOOZES).remove(KEY_FIRED).remove(KEY_LAST_SUMMARY).remove(KEY_MISSED_CURSOR).remove(KEY_LEADS).remove(KEY_ZOHO).remove(KEY_NOT_IN_ZOHO).apply()
 
     private companion object {
+        const val KEY_NOT_IN_ZOHO = "notified_not_in_zoho"
         const val KEY_SCHEDULED = "scheduled"
         const val KEY_SNOOZES = "snoozes"
         const val KEY_FIRED = "fired"

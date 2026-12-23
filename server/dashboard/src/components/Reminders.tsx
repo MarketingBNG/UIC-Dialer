@@ -5,7 +5,7 @@ import { AnimatePresence } from "motion/react";
 import * as m from "motion/react-m";
 import { BASE } from "@/lib/motion";
 import { useNavigate } from "react-router";
-import { api, fetchMe, type FollowUpItem, type FollowUpsToday, type Me } from "../api";
+import { api, fetchMe, type FollowUpItem, type FollowUpsToday, type Me, type NotInZohoItem } from "../api";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -17,20 +17,22 @@ import { Button } from "@/components/ui/button";
 const SEEN_KEY = "uic.reminders.seen";
 const DISMISS_KEY = "uic.reminders.bannerDismissed";
 const MAX_SEEN = 500;
+/** Customers already announced as "not in Zoho": their own list, so other reminders never push them out. */
+const NO_ZOHO_KEY = "uic.reminders.notInZoho";
 
 const supported = () => typeof window !== "undefined" && "Notification" in window;
 
-function readSeen(): string[] {
+function readSeen(key = SEEN_KEY): string[] {
   try {
-    const v = JSON.parse(localStorage.getItem(SEEN_KEY) ?? "[]");
+    const v = JSON.parse(localStorage.getItem(key) ?? "[]");
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
   } catch {
     return [];
   }
 }
-function writeSeen(ids: string[]) {
+function writeSeen(ids: string[], key = SEEN_KEY) {
   try {
-    localStorage.setItem(SEEN_KEY, JSON.stringify(ids.slice(-MAX_SEEN)));
+    localStorage.setItem(key, JSON.stringify(ids.slice(-MAX_SEEN)));
   } catch {
     /* private window or storage blocked: we may repeat a reminder, nothing worse */
   }
@@ -95,6 +97,26 @@ function notify(fresh: FollowUpItem[], navigate: ReturnType<typeof useNavigate>)
   }
 }
 
+/** Customers the rep marked Interested that Zoho doesn't have: shown when one is new, always naming the whole list. */
+function notifyNotInZoho(fresh: NotInZohoItem[], navigate: ReturnType<typeof useNavigate>) {
+  const names = fresh.slice(0, 3).map((i) => i.name || i.phoneE164).join(", ");
+  try {
+    const n = new Notification(fresh.length === 1 ? `${names} is interested but not in Zoho` : `${fresh.length} interested customers are not in Zoho`, {
+      body: fresh.length === 1 ? "Add them as a lead in Zoho." : `${names}${fresh.length > 3 ? ` and ${fresh.length - 3} more` : ""}. Add them as leads in Zoho.`,
+      tag: "uic-not-in-zoho",
+      // Same tag = replaces the last one; without this the replacement would be silent.
+      renotify: true,
+      icon: "/favicon.ico",
+    } as NotificationOptions);
+    n.onclick = () => {
+      n.close();
+      openToday(navigate);
+    };
+  } catch {
+    /* see notify() */
+  }
+}
+
 export function Reminders() {
   // Same cache entries as App and Today, so no extra requests when those are already loaded.
   // queryFn too, so a refetch of ["me"] (e.g. after a role change) never runs this observer without one.
@@ -133,6 +155,12 @@ export function Reminders() {
     const seen = readSeen();
     const seenSet = new Set(seen);
     const fresh = dueNow(fu.data.items, Date.now()).filter((i) => !seenSet.has(reminderId(i)));
+    const missing = fu.data.notInZoho ?? [];
+    const told = new Set(readSeen(NO_ZOHO_KEY));
+    if (missing.some((i) => !told.has(i.contactId))) {
+      writeSeen(missing.map((i) => i.contactId), NO_ZOHO_KEY);
+      notifyNotInZoho(missing, navRef.current);
+    }
     if (!fresh.length) return;
     writeSeen([...seen, ...fresh.map(reminderId)]);
     notify(fresh, navRef.current);

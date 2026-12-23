@@ -21,6 +21,14 @@ class ReminderPlanTest {
         assertEquals("Yesterday: no calls", ReminderPlan.reportText(com.usaindiacfo.uicdialer.data.api.MeReport()).lines()[0])
     }
 
+    @Test fun interestedButNotInZohoIsToldOncePerCustomer() {
+        val a = com.usaindiacfo.uicdialer.data.api.NotInZohoItem("c1", "+919876543210", "Zaheer")
+        val b = com.usaindiacfo.uicdialer.data.api.NotInZohoItem("c2", "+919876543211")
+        assertEquals(listOf(a, b), ReminderPlan.newNotInZoho(listOf(a, b, a), emptySet()))
+        assertEquals(listOf(b), ReminderPlan.newNotInZoho(listOf(a, b), setOf("c1")))
+        assertEquals(emptyList<Any>(), ReminderPlan.newNotInZoho(listOf(a), setOf("c1")))
+    }
+
     // 2026-11-18 10:00 IST
     private val now = Instant.parse("2026-11-18T04:30:00Z").toEpochMilli()
 

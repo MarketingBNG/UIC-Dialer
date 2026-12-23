@@ -15,6 +15,7 @@ import { Progress } from "@/components/ui/progress";
 import { Tip } from "@/components/ui/tooltip";
 import { DateInput } from "@/components/ui/date-input";
 import { StackedBars } from "../components/Charts";
+import { OwnerCheckCard } from "../components/OwnerCheck";
 
 type Range = "today" | "7d" | "30d" | "custom";
 const RANGES: [Range, string][] = [
@@ -116,6 +117,7 @@ export function TeamPage() {
             ))}
           </div>
 
+          {me.role !== "AGENT" && <OwnerCheckCard />}
           {d.items.length > 0 && <LiveNow items={d.items} />}
           {d.daily && d.daily.length > 1 && d.daily.some((p) => p.calls > 0) && <DailyTrend days={d.daily} />}
           {d.items.some((r) => r.outgoing + r.incoming + r.missed > 0) && <CallsByRep items={d.items} />}

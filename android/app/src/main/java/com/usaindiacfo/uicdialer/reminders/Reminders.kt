@@ -19,6 +19,7 @@ import com.usaindiacfo.uicdialer.container
 import com.usaindiacfo.uicdialer.data.api.ApiException
 import com.usaindiacfo.uicdialer.data.api.FollowUpCounts
 import com.usaindiacfo.uicdialer.data.api.FollowUpItem
+import com.usaindiacfo.uicdialer.data.api.NotInZohoItem
 import com.usaindiacfo.uicdialer.data.api.FollowUpKind
 import com.usaindiacfo.uicdialer.data.api.FollowUpsToday
 import com.usaindiacfo.uicdialer.data.api.MissedCallItem
@@ -151,6 +152,7 @@ object Reminders {
             ReminderScheduler.reschedule(context, today)
             notifyNewLeads(context, today.items)
             notifyZohoStatus(context, today.items + today.upcoming)
+            notifyNotInZoho(context, today.notInZoho)
             true
         } catch (_: IOException) {
             false
@@ -168,6 +170,17 @@ object Reminders {
         if (changed.size > MAX_NEW_LEAD_NOTIFICATIONS) Notifications.showZohoSummary(context, changed.size)
         else changed.forEach { Notifications.showZohoStatus(context, it) }
         store.zohoStatuses = seen + now.mapValues { it.value.zohoLeadStatus!! }
+    }
+
+    /** "<name> is interested but not in Zoho": shown when a customer is new on the list, naming all of them. */
+    fun notifyNotInZoho(context: Context, items: List<NotInZohoItem>) {
+        val store = ReminderStore(context)
+        val notified = store.notifiedNotInZoho
+        val fresh = ReminderPlan.newNotInZoho(items, notified)
+        // The whole list: this replaces the last one, which may still be unread.
+        if (fresh.isNotEmpty()) Notifications.showNotInZoho(context, items)
+        val now = items.map { it.contactId }.toSet()
+        if (now != notified) store.notifiedNotInZoho = now
     }
 
     /** "New lead: <name>" once per NEW_LEAD task (the server assigned the lead to this rep). */

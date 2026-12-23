@@ -3,7 +3,8 @@ import { z } from "zod";
 import { requireDevice, requireSession } from "../auth/guards.js";
 import { requirePage } from "../auth/pages.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
-import { repUserScope } from "../activity/service.js";
+import { contactScope, repUserScope } from "../activity/service.js";
+import { interestedNotInZoho, ownerMixups } from "../activity/ownerCheck.js";
 import { activityNumbers, daysBetween, meToday, rangeBounds, teamStats, type DayPoint } from "../activity/stats.js";
 import { perfRange } from "./performance.js";
 import { queueScoreBackfill } from "../jobs/queue.js";
@@ -29,6 +30,28 @@ export async function teamRoutes(app: FastifyInstance, deps: Deps) {
   const anyone = { preHandler: requireSession(deps) };
   const managers = { preHandler: requireSession(deps, ["ADMIN", "MANAGER"]) };
   const admins = { preHandler: requireSession(deps, ["ADMIN"]) };
+
+  /** Customers under one person but worked by another, and Interested ones not in Zoho. Off in Settings > Alerts: null. */
+  app.get("/api/team/owner-check", { preHandler: requirePage(deps, "team", ["ADMIN", "MANAGER"]) }, async (req) => {
+    const me = currentUser(req);
+    const { ownerCheck } = await getAlertSettings(deps.db, deps.config);
+    if (!ownerCheck.enabled) return { settings: null, mixups: [], notInZoho: [] };
+    const mine = me.role === "ADMIN" ? null : (await deps.db.user.findMany({ where: repUserScope(me), select: { id: true } })).map((u) => u.id);
+    const [mixups, notInZoho] = await Promise.all([
+      ownerMixups(deps.db, { ...ownerCheck, userIds: mine }),
+      interestedNotInZoho(deps.db, { ...ownerCheck, userIds: mine }),
+    ]);
+    // A manager changes owners inside their own department only (as PATCH /api/contacts/:id allows).
+    return { settings: ownerCheck, mixups: mixups.map((m) => ({ ...m, canGive: !mine || mine.includes(m.workerId) })), notInZoho };
+  });
+
+  /** "Keep owner": the owner is right; the colleague's calls so far stop counting. */
+  app.post("/api/team/owner-check/:id/keep", { preHandler: requirePage(deps, "team", ["ADMIN", "MANAGER"]) }, async (req) => {
+    const id = z.uuid().parse((req.params as { id: string }).id);
+    const { count } = await deps.db.contact.updateMany({ where: { AND: [{ id }, contactScope(currentUser(req))] }, data: { ownerConfirmedAt: new Date() } });
+    if (!count) throw new HttpError(404, "Contact not found");
+    return { ok: true };
+  });
 
   app.get("/api/team/stats", { preHandler: requirePage(deps, "team") }, async (req) => {
     const q = StatsQuery.parse(req.query);

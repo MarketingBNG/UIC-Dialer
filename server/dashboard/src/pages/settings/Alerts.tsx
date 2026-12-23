@@ -130,6 +130,7 @@ function AlertsForm({ initial }: { initial: AlertsView }) {
     callingReport: initial.callingReport,
     systemReport: initial.systemReport,
     repReport: initial.repReport,
+    ownerCheck: initial.ownerCheck,
   };
   const { value: v, set, dirty } = useDraft(start);
   const save = useSaveGroup("alerts");
@@ -137,6 +138,8 @@ function AlertsForm({ initial }: { initial: AlertsView }) {
     rangeError([
       ["Phone hasn't synced", v.phoneSilentHours, 6, 720],
       ["Repeat alerts", v.repeatHours, 1, 168],
+      ["Look back", v.ownerCheck.days, 7, 90],
+      ["Answered calls", v.ownerCheck.minCalls, 1, 10],
     ]) ??
     pctError("AI budget", v.claudeBudgetPcts) ??
     pctError("Fireflies minutes", v.firefliesBudgetPcts);
@@ -163,6 +166,25 @@ function AlertsForm({ initial }: { initial: AlertsView }) {
           checked={v.repReport.enabled}
           onChange={(enabled) => set("repReport", { enabled })}
         />
+        <SwitchRow
+          label="Watch for customers that fall between people"
+          hint="Managers see who is under one person but worked by another (Team page and daily calling report). Reps are told when someone they marked Interested isn't in Zoho."
+          checked={v.ownerCheck.enabled}
+          onChange={(enabled) => set("ownerCheck", { ...v.ownerCheck, enabled })}
+        />
+        {v.ownerCheck.enabled && (
+          <>
+            <NumberField label="Look back" suffix="days" min={7} max={90} value={v.ownerCheck.days} onChange={(days) => set("ownerCheck", { ...v.ownerCheck, days })} />
+            <NumberField
+              label="Count a colleague after"
+              suffix="answered calls"
+              min={1}
+              max={10}
+              value={v.ownerCheck.minCalls}
+              onChange={(minCalls) => set("ownerCheck", { ...v.ownerCheck, minCalls })}
+            />
+          </>
+        )}
         <NumberField
           label="Alert when a phone hasn't synced for"
           suffix="hours"

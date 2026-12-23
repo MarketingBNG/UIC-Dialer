@@ -1,6 +1,7 @@
 package com.usaindiacfo.uicdialer.reminders
 
 import com.usaindiacfo.uicdialer.data.api.FollowUpItem
+import com.usaindiacfo.uicdialer.data.api.NotInZohoItem
 import com.usaindiacfo.uicdialer.data.api.FollowUpKind
 import com.usaindiacfo.uicdialer.dialer.DialLogic
 import kotlinx.serialization.Serializable
@@ -148,6 +149,10 @@ object ReminderPlan {
     /** Keys worth remembering: notified leads that the server still returns (keeps the set small). */
     fun liveLeadKeys(items: List<FollowUpItem>, notified: Set<String>): Set<String> =
         notified intersect items.filter { it.kind == FollowUpKind.NEW_LEAD }.map { it.key }.toSet()
+
+    /** Interested customers missing from Zoho the rep wasn't told about yet (once each while they stay on the list). */
+    fun newNotInZoho(items: List<NotInZohoItem>, notified: Set<String>): List<NotInZohoItem> =
+        items.filter { it.contactId !in notified }.distinctBy { it.contactId }
 
     fun newLeadTitle(item: FollowUpItem): String = "New lead: ${item.name?.takeIf { it.isNotBlank() } ?: item.phoneE164}"
 

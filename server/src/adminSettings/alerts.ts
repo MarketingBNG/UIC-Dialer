@@ -45,6 +45,8 @@ export const AlertSettings = z.object({
   systemReport: Report,
   // Yesterday's own calls in each rep's morning phone notification (managers also get their team's). Not Cliq.
   repReport: z.object({ enabled: z.boolean() }),
+  // Team page "Who owns this customer?" and its line in the daily calling report (activity/ownerCheck.ts).
+  ownerCheck: z.object({ enabled: z.boolean(), days: z.number().int().min(7).max(90), minCalls: z.number().int().min(1).max(10) }),
 });
 export type AlertSettings = z.infer<typeof AlertSettings>;
 
@@ -62,6 +64,7 @@ export const defaultsAlerts = (env: Pick<Config, "CLIQ_WEBHOOK_URL">): AlertSett
   callingReport: { enabled: true, hour: 9 },
   systemReport: { enabled: true, hour: 10 },
   repReport: { enabled: true },
+  ownerCheck: { enabled: true, days: 30, minCalls: 2 },
 });
 
 export const getAlertSettings = (db: Tx, env: Pick<Config, "CLIQ_WEBHOOK_URL">, opts?: GetOpts) =>

@@ -271,7 +271,7 @@ export interface AlertLoopOptions {
   sender: () => Promise<AlertSender | null>;
   /** Alert numbers and report times (Settings > Alerts). */
   settings?: () => Promise<
-    CheckSettings & { callingReport?: { enabled: boolean; hour: number }; systemReport?: { enabled: boolean; hour: number } }
+    CheckSettings & { callingReport?: { enabled: boolean; hour: number }; systemReport?: { enabled: boolean; hour: number }; ownerCheck?: { enabled: boolean; days: number; minCalls: number } }
   >;
   /** Nightly wrong-recording repair options; checked on each pass (Settings > Privacy & data). */
   repair?: () => Promise<Parameters<typeof nightlyDedupe>[3]>;
@@ -292,7 +292,7 @@ export async function alertTick(db: Db, storage: LocalStorage, o: AlertLoopOptio
       const cfg = (await o.settings?.()) ?? {};
       await runChecks(db, storage, send, now, cfg);
       await dailyPhoneReport(db, send, now, cfg.systemReport).catch(() => false);
-      await dailyCallingReport(db, send, now, cfg.callingReport).catch(() => false);
+      await dailyCallingReport(db, send, now, { ...cfg.callingReport, ownerCheck: cfg.ownerCheck }).catch(() => false);
       sent = true;
     }
   } catch (err) {
