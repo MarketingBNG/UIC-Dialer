@@ -1,3 +1,7 @@
+-- First, so this migration takes its strongest lock on contacts once (the old server is still running).
+-- "Check Zoho now" on the contact page found them there (Lead or Contact): no longer "Interested but not in Zoho".
+ALTER TABLE "contacts" ADD COLUMN "zoho_found_at" TIMESTAMP(3);
+
 -- Who owned a customer before: every change of contacts.owner_id, whatever made it (dashboard, lead assignment, Sales OS,
 -- import, a user's deletion). A trigger, so no code path can forget it. changed_by: the signed-in person, passed by the
 -- dashboard as the transaction setting uic.actor; NULL = the app itself. User ids carry no foreign key: deleting a user
@@ -22,6 +26,3 @@ BEGIN
 END $$;
 CREATE TRIGGER "contacts_owner_change" AFTER UPDATE OF "owner_id" ON "contacts"
   FOR EACH ROW WHEN (OLD."owner_id" IS DISTINCT FROM NEW."owner_id") EXECUTE FUNCTION "log_contact_owner_change"();
-
--- "Check Zoho now" on the contact page found them there (Lead or Contact): no longer "Interested but not in Zoho".
-ALTER TABLE "contacts" ADD COLUMN "zoho_found_at" TIMESTAMP(3);

@@ -8,7 +8,7 @@ function contactChanged(before: Partial<Record<(typeof WATCHED)[number], unknown
   return WATCHED.some((k) => k in before && v(before[k]) !== v(after[k]));
 }
 import { salesOsResearch } from "../salesos/research.js";
-import { handledBy } from "../activity/handled.js";
+import { handledBy, setOwnerActor } from "../activity/handled.js";
 import { crmRecordUrl } from "../crm/sync.js";
 import { z } from "zod";
 import { callScope, requireDevice, requireSession } from "../auth/guards.js";
@@ -41,6 +41,7 @@ import { addItems, listEditScope } from "../lists/service.js";
 import { audit } from "../audit.js";
 import { LeadFields, getLeadSettings, leadUpdate } from "../leads/tags.js";
 import { getAiSettings } from "../ai/settings.js";
+import { getCrmSettings } from "../adminSettings/crm.js";
 import { briefView } from "../ai/brief.js";
 import { briefJobOpen, queueBrief } from "../jobs/queue.js";
 
@@ -645,10 +646,9 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     const found = await deps.crm.findNow(contact.phoneE164).catch(() => {
       throw new HttpError(502, "Zoho didn't answer. Try again in a minute.");
     });
-    await deps.db.contact.update({
-      where: { id: contact.id },
-      data: { zohoFoundAt: found ? new Date() : null, ...(found?.leadStatus ? { zohoLeadStatus: found.leadStatus } : {}) },
-    });
+    // Zoho's Lead Status is only shown (and kept fresh) while Settings > Zoho CRM has it on; not in Zoho: none.
+    const status = !found ? { zohoLeadStatus: null } : found.leadStatus && (await getCrmSettings(deps.db, deps.config)).pullZohoLeadStatus ? { zohoLeadStatus: found.leadStatus } : {};
+    await deps.db.contact.update({ where: { id: contact.id }, data: { zohoFoundAt: found ? new Date() : null, ...status } });
     return {
       found: found && {
         module: found.module, name: found.name, company: found.company, owner: found.ownerName, leadStatus: found.leadStatus,
@@ -673,10 +673,8 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       await checkAssignable(deps, user, body.ownerId);
     }
     const lead = await leadUpdate(deps.db, cur, body, new Date(), currentUser(req).id);
-    const c = await deps.db.$transaction(async (tx) => {
-      // Who changes the owner, for the owner history (trigger contacts_owner_change). This transaction only.
-      if (body.ownerId !== undefined) await tx.$executeRaw`SELECT set_config('uic.actor', ${user.id}, true)`;
-      return tx.contact.update({
+    const write = (db: Prisma.TransactionClient) =>
+      db.contact.update({
         where: { id },
         data: {
           name: blankToNull(body.name),
@@ -689,7 +687,8 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
         },
         include: contactInclude,
       });
-    });
+    // A new owner needs a transaction, to record who changed it; every other edit stays a plain update.
+    const c = body.ownerId === undefined ? await write(deps.db) : await deps.db.$transaction(async (tx) => (await setOwnerActor(tx, user.id), write(tx)));
     if (contactChanged(cur, c)) void emitEvent(deps.db, "contact.updated", () => contactData(deps.db, c.id));
     return contactDtoOf(deps.db, c);
   });

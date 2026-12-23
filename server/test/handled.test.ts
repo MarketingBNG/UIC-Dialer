@@ -40,6 +40,14 @@ describe("who handled this customer", () => {
       { who: "Sadhana", isOwner: true, calls: 1, answered: 1, talkS: 670, messages: 0 },
       { who: "Hardik", isOwner: false, calls: 3, answered: 1, talkS: 65, messages: 1 },
     ]);
+    // Logged with an outcome only: counted, unless the phone's own call is there too (within 10 minutes).
+    const log = (hoursAgo: number) => t.db.activity.create({ data: { clientId: randomUUID(), userId: worker.id, contactId: c.id, type: "CALL", durationS: 40, occurredAt: new Date(Date.now() - hoursAgo * HOUR) } });
+    await log(10.05);
+    expect((await t.app.inject({ method: "GET", url: `${url}/handled`, headers: h })).json().people[1]).toMatchObject({ calls: 3 });
+    await log(200);
+    const r2 = (await t.app.inject({ method: "GET", url: `${url}/handled`, headers: h })).json();
+    expect(r2.first).toMatchObject({ who: "Hardik", direction: "LOGGED", durationS: 40 });
+    expect(r2.people[0]).toMatchObject({ who: "Hardik", calls: 4, answered: 2, talkS: 105 });
     // Hardik doesn't own the contact, so he can't open it or its history.
     const w = await t.sessionFor(worker.email);
     expect((await t.app.inject({ method: "GET", url: `${url}/handled`, headers: w })).statusCode).toBe(404);
@@ -89,6 +97,17 @@ describe("who handled this customer", () => {
       answer = async () => ({ module: "Contacts", id: "863", name: "Zaheer", company: null, ownerName: "Sadhana", leadStatus: null });
       expect((await check()).json().found).toMatchObject({ module: "Contacts", owner: "Sadhana", url: expect.stringContaining("863") });
       expect(await listed()).toBe(0);
+      // Deleted in Zoho later: the next call's check misses them, and the alert is back.
+      await call(owner.id, p, 0, { crmStatus: "NO_MATCH", crmSyncedAt: new Date(Date.now() + 1000) });
+      expect(await listed()).toBe(1);
+      // Found as a Lead: its status is kept; gone again: cleared, so the alert isn't held back by an old status.
+      answer = async () => ({ module: "Leads", id: "864", name: "Zaheer", company: null, ownerName: null, leadStatus: "Untouched Lead" });
+      await check();
+      expect((await t.db.contact.findUniqueOrThrow({ where: { id: c.id } })).zohoLeadStatus).toBe("Untouched Lead");
+      answer = async () => null;
+      await check();
+      expect((await t.db.contact.findUniqueOrThrow({ where: { id: c.id } })).zohoLeadStatus).toBeNull();
+      expect(await listed()).toBe(1);
     } finally {
       t.deps.crm = undefined;
     }

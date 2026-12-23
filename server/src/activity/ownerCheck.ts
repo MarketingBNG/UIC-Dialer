@@ -80,9 +80,11 @@ export async function interestedNotInZoho(db: Db, o: Pick<OwnerCheckOpts, "days"
       SELECT user_id, occurred_at FROM activities WHERE contact_id = ct.id AND outcome = 'INTERESTED' AND occurred_at >= ${since}
       ORDER BY occurred_at DESC LIMIT 1) a ON true
     JOIN users u ON u.id = a.user_id
-    WHERE ct.status = 'INTERESTED' AND ct.crm_record_id IS NULL AND ct.zoho_lead_status IS NULL AND ct.zoho_found_at IS NULL
-      AND (SELECT c.crm_status FROM calls c WHERE c.phone_e164 = ct.phone_e164 AND c.crm_status IN ('NO_MATCH', 'SYNCED')
-           ORDER BY c.started_at DESC LIMIT 1) = 'NO_MATCH'
+    WHERE ct.status = 'INTERESTED' AND ct.crm_record_id IS NULL AND ct.zoho_lead_status IS NULL
+      -- "Check Zoho now" found them: quiet until a later check of a call misses them again (deleted in Zoho).
+      AND (SELECT c.crm_status = 'NO_MATCH' AND (ct.zoho_found_at IS NULL OR c.crm_synced_at > ct.zoho_found_at)
+           FROM calls c WHERE c.phone_e164 = ct.phone_e164 AND c.crm_status IN ('NO_MATCH', 'SYNCED')
+           ORDER BY c.started_at DESC LIMIT 1)
       AND NOT EXISTS (
         -- A Sales OS lead is a Zoho lead (same id); other sources keep their own ids.
         SELECT 1 FROM lead_events e JOIN lead_sources ls ON ls.id = e.source_id

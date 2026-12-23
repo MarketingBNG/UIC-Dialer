@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-const DIRECTION: Record<string, string> = { INCOMING: "they called", OUTGOING: "we called", MISSED: "missed call" };
+const DIRECTION: Record<string, string> = { INCOMING: "they called", OUTGOING: "we called", MISSED: "missed call", LOGGED: "logged by hand" };
 
 /** Contact page: who first dealt with this customer, everyone since, owner changes, and whether Zoho has them right now. */
 export function HandledCard({ contactId, ownerId }: { contactId: string; ownerId: string | null }) {
