@@ -67,7 +67,8 @@ export async function ownerMixups(db: Db, o: OwnerCheckOpts, now = new Date()): 
 
 /**
  * Customers whose status is Interested (marked so in the period) that Zoho didn't have when their latest call was
- * checked. Someone added to Zoho by hand since leaves the list once UIC reads their Zoho Lead Status, or at their next call.
+ * checked. Someone added to Zoho by hand since leaves the list with "Check Zoho now" on their page, once UIC reads their
+ * Zoho Lead Status, or at their next call.
  */
 export async function interestedNotInZoho(db: Db, o: Pick<OwnerCheckOpts, "days" | "userIds"> & { markedBy?: string }, now = new Date()): Promise<NotInZoho[]> {
   const since = new Date(now.getTime() - o.days * DAY);
@@ -79,7 +80,7 @@ export async function interestedNotInZoho(db: Db, o: Pick<OwnerCheckOpts, "days"
       SELECT user_id, occurred_at FROM activities WHERE contact_id = ct.id AND outcome = 'INTERESTED' AND occurred_at >= ${since}
       ORDER BY occurred_at DESC LIMIT 1) a ON true
     JOIN users u ON u.id = a.user_id
-    WHERE ct.status = 'INTERESTED' AND ct.crm_record_id IS NULL AND ct.zoho_lead_status IS NULL
+    WHERE ct.status = 'INTERESTED' AND ct.crm_record_id IS NULL AND ct.zoho_lead_status IS NULL AND ct.zoho_found_at IS NULL
       AND (SELECT c.crm_status FROM calls c WHERE c.phone_e164 = ct.phone_e164 AND c.crm_status IN ('NO_MATCH', 'SYNCED')
            ORDER BY c.started_at DESC LIMIT 1) = 'NO_MATCH'
       AND NOT EXISTS (

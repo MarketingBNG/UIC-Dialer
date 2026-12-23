@@ -562,6 +562,22 @@ enum CallOutcome {
   NO_ANSWER
 }
 
+/// Every change of contacts.owner_id, written by the database trigger contacts_owner_change (never by code).
+model ContactOwnerChange {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  contactId String   @map("contact_id") @db.Uuid
+  // User ids without a relation: the trigger also fires while a user is being deleted.
+  fromId    String?  @map("from_id") @db.Uuid
+  toId      String?  @map("to_id") @db.Uuid
+  changedBy String?  @map("changed_by") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@index([contactId, createdAt])
+  @@map("contact_owner_changes")
+}
+
 model Contact {
   id             String        @id @default(uuid(7)) @db.Uuid
   phoneE164      String        @unique @map("phone_e164")
@@ -576,6 +592,9 @@ model Contact {
   source         String?
   // Team > "Who owns this customer?": a manager said the owner is right; a colleague's calls before it don't count.
   ownerConfirmedAt DateTime?   @map("owner_confirmed_at")
+  // "Check Zoho now" found them in Zoho (Lead or Contact).
+  zohoFoundAt    DateTime?     @map("zoho_found_at")
+  ownerChanges   ContactOwnerChange[]
   // Zoho Lead_Status picklist value (src/leads/tags.ts LEAD_STATUSES); null = not set.
   leadStatus     String?       @map("lead_status")
   tags           String[]      @default([])

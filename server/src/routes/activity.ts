@@ -8,6 +8,8 @@ function contactChanged(before: Partial<Record<(typeof WATCHED)[number], unknown
   return WATCHED.some((k) => k in before && v(before[k]) !== v(after[k]));
 }
 import { salesOsResearch } from "../salesos/research.js";
+import { handledBy } from "../activity/handled.js";
+import { crmRecordUrl } from "../crm/sync.js";
 import { z } from "zod";
 import { callScope, requireDevice, requireSession } from "../auth/guards.js";
 import { HttpError, currentUser, type Deps } from "../context.js";
@@ -630,6 +632,31 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     };
   });
 
+  /** "Who handled this customer?" on the contact page. */
+  app.get("/api/contacts/:id/handled", anyone, async (req) => {
+    const contact = await findContact({ AND: [{ id: idParam(req) }, contactScope(currentUser(req))] });
+    return { ...(await handledBy(deps.db, contact)), zohoOn: !!deps.crm };
+  });
+
+  /** "Check Zoho now": looks the number up in Zoho (read only there) and keeps what it found on the contact. */
+  app.post("/api/contacts/:id/zoho-check", { ...anyone, config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
+    const contact = await findContact({ AND: [{ id: idParam(req) }, contactScope(currentUser(req))] });
+    if (!deps.crm) throw new HttpError(409, "Zoho isn't connected");
+    const found = await deps.crm.findNow(contact.phoneE164).catch(() => {
+      throw new HttpError(502, "Zoho didn't answer. Try again in a minute.");
+    });
+    await deps.db.contact.update({
+      where: { id: contact.id },
+      data: { zohoFoundAt: found ? new Date() : null, ...(found?.leadStatus ? { zohoLeadStatus: found.leadStatus } : {}) },
+    });
+    return {
+      found: found && {
+        module: found.module, name: found.name, company: found.company, owner: found.ownerName, leadStatus: found.leadStatus,
+        url: crmRecordUrl(deps.config.ZOHO_CRM_WEB_URL, found.module, found.id),
+      },
+    };
+  });
+
   /** Sales OS research for one contact the viewer may see (desktop caller card and call bar); null when none. */
   app.get("/api/contacts/:id/sales-os", anyone, async (req) => {
     const contact = await findContact({ AND: [{ id: idParam(req) }, contactScope(currentUser(req))] });
@@ -646,18 +673,22 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       await checkAssignable(deps, user, body.ownerId);
     }
     const lead = await leadUpdate(deps.db, cur, body, new Date(), currentUser(req).id);
-    const c = await deps.db.contact.update({
-      where: { id },
-      data: {
-        name: blankToNull(body.name),
-        company: blankToNull(body.company),
-        city: blankToNull(body.city),
-        status: body.status,
-        nextFollowUpAt: body.nextFollowUpAt === undefined ? undefined : body.nextFollowUpAt && new Date(body.nextFollowUpAt),
-        ownerId: body.ownerId,
-        ...lead,
-      },
-      include: contactInclude,
+    const c = await deps.db.$transaction(async (tx) => {
+      // Who changes the owner, for the owner history (trigger contacts_owner_change). This transaction only.
+      if (body.ownerId !== undefined) await tx.$executeRaw`SELECT set_config('uic.actor', ${user.id}, true)`;
+      return tx.contact.update({
+        where: { id },
+        data: {
+          name: blankToNull(body.name),
+          company: blankToNull(body.company),
+          city: blankToNull(body.city),
+          status: body.status,
+          nextFollowUpAt: body.nextFollowUpAt === undefined ? undefined : body.nextFollowUpAt && new Date(body.nextFollowUpAt),
+          ownerId: body.ownerId,
+          ...lead,
+        },
+        include: contactInclude,
+      });
     });
     if (contactChanged(cur, c)) void emitEvent(deps.db, "contact.updated", () => contactData(deps.db, c.id));
     return contactDtoOf(deps.db, c);

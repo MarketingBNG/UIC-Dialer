@@ -638,6 +638,18 @@ export interface NotInZohoItem {
   by: string;
   at: string;
 }
+/** GET /api/contacts/:id/handled */
+export interface HandledBy {
+  first: { at: string; who: string; direction: string; durationS: number | null } | null;
+  people: { userId: string; who: string; isOwner: boolean; calls: number; answered: number; talkS: number; messages: number; firstAt: string; lastAt: string }[];
+  ownerChanges: { at: string; from: string | null; to: string | null; by: string | null }[];
+  salesOsLeadAt: string | null;
+  zohoOn: boolean;
+}
+/** POST /api/contacts/:id/zoho-check */
+export interface ZohoCheck {
+  found: { module: "Leads" | "Contacts"; name: string | null; company: string | null; owner: string | null; leadStatus: string | null; url: string } | null;
+}
 /** GET /api/team/owner-check; settings null = switched off. */
 export interface OwnerCheck {
   settings: { enabled: boolean; days: number; minCalls: number } | null;

@@ -1065,6 +1065,14 @@ export class CrmSync {
     return who;
   }
 
+  /** Asks Zoho now, never the cache ("Check Zoho now"): the record this number has, null = none. Throws when Zoho can't answer. */
+  async findNow(phoneE164: string): Promise<(ZohoCaller & { module: ZohoModule; id: string }) | null> {
+    const m = await matchRecord(this.client, phoneE164);
+    const who = m ? zohoCallerOf(m.module, m.record) : null;
+    this.whoCache.set(phoneE164, { at: this.now().getTime(), who });
+    return m && who ? { ...who, module: m.module, id: m.record.id } : null;
+  }
+
   // ---- Callbacks both ways with Zoho scheduled Calls ----
 
   /** Last read of Zoho's scheduled Calls (the reps' own callbacks set in Zoho), by owner email (lower case). */

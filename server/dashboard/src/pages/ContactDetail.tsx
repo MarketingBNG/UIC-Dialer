@@ -6,6 +6,7 @@ import { useMe } from "../App";
 import { CONTACT_STATUS_LABEL, OUTCOME_LABEL, formatDuration, formatWhen, fromLocalInput, isOverdue, personName, toLocalInput } from "../format";
 import { CallButton } from "../dialer";
 import { MessageCard } from "../components/MessageCard";
+import { HandledCard } from "../components/HandledCard";
 import { OutcomeChip } from "../components/Outcomes";
 import { ChangeOutcomeDialog } from "../components/ChangeOutcome";
 import { NextCallBrief } from "../components/NextCallBrief";
@@ -93,6 +94,7 @@ export function ContactDetailPage() {
           <NextCallBrief contactId={contact.id} />
           {detail.data?.salesOs?.text && <SalesOsResearchPanel research={detail.data.salesOs} />}
           <LeadCard key={JSON.stringify([contact.leadStatus, contact.tags])} contact={contact} />
+          <HandledCard contactId={contact.id} ownerId={contact.owner?.id ?? null} />
           <MessageCard contact={contact} />
           {contact.source && (
             <p className="text-xs text-muted-foreground">
