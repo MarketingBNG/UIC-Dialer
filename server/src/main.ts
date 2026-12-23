@@ -1,3 +1,4 @@
+import { zohoUsage } from "./crm/apiUsage.js";
 import { runCnrFeed } from "./lists/cnrFeed.js";
 import { existsSync } from "node:fs";
 import { type AlertSender, cliqSender } from "./alerts/cliq.js";
@@ -157,6 +158,10 @@ const namesStart = setTimeout(fillNames, 5 * 60_000);
 namesStart.unref();
 const namesTimer = setInterval(fillNames, 24 * 60 * 60_000);
 namesTimer.unref();
+// Zoho API request counter (Settings > Zoho CRM): counts kept in memory, added to the table every minute.
+const flushUsage = () => void zohoUsage.flush(db).catch((err: unknown) => app.log.error({ err: err instanceof Error ? err.message : err }, "zoho api usage flush failed"));
+const usageTimer = setInterval(flushUsage, 60_000);
+usageTimer.unref();
 const crmRunner = crmLoop
   ? startCrmLoop(crmLoop)
   : (app.log.info("ZOHO_REFRESH_TOKEN not set: Zoho CRM sync disabled"), { stop: async () => {} });
@@ -236,10 +241,12 @@ const shutdown = async () => {
   stopAlerts();
   stopRetention();
   clearInterval(partialTimer);
+  clearInterval(usageTimer);
   await salesOsRunner.stop();
   await webhookRunner.stop();
   // Let a running CRM pass finish (it releases its claimed calls), but don't hang shutdown on Zoho.
   await Promise.race([crmRunner.stop(), new Promise((r) => setTimeout(r, 10_000))]);
+  await zohoUsage.flush(db).catch(() => {});
   await app.close();
   await db.$disconnect();
   process.exit(0);

@@ -5,6 +5,8 @@
  * Docs: https://www.zoho.com/crm/developer/docs/api/v8/
  */
 
+import { type ZohoSource, zohoUsage } from "./apiUsage.js";
+
 export const ZOHO_API_VERSION = "v8";
 const REFRESH_MARGIN_MS = 5 * 60_000;
 const MAX_TRIES = 4;
@@ -18,6 +20,8 @@ export interface ZohoOptions {
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** Who this client sends as, for the request counter (crm/apiUsage.ts); default the shared connection. */
+  source?: ZohoSource;
 }
 
 /** A failed token refresh is remembered this long, so a bad refresh token isn't retried on every call. */
@@ -164,16 +168,17 @@ export class ZohoClient {
     let retriedAuth = false;
     for (;;) {
       const token = await this.accessToken();
-      const res = await this.withRetry(() =>
-        this.fetch(url, {
+      const res = await this.withRetry(() => {
+        zohoUsage.add(this.o.source ?? "shared", method, path);
+        return this.fetch(url, {
           method,
           headers: {
             authorization: `Zoho-oauthtoken ${token}`,
             ...(body === undefined ? {} : { "content-type": "application/json" }),
           },
           body: body === undefined ? undefined : JSON.stringify(body),
-        }),
-      );
+        });
+      });
       if (res.status === 401 && !retriedAuth) {
         // Token revoked or expired early: refresh once.
         retriedAuth = true;

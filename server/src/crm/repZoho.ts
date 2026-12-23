@@ -221,7 +221,7 @@ export class RepZoho {
   }
 
   private makeClient(refreshToken: string, accountsUrl: string, apiUrl: string) {
-    return new ZohoClient({ clientId: this.o.clientId, clientSecret: this.o.clientSecret, refreshToken, accountsUrl, apiUrl, fetch: this.fetch });
+    return new ZohoClient({ clientId: this.o.clientId, clientSecret: this.o.clientSecret, refreshToken, accountsUrl, apiUrl, fetch: this.fetch, source: "rep" });
   }
 
   /** The rep's own Zoho client, or null (not connected, or Zoho refused their token since they connected). */

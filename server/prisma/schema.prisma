@@ -1211,3 +1211,15 @@ model NumberLookup {
   @@id([userId, day, prefix])
   @@map("number_lookups")
 }
+
+// Requests UIC sent to the Zoho CRM API, per India day, sender (shared | rep) and kind ("GET Calls/search").
+// Added to every minute by crm/apiUsage.ts; shown in Settings > Zoho CRM against the daily allowance.
+model ZohoApiUsage {
+  day    DateTime @db.Date
+  source String
+  op     String
+  count  Int      @default(0)
+
+  @@id([day, source, op])
+  @@map("zoho_api_usage")
+}

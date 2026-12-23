@@ -62,6 +62,10 @@ export interface CrmGroup {
   syncFollowUps: boolean;
   syncMissedCalls: boolean;
   useRepZoho: boolean;
+  callbacksEveryMin: number;
+  callbacksAtNight: boolean;
+  repRefusedRecheckHours: number;
+  apiDailyAllowance: number;
 }
 export interface RecordingRules {
   flagNoRecCalls: number;

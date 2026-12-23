@@ -49,7 +49,13 @@ export const CRM_FIELDS_BACKFILL_KEY = "backfill:zoho-call-fields-v1";
 /** Dialer follow-ups sent to Zoho as scheduled Calls per pass (one Zoho write each, plus a phone search the first time). */
 export const CRM_FOLLOW_UPS_PER_TICK = 10;
 /** Zoho scheduled Calls (the reps' callbacks set in Zoho) are read this often, for this window around now. */
-export const ZOHO_CALLBACKS_EVERY_MS = 3 * MIN;
+export const ZOHO_CALLBACKS_EVERY_MS = 10 * MIN;
+
+/** 10 pm to 8 am India time: nobody works the day view, so Zoho callbacks aren't re-read. */
+export function isIndiaNight(d: Date): boolean {
+  const h = new Date(d.getTime() + 330 * MIN).getUTCHours();
+  return h >= 22 || h < 8;
+}
 const ZOHO_CALLBACK_BACK_MS = 2 * 24 * 60 * MIN;
 const ZOHO_CALLBACK_AHEAD_MS = 2 * 24 * 60 * MIN;
 /** Caller card: how long a Zoho answer for a number is reused, and how many numbers are kept. */
@@ -144,6 +150,12 @@ export interface CrmLiveOptions {
   syncMissedCalls?: boolean;
   /** Write each rep's calls with their own Zoho sign-in when they have one (default on; Settings > Zoho CRM). */
   useRepZoho?: boolean;
+  /** Minutes between reads of Zoho scheduled Calls (default ZOHO_CALLBACKS_EVERY_MS; Settings > Zoho CRM). */
+  callbacksEveryMin?: number;
+  /** Read them at night (10 pm to 8 am IST) too (default off; Settings > Zoho CRM). */
+  callbacksAtNight?: boolean;
+  /** Hours a rep's sign-in isn't tried again after Zoho refused it a write (default 6; Settings > Zoho CRM). */
+  repRefusedRecheckHours?: number;
 }
 
 export interface CrmSyncOptions extends CrmLiveOptions {
@@ -605,6 +617,10 @@ export class CrmSync {
     const own = await reps.clientFor(rep.id).catch(() => null);
     // The older-calls fill skips reps who aren't connected (oldFieldsSql); one who just dropped off is left for later.
     if (!own) return fieldsOnly ? "SKIPPED" : this.holdCall(callId, `${who} to connect Zoho`);
+    // Zoho refused this rep's sign-in a write lately (their profile has no API access): don't send the doomed write
+    // and redo every search; go straight to the shared connection, with the refusal Zoho gave last time as the reason.
+    const known = this.refusedRecently(rep.id);
+    if (known) return this.syncShared(callId, fieldsOnly, who, known);
     // Searches still use the shared client: only an error the rep's own client threw is the rep's.
     const fromRep = new WeakSet<object>();
     const tagged = new Proxy(own, {
@@ -634,26 +650,44 @@ export class CrmSync {
         return fieldsOnly ? "SKIPPED" : this.holdCall(callId, `${who} to connect Zoho again`);
       }
       if (kind === "permission") {
-        // The explanation goes on the Call once: when this sync creates it (re-syncs for a transcript / late outcome
-        // would add the same note again).
-        const before = (await this.db.call.findUnique({ where: { id: callId }, select: { crmCallId: true } }))?.crmCallId ?? null;
-        // The older-calls fill only rewrites fields on a Call already in Zoho: not worth the shared name. Marked done so
-        // the fill doesn't pick it again.
-        if (fieldsOnly) {
-          await this.db.call.update({ where: { id: callId }, data: { crmSyncedAt: this.now() } });
-          return "SKIPPED";
-        }
-        const r = await this.syncInner(callId, fieldsOnly, this.client);
-        const crmCallId = (await this.db.call.findUnique({ where: { id: callId }, select: { crmCallId: true } }))?.crmCallId;
-        if (crmCallId && !before) {
-          await this.noteShared({ w: this.client, raw: null, who, viaShared: ["logged this call"], evidence: [`logged this call: ${zohoRefusal(err, this.now())}`] }, "Calls", crmCallId);
-        }
-        return r;
+        const why = zohoRefusal(err, this.now());
+        this.repRefused.set(rep.id, { until: this.now().getTime() + this.refusedHoldMs(), why });
+        return this.syncShared(callId, fieldsOnly, who, why);
       }
       const busy = err instanceof ZohoError && (err.status === 429 || err.status >= 500);
       if (busy) throw new Error(`Zoho as ${who}: ${err instanceof Error ? err.message : String(err)}`);
       throw err;
     }
+  }
+
+  /** Reps whose own Zoho sign-in was refused a write (NO_PERMISSION), until when, and Zoho's words for it. */
+  private repRefused = new Map<string, { until: number; why: string }>();
+  private refusedHoldMs = () => (this.cur.repRefusedRecheckHours ?? 6) * 60 * MIN;
+  private refusedRecently(userId: string): string | null {
+    const r = this.repRefused.get(userId);
+    if (!r) return null;
+    if (r.until > this.now().getTime()) return r.why;
+    this.repRefused.delete(userId);
+    return null;
+  }
+
+  /** A rep's call saved with the shared connection because Zoho won't take it from their sign-in (see syncWithRep). */
+  private async syncShared(callId: string, fieldsOnly: boolean, who: string, why: string): Promise<CrmStatus | "SKIPPED"> {
+    // The explanation goes on the Call once: when this sync creates it (re-syncs for a transcript / late outcome
+    // would add the same note again).
+    const before = (await this.db.call.findUnique({ where: { id: callId }, select: { crmCallId: true } }))?.crmCallId ?? null;
+    // The older-calls fill only rewrites fields on a Call already in Zoho: not worth the shared name. Marked done so
+    // the fill doesn't pick it again.
+    if (fieldsOnly) {
+      await this.db.call.update({ where: { id: callId }, data: { crmSyncedAt: this.now() } });
+      return "SKIPPED";
+    }
+    const r = await this.syncInner(callId, fieldsOnly, this.client);
+    const crmCallId = (await this.db.call.findUnique({ where: { id: callId }, select: { crmCallId: true } }))?.crmCallId;
+    if (crmCallId && !before) {
+      await this.noteShared({ w: this.client, raw: null, who, viaShared: ["logged this call"], evidence: [`logged this call: ${why}`] }, "Calls", crmCallId);
+    }
+    return r;
   }
 
   /** The call waits for its rep's Zoho sign-in (see syncWithRep); no try is counted. */
@@ -915,8 +949,13 @@ export class CrmSync {
     const room = Math.min(CRM_FIELDS_PER_TICK, CRM_BATCH - ids.length);
     const old = room > 0 ? await this.fillOldCalls(room) : 0;
     const n = ids.length + old + (await this.contactTick()) + (await this.followUpTick());
-    // Zoho callbacks for the day view: refreshed every few minutes; a failure keeps the last list.
-    if (this.cur.syncFollowUps !== false && (!this.zohoScheduled || this.now().getTime() - this.zohoScheduled.at >= ZOHO_CALLBACKS_EVERY_MS)) {
+    // Zoho callbacks for the day view: refreshed every few minutes (Settings > Zoho CRM), not at night unless asked;
+    // a failure keeps the last list. The first read after a restart always runs.
+    const every = (this.cur.callbacksEveryMin ?? ZOHO_CALLBACKS_EVERY_MS / MIN) * MIN;
+    if (
+      this.cur.syncFollowUps !== false &&
+      (!this.zohoScheduled || (this.now().getTime() - this.zohoScheduled.at >= every && (this.cur.callbacksAtNight || !isIndiaNight(this.now()))))
+    ) {
       await this.refreshZohoCallbacks().catch((e: unknown) => {
         if (isGlobalError(e)) throw new CrmGlobalError((e instanceof Error ? e.message : String(e)).slice(0, 500));
       });
@@ -1620,5 +1659,8 @@ export async function crmLiveFromSettings(db: Db, config: Config): Promise<CrmLi
     syncFollowUps: crm.syncFollowUps,
     syncMissedCalls: crm.syncMissedCalls,
     useRepZoho: crm.useRepZoho,
+    callbacksEveryMin: crm.callbacksEveryMin,
+    callbacksAtNight: crm.callbacksAtNight,
+    repRefusedRecheckHours: crm.repRefusedRecheckHours,
   };
 }

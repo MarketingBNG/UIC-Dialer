@@ -1,3 +1,4 @@
+import { istDay, usageReport, zohoUsage } from "../crm/apiUsage.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { requireSession } from "../auth/guards.js";
@@ -106,6 +107,14 @@ export async function adminSettingsRoutes(app: FastifyInstance, deps: Deps) {
     await savePatch(deps, "crm", patch, next);
     await audit(deps, req, "SETTINGS_CHANGE", { crm: patch });
     return next;
+  });
+
+  // Zoho API requests UIC sent per day (crm/apiUsage.ts), today's busiest kinds, and the daily allowance.
+  app.get("/api/settings/crm/usage", admins, async () => {
+    await zohoUsage.flush(deps.db).catch(() => {});
+    const today = istDay(new Date());
+    const s = await getCrmSettings(deps.db, deps.config, fresh);
+    return { today, allowance: s.apiDailyAllowance, ...(await usageReport(deps.db, 31, today)) };
   });
 
   // Fill names from Zoho: status, and "Fill now" (runs in the background; the page polls the status).

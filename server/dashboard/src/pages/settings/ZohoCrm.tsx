@@ -15,6 +15,7 @@ export function ZohoCrmTab() {
       <GroupCard group="crm" title="Zoho CRM" intro="How calls are sent to Zoho.">
         {(data) => <CrmForm initial={data} />}
       </GroupCard>
+      <UsageCard />
       <ZohoConnectionsCard />
       <NamesCard />
     </div>
@@ -79,11 +80,18 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
     syncFollowUps: initial.syncFollowUps,
     syncMissedCalls: initial.syncMissedCalls,
     useRepZoho: initial.useRepZoho,
+    callbacksEveryMin: initial.callbacksEveryMin,
+    callbacksAtNight: initial.callbacksAtNight,
+    repRefusedRecheckHours: initial.repRefusedRecheckHours,
+    apiDailyAllowance: initial.apiDailyAllowance,
   });
   const save = useSaveGroup("crm");
   const invalid = rangeError([
     ["Wait before sending dialer calls", v.dialerSettleMin, 0, 1440],
     ["Wait for the AI summary", v.summaryWaitMin, 0, 240],
+    ["Check Zoho callbacks every", v.callbacksEveryMin, 1, 120],
+    ["Try a refused Zoho sign-in again after", v.repRefusedRecheckHours, 0, 168],
+    ["Zoho API credits per day", v.apiDailyAllowance, 1000, 10_000_000],
   ]);
   return (
     <form
@@ -170,8 +178,114 @@ function CrmForm({ initial }: { initial: CrmGroup }) {
           value={v.summaryWaitMin}
           onChange={(x) => set("summaryWaitMin", x)}
         />
+        <NumberField
+          label="Check Zoho for scheduled callbacks every"
+          hint="Each check uses Zoho API credits. Callbacks set in the dialer go to Zoho straight away either way; this is only how soon calls scheduled inside Zoho appear in the Today view. Recommended: 10."
+          suffix="minutes"
+          min={1}
+          max={120}
+          value={v.callbacksEveryMin}
+          onChange={(x) => set("callbacksEveryMin", x)}
+        />
+        <SwitchRow
+          label="Check for callbacks at night too"
+          hint="Off: no checks from 10 pm to 8 am India time, when nobody uses the Today view."
+          checked={v.callbacksAtNight}
+          onChange={(x) => set("callbacksAtNight", x)}
+        />
+        <NumberField
+          label="After Zoho refuses someone's own sign-in, try it again after"
+          hint="Zoho refuses reps whose Zoho profile has no API access. Until then their calls go straight through the shared account, which saves a refused request and a second lookup per call. 0: try every call."
+          suffix="hours"
+          min={0}
+          max={168}
+          value={v.repRefusedRecheckHours}
+          onChange={(x) => set("repRefusedRecheckHours", x)}
+        />
+        <NumberField
+          label="Zoho API credits per day"
+          hint="Your Zoho plan's daily allowance, shared with every app connected to Zoho (Zoho One Enterprise: 50,000 + 1,000 per user licence). Used only to show how much UIC takes."
+          suffix="credits"
+          min={1000}
+          max={10_000_000}
+          value={v.apiDailyAllowance}
+          onChange={(x) => set("apiDailyAllowance", x)}
+        />
       </div>
       <SaveBar dirty={dirty} pending={save.isPending} error={save.error} invalid={invalid} />
     </form>
+  );
+}
+
+interface UsageData {
+  today: string;
+  allowance: number;
+  days: { day: string; total: number; shared: number; rep: number }[];
+  top: { op: string; count: number }[];
+}
+
+/** Zoho API requests UIC sent: today, the last 30 days, and today's busiest kinds. */
+function UsageCard() {
+  const q = useQuery({ queryKey: ["admin-settings", "crm-usage"], queryFn: () => api<UsageData>("/api/settings/crm/usage"), refetchInterval: 60_000 });
+  const d = q.data;
+  const today = d?.days.find((x) => x.day === d.today);
+  const month = d?.days.filter((x) => x.day.slice(0, 7) === d.today.slice(0, 7)).reduce((a, x) => a + x.total, 0) ?? 0;
+  const pct = d && today ? Math.round((today.total / d.allowance) * 1000) / 10 : 0;
+  return (
+    <Card className="p-4 sm:p-6">
+      <h2 className="font-semibold">Zoho API use</h2>
+      <p className="mt-1 text-sm text-muted-foreground">
+        Every request UIC sends to Zoho (retries included). Other apps connected to Zoho use the same daily allowance; Zoho's own count is in Zoho under
+        Setup → Developer Hub → APIs and SDKs → Dashboard.
+      </p>
+      {!d ? (
+        <p className="mt-2 text-sm text-muted-foreground">{q.isError ? "Couldn't load." : "Loading…"}</p>
+      ) : (
+        <>
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div>
+              <div className="text-2xl font-semibold">{(today?.total ?? 0).toLocaleString()}</div>
+              <div className="text-xs text-muted-foreground">
+                today ({pct}% of {d.allowance.toLocaleString()})
+              </div>
+            </div>
+            <div>
+              <div className="text-2xl font-semibold">{month.toLocaleString()}</div>
+              <div className="text-xs text-muted-foreground">this month</div>
+            </div>
+            <div>
+              <div className="text-2xl font-semibold">{(today?.rep ?? 0).toLocaleString()}</div>
+              <div className="text-xs text-muted-foreground">today with reps' own sign-ins</div>
+            </div>
+          </div>
+          {d.top.length > 0 && (
+            <div className="mt-4">
+              <div className="text-sm font-medium">Today's biggest uses</div>
+              <ul className="mt-1 space-y-0.5 text-sm">
+                {d.top.slice(0, 8).map((t) => (
+                  <li key={t.op} className="flex justify-between gap-4">
+                    <span className="truncate font-mono text-xs">{t.op}</span>
+                    <span>{t.count.toLocaleString()}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {d.days.length > 0 && (
+            <div className="mt-4">
+              <div className="text-sm font-medium">Per day</div>
+              <ul className="mt-1 max-h-48 space-y-0.5 overflow-y-auto text-sm">
+                {d.days.map((x) => (
+                  <li key={x.day} className="flex justify-between gap-4">
+                    <span>{x.day}</span>
+                    <span>{x.total.toLocaleString()}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+    </Card>
   );
 }
