@@ -582,7 +582,7 @@ function EmailCard({ repId, from, to }: { repId: string; from: string; to: strin
           <CardDescription>
             {d.connection.needsReconnect
               ? "Google stopped accepting this rep's Gmail sign-in. They see a Connect Gmail button when they open UIC Dialer."
-              : "This rep hasn't connected their Gmail yet. They see a Connect Gmail button when they open UIC Dialer."}
+              : "This rep hasn't connected their Gmail yet. They can do it under Connections in the UIC Dialer menu (admins: Settings > Connections)."}
           </CardDescription>
         </CardHeader>
       </Card>

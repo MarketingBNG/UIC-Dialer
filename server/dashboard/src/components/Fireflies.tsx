@@ -58,13 +58,13 @@ function managerAlerts(u: FirefliesUsage): { level: Level; text: string }[] {
   return [];
 }
 
-/** Shown in the app shell for managers and admins on every page. */
+/** In the app shell for managers and admins, only when transcripts have stopped; budget use is in Settings > Connections. */
 export function FirefliesBanner() {
   const me = useMe();
   const usage = useUsage();
   if (!usage.data) return null;
   const isAdmin = me.role === "ADMIN";
-  const alerts = isAdmin ? firefliesAlerts(usage.data) : managerAlerts(usage.data);
+  const alerts = isAdmin ? firefliesAlerts(usage.data).filter((a) => a.level === "error") : managerAlerts(usage.data);
   if (alerts.length === 0) return null;
   return (
     <div className="mb-4 space-y-2">
@@ -83,6 +83,44 @@ export function FirefliesBanner() {
         );
       })}
     </div>
+  );
+}
+
+/** Settings > Connections: this month's budget use, and anything that needs a look. */
+export function FirefliesBudgetCard() {
+  const usage = useUsage();
+  const u = usage.data;
+  return (
+    <Card className="block space-y-2 p-4 sm:p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Fireflies budget</h2>
+        <Button variant="outline" size="sm" asChild>
+          <Link to="/health#fireflies">Manage</Link>
+        </Button>
+      </div>
+      {usage.isPending ? (
+        <Spinner label="Loading Fireflies usage" />
+      ) : usage.isError || !u ? (
+        <ErrorBox error={usage.error} onRetry={() => void usage.refetch()} />
+      ) : (
+        <>
+          <p className="text-sm text-muted-foreground">
+            {u.pct}% of {u.budgetMinutes} min used this month.
+          </p>
+          {firefliesAlerts(u)
+            .filter((a) => a.level !== "info")
+            .map((a) => {
+              const Icon = LEVEL_ICON[a.level];
+              return (
+                <Alert key={a.text} variant={LEVEL_VARIANT[a.level]}>
+                  <Icon />
+                  <AlertDescription>{a.text}</AlertDescription>
+                </Alert>
+              );
+            })}
+        </>
+      )}
+    </Card>
   );
 }
 

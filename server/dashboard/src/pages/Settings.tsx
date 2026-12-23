@@ -21,6 +21,7 @@ import { ErrorBox, FormError, Hint, PageHeader, Spinner } from "../ui";
 import { AiTab } from "./settings/AiHints";
 import { AlertsTab } from "./settings/Alerts";
 import { CallbackTimesSection, LeadPrioritySection, ListHoldSection, OutcomeRequiredSection } from "./settings/CallbackTimes";
+import { ConnectionsTab } from "./settings/Connections";
 import { DataStorageSections } from "./settings/DataStorage";
 import { DncTab } from "./settings/Dnc";
 import { LeadSourcesTab } from "./settings/LeadSources";
@@ -41,6 +42,7 @@ const TABS = [
   { to: "/settings/privacy", label: "Privacy & data" },
   { to: "/settings/ai", label: "AI" },
   { to: "/settings/alerts", label: "Alerts" },
+  { to: "/settings/connections", label: "Connections" },
   { to: "/settings/zoho", label: "Zoho CRM" },
   { to: "/settings/sales-os", label: "Sales OS" },
   { to: "/settings/phones", label: "Phones" },
@@ -80,6 +82,7 @@ export function SettingsPage() {
         <Route path="privacy" element={<PrivacyDataTab />} />
         <Route path="ai" element={<AiTab />} />
         <Route path="alerts" element={<AlertsTab />} />
+        <Route path="connections" element={<ConnectionsTab />} />
         <Route path="zoho" element={<ZohoCrmTab />} />
         <Route path="sales-os" element={<SalesOsTab />} />
         <Route path="phones" element={<PhonesTab />} />

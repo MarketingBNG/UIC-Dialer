@@ -8,7 +8,7 @@ import { useReducedMotion } from "motion/react";
 import { animate } from "motion/mini";
 import { BASE } from "@/lib/motion";
 import type * as React from "react";
-import { Download, Gauge, History, ListChecks, LogOut, PhoneCall, Settings2, Sparkles, Users, type LucideIcon } from "lucide-react";
+import { Download, Gauge, History, ListChecks, LogOut, PhoneCall, Plug, Settings2, Sparkles, Users, type LucideIcon } from "lucide-react";
 import { toast } from "sonner";
 import {
   Sidebar,
@@ -39,6 +39,7 @@ import { ContactsPage } from "./pages/Contacts";
 import { HealthPage } from "./pages/Health";
 import { ListDetailPage, ListSessionPage, ListsPage } from "./pages/Lists";
 import { SettingsPage } from "./pages/Settings";
+import { ConnectionsTab } from "./pages/settings/Connections";
 import { DncTab } from "./pages/settings/Dnc";
 import { TeamPage } from "./pages/Team";
 import { DownloadsPage } from "./pages/Downloads";
@@ -48,7 +49,7 @@ import { SignInPage } from "./pages/SignIn";
 import { TodayPage } from "./pages/Today";
 import { UsersPage } from "./pages/Users";
 import { PerformancePage } from "./pages/Performance";
-import { GmailConnectBanner } from "./components/GmailConnect";
+import { GmailReconnectBanner } from "./components/GmailConnect";
 import { ErrorBox, Spinner } from "./ui";
 import { LiveUpdates } from "./components/LiveUpdates";
 
@@ -115,6 +116,8 @@ function navItems(me: Me) {
 
 /** The Admin entry shows when any page under it is open to this user (managers also get Do not call there). */
 const hasAdminHub = (me: Me) => me.role === "MANAGER" || (["team", "health", "users", "departments", "settings", "audit", "spending"] as const).some((p) => canOpen(me, p));
+
+const opensSettings = (me: Me) => me.role === "ADMIN" && canOpen(me, "settings");
 
 /** Pages that live under Admin (the Admin entry stays highlighted on them). */
 const ADMIN_PATHS = ["/team", "/health", "/users", "/departments", "/settings", "/audit", "/spending"];
@@ -191,7 +194,7 @@ function Shell({ me }: { me: Me }) {
         <div className={pathname.startsWith("/today") ? "mx-auto max-w-3xl" : undefined}>
           {isManager(me.role) && <FirefliesBanner />}
           <ZohoConnectBanner />
-          <GmailConnectBanner />
+          <GmailReconnectBanner />
         </div>
         <PageFade pathname={pathname}>
         <Routes>
@@ -206,6 +209,7 @@ function Shell({ me }: { me: Me }) {
           <Route path="/activity/contacts/:id" element={<ActivityRedirect />} />
           {canOpen(me, "lists") && <Route path="/lists" element={<ListsPage />} />}
           <Route path="/features" element={<FeaturesPage />} />
+          <Route path="/connections" element={opensSettings(me) ? <Navigate to="/settings/connections" replace /> : <ConnectionsTab standalone />} />
           <Route path="/connect" element={<ConnectPage />} />
           <Route path="/connect/device" element={<ConnectDevicePage />} />
           {canOpen(me, "lists") && <Route path="/lists/:id" element={<ListDetailPage />} />}
@@ -216,7 +220,7 @@ function Shell({ me }: { me: Me }) {
           {isManager(me.role) && <Route path="/activity/reps" element={<Navigate to="/team" replace />} />}
           {canOpen(me, "health") && <Route path="/health" element={<HealthPage />} />}
           {canOpen(me, "users") && <Route path="/users" element={<UsersPage />} />}
-          {me.role === "ADMIN" && canOpen(me, "settings") && <Route path="/settings/*" element={<SettingsPage />} />}
+          {opensSettings(me) && <Route path="/settings/*" element={<SettingsPage />} />}
           {me.role === "MANAGER" && <Route path="/settings/dnc" element={<DncTab standalone />} />}
           {canOpen(me, "audit") && <Route path="/audit" element={<AuditPage />} />}
           {canOpen(me, "spending") && <Route path="/spending" element={<SpendingPage />} />}
@@ -310,6 +314,15 @@ function AppSidebar({
             {me.team ? ` · ${me.team}` : ""}
           </div>
         </div>
+        {/* Admins have it in Settings. */}
+        {!opensSettings(me) && (
+          <SidebarMenuButton asChild>
+            <Link to="/connections" onClick={() => setOpenMobile(false)}>
+              <Plug aria-hidden />
+              Connections
+            </Link>
+          </SidebarMenuButton>
+        )}
         <SidebarMenuButton asChild>
           <Link to="/features">
             <Sparkles aria-hidden />
