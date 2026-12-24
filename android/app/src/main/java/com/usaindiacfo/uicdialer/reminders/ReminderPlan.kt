@@ -26,11 +26,16 @@ data class ReminderSpec(
     val dueMs: Long = 0,
     /** True for the second alert of a new Sales OS lead still not called at its call-by time ([ReminderPlan.leadDueKey]). */
     val leadDue: Boolean = false,
+    /** With [leadDue]: on a call when it fires, it waits ([ReminderPlan.HOLD_MS]) and is asked again. */
+    val holdOnCall: Boolean = false,
 )
 
 /** Pure reminder rules, unit-tested in ReminderPlanTest. */
 object ReminderPlan {
     const val SNOOZE_MS = 15 * 60_000L
+
+    /** A lead alert that comes up during a call tries again after this. */
+    const val HOLD_MS = 5 * 60_000L
 
     /**
      * How long past its time an alarm that has not fired yet is kept. Inexact (setWindow, up to 10 min) and
@@ -67,7 +72,7 @@ object ReminderPlan {
                 val at = snoozed ?: due.takeIf { pending(item.key, it, fired, nowMs) }
                 val main = at?.let { ReminderSpec(item.key, it, item.phoneE164, item.name, item.company, item.lastNote, item.brief, dueMs = due) }
                 sequenceOf(main, headsUp(item, due, snoozed != null, nowMs, fired, headsUpMin, armed)).filterNotNull()
-            } + leadDue(items, nowMs, fired))
+            } + leadDue(items, nowMs, fired, snoozes))
             .sortedBy { it.atMs }
             .toList()
 
@@ -81,15 +86,17 @@ object ReminderPlan {
      * reminder on): one alarm each at that time. The server stops returning the lead once it is called, so the next
      * reschedule cancels the alarm.
      */
-    private fun leadDue(items: List<FollowUpItem>, nowMs: Long, fired: Map<String, Long>): Sequence<ReminderSpec> =
+    private fun leadDue(items: List<FollowUpItem>, nowMs: Long, fired: Map<String, Long>, snoozes: Map<String, Long>): Sequence<ReminderSpec> =
         items.asSequence()
             .filter { it.kind == FollowUpKind.NEW_LEAD && it.remindAt != null }
             .distinctBy { it.key }
             .mapNotNull { item ->
-                val at = DialLogic.parseInstant(item.remindAt!!)?.toEpochMilli() ?: return@mapNotNull null
+                val due = DialLogic.parseInstant(item.remindAt!!)?.toEpochMilli() ?: return@mapNotNull null
                 val key = leadDueKey(item.key)
+                // Held because the rep was on a call: the later time counts.
+                val at = snoozes[key]?.takeIf { pending(key, it, fired, nowMs) } ?: due
                 if (!pending(key, at, fired, nowMs)) return@mapNotNull null
-                ReminderSpec(key, at, item.phoneE164, item.name, item.company, item.lastNote, item.brief, dueMs = at, leadDue = true)
+                ReminderSpec(key, at, item.phoneE164, item.name, item.company, item.lastNote, item.brief, dueMs = at, leadDue = true, holdOnCall = item.holdOnCall)
             }
 
     /**

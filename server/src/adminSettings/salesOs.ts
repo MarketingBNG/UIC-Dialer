@@ -44,6 +44,18 @@ export const SalesOsSettings = z.object({
   // minutes before Sales OS takes it away (or at its call-by time when Sales OS sends no reassign time).
   leadManagerAlert: z.boolean(),
   leadAlertMinBefore: z.number().int().min(0).max(240),
+  // Departments whose new leads run on the dialer's own clock: working hours only, nothing while the rep is on a call,
+  // and the manager alert leadWarnMin working minutes after the lead was given (Sales OS's times aren't needed).
+  leadTeams: z.array(z.string().trim().min(1).max(100)).max(50),
+  leadWarnMin: z.number().int().min(5).max(600),
+  // Working time (India): days 0 = Sunday … 6 = Saturday, minutes of the day.
+  leadHours: z
+    .object({
+      days: z.array(z.number().int().min(0).max(6)).min(1, "Pick at least one working day").max(7),
+      startMin: z.number().int().min(0).max(1439),
+      endMin: z.number().int().min(1).max(1440),
+    })
+    .refine((h) => h.endMin > h.startMin, { message: "Working hours must end after they start" }),
   // A dialer user Sales OS refused (not a Sales OS user, or not a rep) is asked again only after this many hours,
   // or at once when Sales OS sends an event. 0 = ask on every pass.
   recheckUnknownHours: z.number().int().min(0).max(24),
@@ -79,6 +91,9 @@ export const defaultsSalesOs = (): SalesOsSettings => ({
   leadManagerAlert: true,
   // Sales OS itself warns the manager in-app at 80% of the window (12 min before a 60-min move): just before the move.
   leadAlertMinBefore: 5,
+  leadTeams: ["CFO 3"],
+  leadWarnMin: 50,
+  leadHours: { days: [1, 2, 3, 4, 5, 6], startMin: 10 * 60 + 30, endMin: 19 * 60 },
   recheckUnknownHours: 3,
   webhookTokenHash: null,
   webhookTokenHint: null,

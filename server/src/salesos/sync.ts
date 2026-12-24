@@ -4,6 +4,7 @@ import type { AlertSender } from "../alerts/cliq.js";
 import { Prisma, type LeadSource } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
 import { assignLead, leadTokenHash } from "../leads/assign.js";
+import { addWorkMinutes, inLeadTeams } from "../leads/leadClock.js";
 import { getSalesOsSettings, salesOsLeadsFor, type SalesOsSettings } from "../adminSettings/salesOs.js";
 import { SalesOsClient, SalesOsError, type SalesOsAssignment, type SalesOsLeadDetail, type SalesOsMine, type SalesOsOutcome } from "./client.js";
 
@@ -647,6 +648,11 @@ const ALERT_LOOKBACK_MS = 2 * DAY_MS;
 /** With no reassign time, the alert at the call-by time is still sent up to this late (then it is stale). */
 const ALERT_LATE_MS = 2 * 3600_000;
 
+/** After a rep's call ends, their late leads wait this long: time to dial, and for the call itself to arrive. */
+export const AFTER_CALL_MS = 5 * 60_000;
+/** Departments on the dialer's own clock: how far back a lead may have been given (covers a weekend and a holiday). */
+const OWN_CLOCK_LOOKBACK_MS = 5 * DAY_MS;
+
 const istClock = (d: Date) =>
   d.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true });
 
@@ -687,8 +693,9 @@ export async function stopLeftOpenClocks(deps: Deps, open: SalesOsAssignment[], 
  * Speed-to-lead manager alert (Settings > Sales OS): a Sales OS lead the dialer filed for a rep whose "New lead" task is
  * still open (no call yet) gets one Cliq message when its alert time comes. One per lead and rep (sla_alerted_at,
  * claimed before sending; put back if the channel refuses, so the next tick retries).
+ * Departments in leadTeams run on the dialer's own clock instead: see ownClockAlerts.
  */
-export async function leadAlerts(deps: Deps, send: AlertSender, s: SalesOsSettings, now = new Date()): Promise<number> {
+export async function leadAlerts(deps: Deps, send: AlertSender, s: SalesOsSettings, now = new Date(), onCall: (userId: string) => boolean = () => false): Promise<number> {
   if (!s.leadManagerAlert) return 0;
   const source = await deps.db.leadSource.findUnique({ where: { name: SALES_OS_SOURCE }, select: { id: true } });
   if (!source) return 0;
@@ -706,12 +713,13 @@ export async function leadAlerts(deps: Deps, send: AlertSender, s: SalesOsSettin
       slaDueAt: true,
       reassignAt: true,
       contact: { select: { name: true, company: true } },
-      assignedTo: { select: { name: true, email: true, manager: { select: { name: true, email: true } } } },
+      assignedTo: { select: { name: true, email: true, team: true, manager: { select: { name: true, email: true } } } },
     },
     take: 100,
   });
-  let sent = 0;
+  let sent = await ownClockAlerts(deps, send, s, source.id, now, onCall);
   for (const e of rows) {
+    if (inLeadTeams(e.assignedTo?.team, s.leadTeams)) continue;
     const at = leadAlertAt(e, s.leadAlertMinBefore);
     if (!at || at > now) continue;
     // Already taken away, or long past its call-by time: too late to help.
@@ -725,6 +733,65 @@ export async function leadAlerts(deps: Deps, send: AlertSender, s: SalesOsSettin
       ? `Sales OS takes it away at ${istClock(e.reassignAt)} (in ${Math.max(0, Math.round((e.reassignAt.getTime() - now.getTime()) / 60_000))} min).`
       : `It was due to be called by ${istClock(e.slaDueAt!)}.`;
     const ok = await send(`Sales OS lead not called yet: ${lead}, given to ${rep}. ${when}${mgr}`);
+    if (ok) sent++;
+    else await deps.db.leadEvent.updateMany({ where: { id: e.id, slaAlertedAt: now }, data: { slaAlertedAt: null } });
+  }
+  return sent;
+}
+
+/**
+ * The manager alert for departments in leadTeams (CFO 3): leadWarnMin working minutes after the lead was given, with or
+ * without Sales OS times. Nothing while the rep is on any call or just after it: they can't call a second lead then.
+ * Any outgoing call to the number since it was given (also unanswered, by anyone), a Zoho status past Untouched, or
+ * Sales OS no longer listing it as open means it was handled.
+ */
+async function ownClockAlerts(deps: Deps, send: AlertSender, s: SalesOsSettings, sourceId: string, now: Date, onCall: (userId: string) => boolean): Promise<number> {
+  if (s.leadTeams.length === 0) return 0;
+  const teams = (await deps.db.user.findMany({ where: { team: { not: null } }, distinct: ["team"], select: { team: true } }))
+    .map((u) => u.team!)
+    .filter((t) => inLeadTeams(t, s.leadTeams));
+  if (teams.length === 0) return 0;
+  const since = new Date(now.getTime() - OWN_CLOCK_LOOKBACK_MS);
+  const rows = await deps.db.leadEvent.findMany({
+    where: {
+      sourceId,
+      status: "ASSIGNED",
+      slaAlertedAt: null,
+      leftOpenAt: null,
+      OR: [{ assignedAt: { gte: since } }, { assignedAt: null, createdAt: { gte: since } }],
+      task: { state: "OPEN" },
+      assignedTo: { active: true, team: { in: teams } },
+    },
+    select: {
+      id: true,
+      createdAt: true,
+      assignedAt: true,
+      zohoStatus: true,
+      contact: { select: { name: true, company: true, phoneE164: true, zohoLeadStatus: true } },
+      assignedTo: { select: { id: true, name: true, email: true, team: true, manager: { select: { name: true, email: true } } } },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 500,
+  });
+  let sent = 0;
+  for (const e of rows) {
+    const rep = e.assignedTo;
+    if (!rep || !e.contact) continue;
+    const given = e.assignedAt ?? e.createdAt;
+    const at = addWorkMinutes(given, s.leadWarnMin, s.leadHours);
+    // Not yet, or long past (the alert or its channel was only just switched on): no burst of old leads.
+    if (at > now || now.getTime() - at.getTime() > ALERT_LATE_MS) continue;
+    if (onCall(rep.id)) continue;
+    if ([e.zohoStatus, e.contact.zohoLeadStatus].some((z) => z && !/untouched/i.test(z))) continue;
+    const called = await deps.db.call.findFirst({ where: { phoneE164: e.contact.phoneE164, direction: "OUTGOING", startedAt: { gte: given } }, select: { id: true } });
+    if (called) continue;
+    const { count } = await deps.db.leadEvent.updateMany({ where: { id: e.id, slaAlertedAt: null }, data: { slaAlertedAt: now } });
+    if (count !== 1) continue;
+    const mgr = rep.manager ?? (await deps.db.user.findFirst({ where: { team: rep.team, isHead: true, active: true }, select: { name: true, email: true } }));
+    const lead = [e.contact.name ?? "A new lead", e.contact.company ? `(${e.contact.company})` : ""].filter(Boolean).join(" ");
+    const ok = await send(
+      `New lead not called yet: ${lead}, given to ${rep.name ?? rep.email} ${s.leadWarnMin} working minutes ago.${mgr ? ` Manager: ${mgr.name ?? mgr.email}.` : ""}`,
+    );
     if (ok) sent++;
     else await deps.db.leadEvent.updateMany({ where: { id: e.id, slaAlertedAt: now }, data: { slaAlertedAt: null } });
   }
@@ -747,7 +814,7 @@ export class SalesOsLoop {
 
   constructor(
     private readonly deps: Deps,
-    private readonly opts: { clientFor?: ClientFactory; onError?: (err: unknown) => void; alert?: AlertSender } = {},
+    private readonly opts: { clientFor?: ClientFactory; onError?: (err: unknown) => void; alert?: AlertSender; onCall?: (userId: string) => boolean } = {},
   ) {}
 
   /** The Sales OS client for these settings (tests pass a fake through clientFor). */
@@ -921,7 +988,7 @@ export class SalesOsLoop {
     } else {
       await this.sendOnce();
     }
-    if (this.opts.alert) await leadAlerts(this.deps, this.opts.alert, s).catch((e: unknown) => this.opts.onError?.(e));
+    if (this.opts.alert) await leadAlerts(this.deps, this.opts.alert, s, new Date(), this.opts.onCall).catch((e: unknown) => this.opts.onError?.(e));
   }
 
   /** Ticks every 20 s: calls and outcomes go out at once; leads come in every syncEveryMin. */

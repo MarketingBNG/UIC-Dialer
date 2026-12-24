@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { api } from "../../api";
+import { api, type User } from "../../api";
 import { ErrorBox, FormError, Hint, Spinner, SwitchRow } from "../../ui";
 import { NumberField } from "./common";
 
@@ -17,6 +17,13 @@ interface RepMatch {
   email: string | null;
   userId: string | null;
   userName: string | null;
+}
+interface LeadHours {
+  /** 0 = Sunday … 6 = Saturday. */
+  days: number[];
+  /** Minutes of the day, India time. */
+  startMin: number;
+  endMin: number;
 }
 interface SalesOsView {
   settings: {
@@ -35,6 +42,10 @@ interface SalesOsView {
     leadReminder: boolean;
     leadManagerAlert: boolean;
     leadAlertMinBefore: number;
+    /** Departments on the dialer's own clock (working hours, nothing during a call). */
+    leadTeams: string[];
+    leadWarnMin: number;
+    leadHours: LeadHours;
     recheckUnknownHours: number;
     webhookToken: { set: boolean; hint: string | null };
     /** The dialer's last try at setting itself as Sales OS's Dialer link (instant updates). */
@@ -297,6 +308,7 @@ function Form({ view }: { view: SalesOsView }) {
             </Button>
           )}
         </form>
+        <LeadClock s={s} saving={save.isPending} onSave={(p) => save.mutate(p)} />
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -414,5 +426,99 @@ function StatusCard({ view }: { view: SalesOsView }) {
         </div>
       )}
     </Card>
+  );
+}
+
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const toTime = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const toMin = (t: string) => {
+  const [h, m] = t.split(":").map(Number);
+  return Number.isFinite(h) && Number.isFinite(m) ? h! * 60 + m! : NaN;
+};
+
+/** Which departments' new leads run on the dialer's own clock, and that clock. */
+function LeadClock({ s, saving, onSave }: { s: SalesOsView["settings"]; saving: boolean; onSave: (p: Partial<Pick<SalesOsView["settings"], "leadTeams" | "leadWarnMin" | "leadHours">>) => void }) {
+  const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/api/users") });
+  const same = (a: string, b: string) => a.replace(/\s+/g, "").toLowerCase() === b.replace(/\s+/g, "").toLowerCase();
+  const teams = [...new Set([...s.leadTeams, ...(users.data ?? []).flatMap((u) => (u.team ? [u.team] : []))])]
+    .filter((t, i, all) => all.findIndex((x) => same(x, t)) === i)
+    .sort();
+  const [warn, setWarn] = useState(s.leadWarnMin);
+  const [days, setDays] = useState(s.leadHours.days);
+  const [from, setFrom] = useState(toTime(s.leadHours.startMin));
+  const [to, setTo] = useState(toTime(s.leadHours.endMin));
+  const hours: LeadHours = { days, startMin: toMin(from), endMin: toMin(to) };
+  const changed = warn !== s.leadWarnMin || JSON.stringify(hours) !== JSON.stringify(s.leadHours);
+  const problem = !days.length
+    ? "Pick at least one working day."
+    : !(hours.startMin < hours.endMin)
+      ? "Working hours must end after they start."
+      : !(Number.isInteger(warn) && warn >= 5 && warn <= 600)
+        ? "Alert managers after 5 to 600 minutes."
+        : null;
+  return (
+    <form
+      className="space-y-3 py-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (changed && !problem) onSave({ leadWarnMin: warn, leadHours: hours });
+      }}
+    >
+      <div>
+        <Label>Working-hours reminders for</Label>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {teams.map((t) => {
+            const on = s.leadTeams.some((x) => same(x, t));
+            return (
+              <Button
+                key={t}
+                type="button"
+                size="sm"
+                variant={on ? "default" : "outline"}
+                aria-pressed={on}
+                disabled={saving}
+                onClick={() => onSave({ leadTeams: on ? s.leadTeams.filter((x) => !same(x, t)) : [...s.leadTeams, t] })}
+              >
+                {t}
+              </Button>
+            );
+          })}
+        </div>
+        <Hint>
+          For these departments the rep reminder and the manager alert count working hours only, and wait while the rep is on a call. How long before the
+          rep is reminded is set on the Performance page.
+        </Hint>
+      </div>
+      <NumberField label="Alert the manager after" hint="Working minutes since the lead was given to the rep. Recommended: 50." suffix="minutes" min={5} max={600} value={warn} onChange={setWarn} />
+      <div>
+        <Label>Working hours (India time)</Label>
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          {[1, 2, 3, 4, 5, 6, 0].map((d) => (
+            <Button
+              key={d}
+              type="button"
+              size="sm"
+              variant={days.includes(d) ? "default" : "outline"}
+              aria-pressed={days.includes(d)}
+              className="h-8 px-2"
+              onClick={() => setDays(days.includes(d) ? days.filter((x) => x !== d) : [...days, d].sort())}
+            >
+              {DAYS[d]}
+            </Button>
+          ))}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <Input type="time" aria-label="Working hours from" className="w-32" value={from} onChange={(e) => setFrom(e.target.value)} />
+          <span className="text-sm">to</span>
+          <Input type="time" aria-label="Working hours to" className="w-32" value={to} onChange={(e) => setTo(e.target.value)} />
+        </div>
+      </div>
+      {changed && problem && <p className="text-sm text-destructive">{problem}</p>}
+      {changed && (
+        <Button type="submit" size="sm" disabled={saving || !!problem}>
+          Save
+        </Button>
+      )}
+    </form>
   );
 }

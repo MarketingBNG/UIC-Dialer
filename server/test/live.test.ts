@@ -14,6 +14,17 @@ describe("LiveCalls", () => {
     expect(l.get("u", 10_000)).toBeNull();
   });
 
+  it("is busy during a call and for a while after it", () => {
+    const l = new LiveCalls();
+    expect(l.busy("u", 5000, 0)).toBe(false);
+    l.report("u", "answered", 1000);
+    expect(l.busy("u", 5000, 60_000)).toBe(true);
+    l.report("u", "ended", 100_000);
+    expect(l.busy("u", 5000, 104_000)).toBe(true);
+    expect(l.busy("u", 5000, 105_000)).toBe(false);
+    expect(l.busy("other", 5000, 104_000)).toBe(false);
+  });
+
   it("expires lost reports", () => {
     const l = new LiveCalls();
     l.report("a", "ringing", 0);

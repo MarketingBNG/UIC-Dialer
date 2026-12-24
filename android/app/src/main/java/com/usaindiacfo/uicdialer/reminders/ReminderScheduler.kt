@@ -120,7 +120,7 @@ object ReminderScheduler {
         val items = today.items + today.upcoming
         // A notice still on screen for a follow-up that was done or moved since: take it down (fresh server data only).
         ReminderPlan.staleNotices(store.fired, items, store.headsUpMin).forEach { Notifications.cancel(context, Notifications.reminderId(it)) }
-        val snoozes = ReminderPlan.liveSnoozes(store.snoozes, items.map { it.key }.toSet(), nowMs)
+        val snoozes = ReminderPlan.liveSnoozes(store.snoozes, items.flatMap { listOf(it.key, ReminderPlan.leadDueKey(it.key)) }.toSet(), nowMs)
         val keys = items.flatMap { listOf(it.key, ReminderPlan.headsUpKey(it.key), ReminderPlan.leadDueKey(it.key)) }.toSet()
         val fired = store.fired.filter { (k, at) -> k in keys && at > nowMs - ReminderPlan.REARM_MAX_AGE_MS }
         apply(context, store, ReminderPlan.plan(items, snoozes, nowMs, fired, store.headsUpMin, store.scheduled.map { it.key }.toSet()))

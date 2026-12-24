@@ -12,6 +12,7 @@ import { SALES_OS_SOURCE } from "../salesos/sync.js";
 import { getPerfSettings } from "../routes/performance.js";
 import { getAlertSettings } from "../adminSettings/alerts.js";
 import { interestedNotInZoho } from "./ownerCheck.js";
+import { addWorkMinutes, inLeadTeams, type LeadHours } from "../leads/leadClock.js";
 
 /** The dashboard calls the phone "online" when its last heartbeat is newer than this. */
 export const PHONE_ONLINE_MS = 75 * 60 * 1000;
@@ -71,6 +72,8 @@ export interface FollowUpItem {
   slaDueAt?: Date | null;
   reassignAt?: Date | null;
   remindAt?: Date | null;
+  /** The phone holds this lead's alert while the rep is on a call (departments in Settings > Sales OS). */
+  holdOnCall?: boolean;
 }
 
 /** Sort by due time, then key (stable across refreshes). */
@@ -159,11 +162,12 @@ export function applyLeadReminders(items: FollowUpItem[], on: boolean) {
 /**
  * Every other new lead: the phone's "not called yet" alert once the lead is past the Performance limit (Settings on the
  * Performance page, default 30 m after it arrived). Only recent ones, so an old untouched lead doesn't ring now.
+ * With `hours`, only working time counts, so a lead that arrives at night alerts after opening.
  */
-export function applyLateLeadReminders(items: FollowUpItem[], limitMin: number, now = new Date()) {
+export function applyLateLeadReminders(items: FollowUpItem[], limitMin: number, now = new Date(), hours: LeadHours | null = null) {
   for (const i of items) {
     if (i.kind !== "NEW_LEAD" || i.slaDueAt !== undefined || i.remindAt) continue;
-    const at = new Date(new Date(i.dueAt).getTime() + limitMin * 60_000);
+    const at = hours ? addWorkMinutes(new Date(i.dueAt), limitMin, hours) : new Date(new Date(i.dueAt).getTime() + limitMin * 60_000);
     if (at.getTime() >= now.getTime() - 15 * 60_000) i.remindAt = at;
   }
 }
@@ -277,7 +281,10 @@ export async function followUpsToday(deps: Deps, userId: string, now = new Date(
   const briefs = await briefsFor(deps, userId, [...new Map(all.map((i) => [i.contactId!, { id: i.contactId!, phoneE164: i.phoneE164 }])).values()]);
   for (const i of all) i.brief = briefs.get(i.contactId!) ?? null;
   applyLeadReminders(items, sos.leadReminder);
-  applyLateLeadReminders(items, (await getPerfSettings(deps.db)).leadUntouchedMin, now);
+  const me = await deps.db.user.findUnique({ where: { id: userId }, select: { team: true } });
+  const ownClock = inLeadTeams(me?.team, sos.leadTeams);
+  applyLateLeadReminders(items, (await getPerfSettings(deps.db)).leadUntouchedMin, now, ownClock ? sos.leadHours : null);
+  if (ownClock) for (const i of items) if (i.kind === "NEW_LEAD") i.holdOnCall = true;
   const { ownerCheck } = await getAlertSettings(deps.db, deps.config);
   return {
     items,

@@ -25,7 +25,7 @@ import { ZohoClient } from "./crm/zoho.js";
 import { RepZoho } from "./crm/repZoho.js";
 import { GmailAuth } from "./gmail/auth.js";
 import { GmailSync } from "./gmail/sync.js";
-import { SalesOsLoop } from "./salesos/sync.js";
+import { AFTER_CALL_MS, SalesOsLoop } from "./salesos/sync.js";
 import { WebhookSender } from "./webhooks/sender.js";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -97,6 +97,8 @@ deps.salesOs = new SalesOsLoop(deps, {
   onError: (err) => logWarn(`Sales OS sync: ${err instanceof Error ? err.message : String(err)}`),
   // Speed-to-lead manager alerts (Settings > Sales OS) go to the Settings > Alerts channel.
   alert: settingsSender,
+  // No alert about a rep's leads while they are on a call, or just after it.
+  onCall: (userId) => app.realtime.live.busy(userId, AFTER_CALL_MS),
 });
 const app = await buildApp(
   deps,

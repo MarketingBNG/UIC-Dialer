@@ -1,5 +1,6 @@
 /**
- * Who is on a call right now, from the phones' /v1/ringing reports (incoming calls only: ringing / answered / ended).
+ * Who is on a call right now, from the phones' /v1/ringing reports (ringing / answered / ended; an outgoing
+ * call is reported as answered when it starts).
  * In memory per server instance; every instance sees every report through the realtime fan-out.
  * A lost "ended" report must not leave a rep "on a call" forever, so states expire.
  */
@@ -18,11 +19,14 @@ interface Entry {
 
 export class LiveCalls {
   private readonly byUser = new Map<string, Entry>();
+  /** When each rep's last call ended. */
+  private readonly endedAt = new Map<string, number>();
 
   /** Applies one phone report. */
   report(userId: string, state: "ringing" | "answered" | "ended", at = Date.now()): void {
     if (state === "ended") {
       this.byUser.delete(userId);
+      this.endedAt.set(userId, at);
       return;
     }
     const next: LiveState = state === "answered" ? "onCall" : "ringing";
@@ -41,6 +45,13 @@ export class LiveCalls {
       return null;
     }
     return { state: e.state, since: new Date(e.since) };
+  }
+
+  /** On a call (or ringing) now, or within `graceMs` after one ended: don't disturb the rep or count time against them. */
+  busy(userId: string, graceMs = 0, now = Date.now()): boolean {
+    if (this.get(userId, now)) return true;
+    const ended = this.endedAt.get(userId);
+    return ended !== undefined && now - ended < graceMs;
   }
 
   private fresh(e: Entry, now: number): boolean {

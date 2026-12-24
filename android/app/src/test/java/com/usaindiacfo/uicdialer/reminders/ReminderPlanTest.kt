@@ -52,6 +52,22 @@ class ReminderPlanTest {
         assertEquals(emptySet<String>(), ReminderPlan.staleNotices(mapOf("leaddue:task:l1" to plan[0].atMs), listOf(lead), 10))
     }
 
+    @Test fun leadAlertHeldDuringACallComesBackLater() {
+        val lead = FollowUpItem(
+            key = "task:l1", kind = FollowUpKind.NEW_LEAD, phoneE164 = "+919876543210", name = "Venu",
+            dueAt = "2026-11-18T03:00:00Z", remindAt = "2026-11-18T04:28:00Z", holdOnCall = true,
+        )
+        val key = ReminderPlan.leadDueKey(lead.key)
+        val held = now + ReminderPlan.HOLD_MS
+        val plan = ReminderPlan.plan(listOf(lead), mapOf(key to held), now)
+        assertEquals(listOf(held), plan.map { it.atMs }) // a re-sync during the call must not ring it at once
+        assertEquals(true, plan[0].holdOnCall)
+        // A long call: the first time is over 30 minutes ago, the held one still counts.
+        assertEquals(listOf(now + 3_600_000), ReminderPlan.plan(listOf(lead), mapOf(key to now + 3_600_000), now + 3_000_000).map { it.atMs })
+        // Shown at the held time: not again.
+        assertEquals(emptyList<Long>(), ReminderPlan.plan(listOf(lead), emptyMap(), held, mapOf(key to held)).map { it.atMs })
+    }
+
     @Test fun onlyFutureContactFollowUpsGetAlarms() {
         val plan = ReminderPlan.plan(
             listOf(
