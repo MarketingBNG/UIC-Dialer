@@ -19,6 +19,10 @@ export interface AiGroup {
   backlogAuto: boolean;
   models: AiModels;
   transcribeLanguage: string | null;
+  /** Words and names the transcriber should spell right. */
+  transcribeWords: string[];
+  /** Also send the names of the people on the call and of the staff. */
+  transcribeNames: boolean;
   skipShortSeconds: number;
   skipNotConnected: boolean;
   tagJunkTranscripts: boolean;

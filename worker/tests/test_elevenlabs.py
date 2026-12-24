@@ -6,7 +6,7 @@ from httpx import Response
 from worker import vad
 from worker.config import Settings
 from worker.providers import PermanentError, Transcript
-from worker.providers.elevenlabs import API, ElevenLabsProvider, classify, words_to_segments
+from worker.providers.elevenlabs import API, ElevenLabsProvider, classify, looping, words_to_segments
 
 SR = vad.SR
 
@@ -105,6 +105,31 @@ def test_transcribes_tags_voicemail_and_deletes(monkeypatch):
     assert post.called and delete.called
     body = post.calls[0].request.content
     assert b'name="tag_audio_events"' in body and b"RIFF" in body
+
+
+@respx.mock
+def test_word_list_is_sent_one_field_each(monkeypatch):
+    post = respx.post(API).mock(return_value=Response(200, json={"text": "hi", "words": WORDS}))
+    provider(monkeypatch, [(0, 5)]).transcribe_job(FakeApi(), {**JOB, "keyterms": ["USA India CFO", "Nafis"]}, None)
+    body = post.calls[0].request.content
+    assert body.count(b'name="keyterms"') == 2 and b"USA India CFO" in body and b"Nafis" in body
+
+
+@respx.mock
+def test_refused_word_list_is_dropped_not_the_call(monkeypatch):
+    post = respx.post(API).mock(side_effect=[Response(422, json={"detail": "bad keyterm"}),
+                                             Response(200, json={"text": "hi", "words": WORDS})])
+    t = provider(monkeypatch, [(0, 5)]).transcribe_job(FakeApi(), {**JOB, "keyterms": ["x"]}, None)
+    assert t.text.startswith("Hello sir.") and b"keyterms" not in post.calls[1].request.content
+
+
+@respx.mock
+def test_stuck_on_a_word_is_done_again_without_the_list(monkeypatch):
+    post = respx.post(API).mock(side_effect=[Response(200, json={"text": "Sir " + "mystery " * 20, "words": []}),
+                                             Response(200, json={"text": "Sir, my name is", "words": []})])
+    t = provider(monkeypatch, [(0, 5)]).transcribe_job(FakeApi(), {**JOB, "keyterms": ["Nafis"]}, None)
+    assert t.text == "Sir, my name is" and post.call_count == 2
+    assert not looping("done done done done ठीक है हाँ हाँ हाँ भेजो आप मेरे को thank you okay okay")
 
 
 def test_fireflies_upload_stays_with_fireflies(monkeypatch):

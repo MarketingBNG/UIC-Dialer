@@ -9,6 +9,7 @@ import { getDataSettings } from "../adminSettings/data.js";
 import { briefContext } from "../ai/brief.js";
 import { requireWorker } from "../auth/guards.js";
 import { HttpError, type Deps } from "../context.js";
+import { callKeyterms } from "../calls/keyterms.js";
 import { CompressQuery, storeCompressedAudio } from "../calls/compress.js";
 import { holdBacklogTranscribeJobs, skipJunkTranscribeJobs } from "../calls/junk.js";
 import { ALLOWED_AUDIO_MIME } from "../storage/local.js";
@@ -112,6 +113,36 @@ const Result = z.discriminatedUnion("ok", [
   }),
 ]);
 
+type KeytermCall = { id: string; contactName: string | null; phoneE164: string | null; user: { name: string | null } };
+
+/** Words and names to get right, per call: Settings > AI list, the people on the call, the staff. */
+async function keytermsFor(deps: Deps, calls: KeytermCall[]): Promise<Map<string, string[]>> {
+  const ai = await getAiSettings(deps.db, deps.config);
+  const names = ai.transcribeNames;
+  const phones = names ? calls.flatMap((c) => (c.phoneE164 ? [c.phoneE164] : [])) : [];
+  const [contacts, staff] = await Promise.all([
+    phones.length > 0 ? deps.db.contact.findMany({ where: { phoneE164: { in: phones } }, select: { phoneE164: true, name: true, company: true } }) : [],
+    names ? deps.db.user.findMany({ where: { active: true, name: { not: null } }, select: { name: true }, orderBy: { createdAt: "asc" } }) : [],
+  ]);
+  const byPhone = new Map(contacts.map((c) => [c.phoneE164, c]));
+  return new Map(
+    calls.map((c) => {
+      const contact = c.phoneE164 ? byPhone.get(c.phoneE164) : undefined;
+      return [
+        c.id,
+        callKeyterms({
+          words: ai.transcribeWords,
+          names,
+          agent: c.user.name,
+          customer: contact?.name ?? c.contactName,
+          company: contact?.company,
+          staff: staff.flatMap((u) => (u.name ? [u.name] : [])),
+        }),
+      ];
+    }),
+  );
+}
+
 /** Endpoints used only by transcription workers (WORKER_TOKEN). */
 export async function internalRoutes(app: FastifyInstance, deps: Deps) {
   const auth = { preHandler: requireWorker(deps), config: { rateLimit: false as const } };
@@ -139,7 +170,7 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
     if (jobs.length === 0) return { jobs: [] };
     const calls = await deps.db.call.findMany({
       where: { id: { in: jobs.map((j) => j.callId) } },
-      select: { id: true, mimeType: true, durationS: true, user: { select: { id: true, name: true, email: true } } },
+      select: { id: true, mimeType: true, durationS: true, contactName: true, phoneE164: true, user: { select: { id: true, name: true, email: true } } },
     });
     // Translation runs on an already TRANSCRIBED call; only transcription changes the call status.
     const transcribing = jobs.filter((j) => j.kind === "transcribe").map((j) => j.callId);
@@ -176,6 +207,7 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
     const { maskPii } = await getPrivacySettings(deps.db);
     // Admin AI settings: the model per AI job and the call language for transcription (read once per claim).
     const aiOpts = await claimAiOptions(deps.db, deps.config);
+    const keyterms = transcribing.length > 0 ? await keytermsFor(deps, calls.filter((c) => transcribing.includes(c.id))) : null;
     // Brief jobs: the contact, its recent summarized calls and notes (no transcript fetch needed).
     const contexts = new Map<string, Awaited<ReturnType<typeof briefContext>>>();
     for (const j of jobs) if (j.kind === "brief") contexts.set(j.id, await briefContext(deps.db, j.callId));
@@ -202,7 +234,7 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
         mimeType: byId.get(j.callId)?.mimeType ?? null,
         durationS: byId.get(j.callId)?.durationS ?? null,
         audioPath: `/internal/audio/${j.callId}`,
-        ...(j.kind === "transcribe" ? { firefliesUploaded: inFireflies.has(j.callId) } : {}),
+        ...(j.kind === "transcribe" ? { firefliesUploaded: inFireflies.has(j.callId), keyterms: keyterms?.get(j.callId) ?? [] } : {}),
         maskPii,
         ...aiOpts(j.kind),
         // Summaries: the staff member on the call, so Claude can tell Agent from Customer.

@@ -104,6 +104,12 @@ def words_to_segments(words: list[dict], to_original=lambda t: t) -> list[dict]:
     return out
 
 
+def looping(text: str, window: int = 12) -> bool:
+    """The model got stuck on a word ("mystery mystery mystery ..."): 12 words in a row with at most 2 different ones."""
+    words = [w.strip(_PUNCT).lower() for w in text.split()]
+    return any(len(set(words[i:i + window])) <= 2 for i in range(len(words) - window + 1))
+
+
 def _fallback_takes(fallback, job: dict) -> bool:
     supported = getattr(fallback, "SUPPORTED_MIME", None)
     return supported is None or (job.get("mimeType") or "").lower() in supported
@@ -153,7 +159,12 @@ class ElevenLabsProvider:
                 # No speech found at all: send the whole file anyway (quiet speech the check missed is caught).
                 trimmed = vad.trim(audio, parts) if parts else vad.trim(audio, [(0, len(audio) / vad.SR)])
                 del audio
-                data = self._scribe(trimmed.wav, language)
+                keyterms = [str(k) for k in job.get("keyterms") or []]
+                data = self._scribe(trimmed.wav, language, keyterms)
+                if keyterms and looping(data.get("text") or ""):
+                    # Seen once in 18 calls with a word list, never without: do that call again without it.
+                    log.warning("elevenlabs repeated itself; again without the word list", job_id=job["jobId"])
+                    data = self._scribe(trimmed.wav, language)
         except QuotaExceeded as e:
             self._exhausted_until = time.monotonic() + EXHAUSTED_PAUSE_S
             log.warning("elevenlabs unavailable (credits or key); using fallback for an hour", error=str(e))
@@ -173,11 +184,13 @@ class ElevenLabsProvider:
             return self.fallback.transcribe_job(api, job, language)
         raise RuntimeError(f"ELEVENLABS: {why}")  # the API retries the job later
 
-    def _scribe(self, wav: bytes, language: str | None) -> dict:
-        form = {"model_id": self.settings.elevenlabs_model, "diarize": "true", "tag_audio_events": "false",
+    def _scribe(self, wav: bytes, language: str | None, keyterms: list[str] | None = None) -> dict:
+        form: dict[str, Any] = {"model_id": self.settings.elevenlabs_model, "diarize": "true", "tag_audio_events": "false",
                 "timestamps_granularity": "word"}
         if language:
             form["language_code"] = language
+        if keyterms:
+            form["keyterms"] = keyterms  # words and names to get right (one form field each)
         for attempt in range(6):
             res = self.http.post(API, data=form, files={"file": ("audio.wav", wav, "audio/wav")})
             if res.status_code == 200:
@@ -188,6 +201,11 @@ class ElevenLabsProvider:
             if res.status_code in (401, 402, 403) or "quota_exceeded" in body:
                 # Credits / key limit used up, or the key was refused: pause ElevenLabs, never fail the call.
                 raise QuotaExceeded(f"{res.status_code}: {body}")
+            if res.status_code in (400, 422) and "keyterms" in form:
+                # A word ElevenLabs doesn't accept must never cost us the call.
+                log.warning("elevenlabs refused the word list; sending without it", status=res.status_code, body=body[:200])
+                del form["keyterms"]
+                continue
             if res.status_code == 429 or res.status_code >= 500:
                 time.sleep(min(60, 5 * 2 ** attempt))
                 continue

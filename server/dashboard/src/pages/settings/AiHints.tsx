@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { SwitchRow } from "../../ui";
 import type { AiGroup, AiGroupView, AiModels, GroupTypes, ModelId } from "./adminApi";
 import { GroupCard, NumberField, SaveBar, rangeError, useDraft, useSaveGroup } from "./common";
@@ -32,10 +33,56 @@ export function AiTab() {
       <GroupCard group="ai" title="AI" intro="Each feature adds AI work per call, counted in the monthly AI budget.">
         {(data) => <AiForm initial={data} />}
       </GroupCard>
+      <GroupCard group="ai" title="Words and names to get right" intro="The transcription listens for these, so it writes “Payoneer”, not “Pioneer”. Applies to new transcripts.">
+        {(data) => <WordsForm initial={data} />}
+      </GroupCard>
       <GroupCard group="ai" title="Transcription gate" intro="Calls that are not worth transcribing, so they don't use the transcription budget.">
         {(data) => <GateForm initial={data} />}
       </GroupCard>
     </div>
+  );
+}
+
+const MAX_WORDS = 75;
+/** One per line (commas work too), without blanks or repeats. */
+const parseWords = (text: string) => {
+  const seen = new Map<string, string>();
+  for (const w of text.split(/[\n,]/).map((x) => x.trim().replace(/\s+/g, " "))) if (w && !seen.has(w.toLowerCase())) seen.set(w.toLowerCase(), w);
+  return [...seen.values()];
+};
+
+function WordsForm({ initial }: { initial: AiGroupView }) {
+  const start = { text: initial.transcribeWords.join("\n"), names: initial.transcribeNames };
+  const { value: v, set, dirty } = useDraft(start);
+  const save = useSaveGroup("ai");
+  const id = useId();
+  const words = parseWords(v.text);
+  const bad = words.find((w) => w.length > 50 || w.split(" ").length > 5 || /[<>{}[\]\\]/.test(w));
+  const invalid = words.length > MAX_WORDS ? `At most ${MAX_WORDS} words and names (now ${words.length})` : bad ? `Too long, or has a symbol that isn't allowed: ${bad.slice(0, 60)}` : null;
+  return (
+    <form
+      className="mt-2 space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!dirty || invalid) return;
+        save.mutate({ ...(v.text !== start.text ? { transcribeWords: words } : {}), ...(v.names !== start.names ? { transcribeNames: v.names } : {}) });
+      }}
+    >
+      <div>
+        <Label htmlFor={id}>Words and names, one per line</Label>
+        <Textarea id={id} rows={10} className="mt-1 max-h-96" value={v.text} onChange={(e) => set("text", e.target.value)} />
+        <p className="mt-1 text-xs text-muted-foreground">
+          {words.length} of {MAX_WORDS}. Add words that come out wrong: services, forms, banks, and colleagues who don't use UIC. Leave out everyday words.
+        </p>
+      </div>
+      <SwitchRow
+        label="Also use the names of the people on the call"
+        hint="Adds the staff member, the customer and their company, and the first names of everyone who uses UIC."
+        checked={v.names}
+        onChange={(x) => set("names", x)}
+      />
+      <SaveBar dirty={dirty} pending={save.isPending} error={save.error} invalid={invalid} />
+    </form>
   );
 }
 
@@ -92,7 +139,7 @@ function GateForm({ initial }: { initial: AiGroupView }) {
 export const AiHintsTab = AiTab;
 
 type DraftModels = Record<keyof AiModels, ModelId | "">;
-type Draft = Omit<AiGroup, "models" | keyof Gate> & { models: DraftModels };
+type Draft = Omit<AiGroup, "models" | "transcribeWords" | "transcribeNames" | keyof Gate> & { models: DraftModels };
 
 /** Only what the admin changed (and only the model choices that changed), so nothing else gets pinned. */
 function changes(start: Draft, v: Draft): GroupTypes["ai"]["patch"] {
@@ -225,7 +272,7 @@ function AiForm({ initial }: { initial: AiGroupView }) {
             </option>
           ))}
         </select>
-        <p className="mt-1 text-xs text-muted-foreground">Helps the transcription when most calls are in one language.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Auto-detect is best for mixed calls: with one language chosen, speech in another (like Gujarati) can go missing.</p>
       </div>
       <p className="text-sm text-muted-foreground">
         Transcription service: {initial.provider ?? "not reported yet"} (set by the server team)

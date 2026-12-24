@@ -33,7 +33,7 @@ class Settings:
     fireflies_concurrency: int = 20
     # ElevenLabs Scribe (TRANSCRIBE_PROVIDER=elevenlabs; Fireflies is the fallback when its key is set)
     elevenlabs_api_key: str | None = None
-    elevenlabs_model: str = "scribe_v1"
+    elevenlabs_model: str = "scribe_v3"
     elevenlabs_concurrency: int = 4
     # English translation with Claude (off when no key)
     anthropic_api_key: str | None = None
@@ -74,7 +74,7 @@ class Settings:
             fireflies_api_key=e.get("FIREFLIES_API_KEY") or None,
             fireflies_concurrency=max(1, int(e.get("FIREFLIES_CONCURRENCY", "20"))),
             elevenlabs_api_key=e.get("ELEVENLABS_API_KEY") or None,
-            elevenlabs_model=e.get("ELEVENLABS_MODEL") or "scribe_v1",
+            elevenlabs_model=e.get("ELEVENLABS_MODEL") or "scribe_v3",
             elevenlabs_concurrency=max(1, int(e.get("ELEVENLABS_CONCURRENCY", "4"))),
             anthropic_api_key=e.get("ANTHROPIC_API_KEY") or None,
             anthropic_api_key_2=e.get("ANTHROPIC_API_KEY_2") or None,

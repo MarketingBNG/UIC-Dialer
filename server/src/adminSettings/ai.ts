@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DEFAULT_WORDS, MAX_WORDS, isKeyterm } from "../calls/keyterms.js";
 import type { Config } from "../config.js";
 import { type GetOpts, type Tx, loadGroup, mergeStored, saveGroup, settingsCache, storedGroup } from "./index.js";
 
@@ -42,6 +43,12 @@ export const AiSettings = z.object({
   backlogAuto: z.boolean(),
   models: AiModels,
   transcribeLanguage: z.enum(TRANSCRIBE_LANGUAGES).nullable(),
+  // Business words and colleagues' names the transcriber should spell right (src/calls/keyterms.ts).
+  transcribeWords: z
+    .array(z.string().trim().refine(isKeyterm, "Each word or name: up to 50 characters and 5 words, without < > { } [ ] \\"))
+    .max(MAX_WORDS, `At most ${MAX_WORDS} words and names`),
+  // Also send the names of the people on the call (staff member, customer, company) and the staff's first names.
+  transcribeNames: z.boolean(),
   // Transcription gate (src/calls/junk.ts). Recordings shorter than this (with a small file) are not transcribed; 0 = off.
   skipShortSeconds: z.number({ message: "Skip threshold must be a number of seconds" }).int().min(0, "Skip threshold: 0 to 60 seconds").max(60, "Skip threshold: 0 to 60 seconds"),
   // Missed / rejected / blocked / voicemail call-log entries are not transcribed.
@@ -63,6 +70,8 @@ export const defaultsAi = (env: AiEnv): AiSettings => ({
   backlogAuto: env.AI_BACKLOG_AUTO ?? false,
   models: { ...DEFAULT_MODELS },
   transcribeLanguage: null,
+  transcribeWords: [...DEFAULT_WORDS],
+  transcribeNames: true,
   ...DEFAULT_GATE,
 });
 
