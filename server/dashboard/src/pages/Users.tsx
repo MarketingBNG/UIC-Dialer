@@ -36,6 +36,10 @@ export function UsersPage() {
 
   return (
     <>
+      {/* Existing departments, suggested in the Team boxes (the server also matches "CFO2" to "CFO 2"). */}
+      <datalist id="dept-list">
+        {[...new Set((users.data ?? []).map((u) => u.team).filter((t): t is string => !!t))].sort().map((t) => <option key={t} value={t} />)}
+      </datalist>
       <PageHeader
         title="Users"
         subtitle={isAdmin ? "Who can sign in, their role and team." : "Read-only. Only admins can change users."}
@@ -182,7 +186,7 @@ function AddUserDialog({ open, onClose }: { open: boolean; onClose: () => void }
           <Label htmlFor="nu-team">
             Team (optional)
           </Label>
-          <Input id="nu-team" maxLength={100} value={team} onChange={(e) => setTeam(e.target.value)} />
+          <Input id="nu-team" list="dept-list" maxLength={100} value={team} onChange={(e) => setTeam(e.target.value)} />
         </div>
         <LevelPicker value={level} onChange={setLevel} />
         {level === "HEAD" && !team.trim() && <Hint>A Head needs a team: type the department above.</Hint>}
@@ -301,7 +305,7 @@ function EditUserDialog({ user, isSelf, meSuper, onClose }: { user: User; isSelf
           <Label htmlFor="eu-team">
             Team (blank = none)
           </Label>
-          <Input id="eu-team" maxLength={100} value={team} onChange={(e) => setTeam(e.target.value)} />
+          <Input id="eu-team" list="dept-list" maxLength={100} value={team} onChange={(e) => setTeam(e.target.value)} />
         </div>
         <LevelPicker value={level} onChange={setLevel} disabled={isSelf} />
         {headNeedsTeam && <Hint>A Head needs a team: type the department above.</Hint>}

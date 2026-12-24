@@ -498,8 +498,22 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     return users.map(({ googleSub: _s, ...u }) => u);
   });
 
+  /**
+   * One spelling per department: a typed name that matches an existing department ignoring spaces and capitals
+   * ("CFO2", "cfo 2 ") becomes that department's name ("CFO 2"), so a typo can't make a second department.
+   */
+  const sameDept = async (team: string | null | undefined): Promise<string | null | undefined> => {
+    if (team === undefined || team === null) return team;
+    const t = team.trim().replace(/\s+/g, " ");
+    if (!t) return null;
+    const key = (v: string) => v.toLowerCase().replace(/\s+/g, "");
+    const teams = await deps.db.user.findMany({ where: { team: { not: null } }, distinct: ["team"], select: { team: true } });
+    return teams.map((x) => x.team!).find((x) => key(x) === key(t)) ?? t;
+  };
+
   app.post("/api/users", admins, async (req, reply) => {
     const body = UserBody.parse(req.body);
+    body.team = (await sameDept(body.team)) ?? undefined;
     const exists = await deps.db.user.findUnique({ where: { email: body.email } });
     if (exists) throw new HttpError(409, "User already exists");
     if (await deps.db.blockedEmail.findUnique({ where: { email: body.email } })) throw new HttpError(409, "This email is blocked; unblock it first");
@@ -511,6 +525,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
   app.patch("/api/users/:id", admins, async (req) => {
     const id = idParam(req);
     const body = UserPatch.parse(req.body);
+    body.team = await sameDept(body.team);
     if (id === currentUser(req).id && (body.active === false || (body.role && body.role !== "ADMIN"))) {
       throw new HttpError(400, "You can't demote or deactivate yourself");
     }
