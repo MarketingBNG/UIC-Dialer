@@ -147,18 +147,18 @@ const stopAlerts = startAlertLoop(db, storage, {
 // Zoho CRM sync every minute (single instance); off when ZOHO_REFRESH_TOKEN is empty.
 // Global Zoho failures back the loop off (5 to 60 min) and raise one Cliq alert. Only messages are logged.
 logCrmError = (err) => app.log.error({ err: err instanceof Error ? err.message : err }, "zoho crm sync failed");
-// Settings > Zoho CRM "Fill names from Zoho": 5 minutes after start, then once a day.
+// Settings > Zoho CRM "Fill names from Zoho": once a day (checked hourly; a restart doesn't repeat it, it reads all of Zoho).
 const fillNames = () =>
   void (async () => {
     if (!crm) return;
     const s = await getCrmSettings(db, config);
-    if (!s.fillNamesFromZoho && !s.pullZohoLeadStatus) return;
+    if ((!s.fillNamesFromZoho && !s.pullZohoLeadStatus) || !(await crm.namesDue())) return;
     const r = await crm.fillNamesFromZoho({ names: s.fillNamesFromZoho, statuses: s.pullZohoLeadStatus });
     if (r) app.log.info(r, "filled contact names from zoho");
   })().catch((err: unknown) => app.log.error({ err: err instanceof Error ? err.message : err }, "fill names from zoho failed"));
 const namesStart = setTimeout(fillNames, 5 * 60_000);
 namesStart.unref();
-const namesTimer = setInterval(fillNames, 24 * 60 * 60_000);
+const namesTimer = setInterval(fillNames, 60 * 60_000);
 namesTimer.unref();
 // Zoho API request counter (Settings > Zoho CRM): counts kept in memory, added to the table every minute.
 const flushUsage = () => void zohoUsage.flush(db).catch((err: unknown) => app.log.error({ err: err instanceof Error ? err.message : err }, "zoho api usage flush failed"));

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fillNames, zohoNameIndex } from "../src/crm/names.js";
+import { CrmSync } from "../src/crm/sync.js";
 import type { ZohoClient, ZohoModule, ZohoRecord } from "../src/crm/zoho.js";
 import { setupTestApp } from "./helpers.js";
 
@@ -68,5 +69,44 @@ describe("Fill names from Zoho", () => {
     expect(byPhone[e]!.name).toBe("Rep Typed This");
     // A second run changes nothing.
     expect((await fillNames(t.db, index)).filled).toBe(0);
+  });
+});
+
+describe("the daily read of all Zoho names", () => {
+  it("a restart or update doesn't repeat it; a failed one is tried again after 6 hours", async () => {
+    const H = 3600_000;
+    let now = Date.parse("2026-12-24T05:00:00Z");
+    let reads = 0;
+    let fail = false;
+    const zoho = {
+      async *allRecords() {
+        reads++;
+        if (fail) throw new Error("Zoho is down");
+        yield [];
+      },
+    } as unknown as ZohoClient;
+    // A new CrmSync each time: what a restarted server has.
+    const hourly = async () => {
+      const crm = new CrmSync(t.db, zoho, { publicUrl: "http://localhost", summarizeEnabled: false, createUnknownLeads: false, now: () => new Date(now) });
+      if (await crm.namesDue()) await crm.fillNamesFromZoho({ statuses: false }).catch(() => null);
+    };
+    await t.db.alertState.deleteMany({ where: { key: "zoho-names-read" } });
+    await hourly();
+    expect(reads).toBe(2); // Contacts and Leads
+    for (let i = 0; i < 4; i++) await hourly();
+    now += 23 * H;
+    await hourly();
+    expect(reads).toBe(2);
+    now += H;
+    fail = true;
+    await hourly();
+    expect(reads).toBe(3);
+    now += 5 * H;
+    await hourly();
+    expect(reads).toBe(3);
+    now += H;
+    fail = false;
+    await hourly();
+    expect(reads).toBe(5);
   });
 });

@@ -76,6 +76,10 @@ const USERS_TTL_MS = 60 * MIN;
 /** Zoho does not publish a Note_Content limit; stay well under the 32k long-text size. */
 export const NOTE_MAX_CHARS = 30_000;
 export const LEAD_SOURCE = "UIC Dialer";
+/** The daily read of every Zoho name and Lead Status: how often, and how soon after a failed try. */
+const NAMES_STATE_KEY = "zoho-names-read";
+const NAMES_EVERY_MS = 24 * 60 * MIN;
+const NAMES_RETRY_MS = 6 * 60 * MIN;
 /**
  * The "By UIC Dialer" column in Zoho (made 22 Dec 2026), so people can filter on what UIC added or changed: a checkbox on
  * Leads and Contacts, a Yes picklist on Calls (Zoho has no checkboxes there). Notes can't have custom columns.
@@ -328,15 +332,28 @@ export class CrmSync {
   /** Settings > Zoho CRM "Fill names from Zoho": the running pass and the last result (or error). */
   readonly names: { running: boolean; last: FillNamesResult | null; lastError: string | null } = { running: false, last: null, lastError: null };
 
+  /**
+   * Is the daily read of all Zoho Leads and Contacts due? It costs about 190 Zoho requests, so its times are kept in
+   * the database (alert_states: first_at = last try, last_sent_at = last success): a restart or update doesn't repeat it.
+   */
+  async namesDue(): Promise<boolean> {
+    const s = await this.db.alertState.findUnique({ where: { key: NAMES_STATE_KEY }, select: { firstAt: true, lastSentAt: true } });
+    const ago = (d: Date | null | undefined) => (d ? this.now().getTime() - d.getTime() : Infinity);
+    return ago(s?.lastSentAt) >= NAMES_EVERY_MS && ago(s?.firstAt) >= NAMES_RETRY_MS;
+  }
+
   /** Names every dialer contact that has none from Zoho (see crm/names.ts). One pass at a time. */
   async fillNamesFromZoho(o: { names?: boolean; statuses?: boolean } = {}): Promise<FillNamesResult | null> {
     if (this.names.running) return null;
     this.names.running = true;
     try {
+      const tried = { firstAt: this.now() };
+      await this.db.alertState.upsert({ where: { key: NAMES_STATE_KEY }, create: { key: NAMES_STATE_KEY, ...tried }, update: tried });
       const { index, statuses, read } = await zohoNameIndex(this.client);
       const named = o.names === false ? { at: this.now().toISOString(), withoutName: 0, filled: 0 } : await fillNames(this.db, index, this.now());
       const statusesChanged = o.statuses === false ? 0 : await fillZohoStatuses(this.db, statuses);
       const r = { ...named, zohoRecords: read, statusesChanged };
+      await this.db.alertState.update({ where: { key: NAMES_STATE_KEY }, data: { lastSentAt: this.now() } });
       this.names.last = r;
       this.names.lastError = null;
       return r;
