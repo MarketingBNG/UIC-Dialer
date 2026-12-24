@@ -19,7 +19,8 @@ import { ConfirmDialog, ErrorBox, PageHeader, Spinner } from "../ui";
 /** Where a person can be dropped. */
 type Spot =
   | { kind: "unassigned" }
-  | { kind: "admins" }
+  /** team: null = admin of the whole company; a department = admin who sees only that department. */
+  | { kind: "admins"; team?: string | null }
   | { kind: "head"; dept: string }
   | { kind: "manager"; dept: string }
   | { kind: "member"; dept: string; managerId: string | null };
@@ -31,7 +32,8 @@ function placement(u: User, spot: Spot): Placement {
   const keepAdmin = u.role === "ADMIN" ? "ADMIN" : "AGENT";
   switch (spot.kind) {
     case "admins":
-      return { role: "ADMIN", team: u.team, isHead: false, managerId: null };
+      // Always explicit: an admin keeps a department only when that was picked (it limits what they see).
+      return { role: "ADMIN", team: spot.team ?? null, isHead: false, managerId: null };
     case "unassigned":
       return { role: keepAdmin, team: null, isHead: false, managerId: null };
     case "head":
@@ -61,7 +63,10 @@ export function DepartmentsPage() {
   const [extra, setExtra] = useState<string[]>([]);
   const [newName, setNewName] = useState("");
   const [over, setOver] = useState<string | null>(null);
-  const [confirmAdmin, setConfirmAdmin] = useState<{ u: User; spot: Spot } | null>(null);
+  // dept: the department offered as "only this department" (their current one, or where they were dropped).
+  const [confirmAdmin, setConfirmAdmin] = useState<{ u: User; dept: string | null } | null>(null);
+  // In the admin dialog: the whole company, or only the department the person is in now.
+  const [adminScope, setAdminScope] = useState<"all" | "dept">("all");
   const [confirmRemove, setConfirmRemove] = useState<User | null>(null);
 
   const move = useMutation({
@@ -108,14 +113,26 @@ export function DepartmentsPage() {
   const drop = (spot: Spot) => (id: string) => {
     const u = active.find((x) => x.id === id);
     if (!u) return;
+    if (spot.kind === "admins") {
+      // Ask every time (the scope is the point): whole company, or only their current department.
+      if (u.id === me.id && u.role !== "ADMIN") {
+        toast.error("You can't change your own role. Ask another admin.");
+        return;
+      }
+      setAdminScope(u.role === "ADMIN" && u.team ? "dept" : "all");
+      setConfirmAdmin({ u, dept: u.team ?? null });
+      return;
+    }
+    // An admin dropped among a department's members stays an admin: ask whether they now see only that department.
+    if (u.role === "ADMIN" && spot.kind === "member") {
+      setAdminScope("dept");
+      setConfirmAdmin({ u, dept: spot.dept });
+      return;
+    }
     const p = placement(u, spot);
     if (p.role === u.role && p.team === u.team && p.isHead === !!u.isHead && p.managerId === (u.managerId ?? null)) return;
     if (u.id === me.id && p.role !== u.role) {
       toast.error("You can't change your own role. Ask another admin.");
-      return;
-    }
-    if (spot.kind === "admins") {
-      setConfirmAdmin({ u, spot });
       return;
     }
     move.mutate({ u, spot });
@@ -153,8 +170,15 @@ export function DepartmentsPage() {
         <Zone id="unassigned" title="No department" hint="Sees only their own calls." over={over} setOver={setOver} onDrop={drop({ kind: "unassigned" })} tone="muted">
           {unassigned.length ? unassigned.map(card) : <Placeholder>Everyone is in a department.</Placeholder>}
         </Zone>
-        <Zone id="admins" title="Admins" icon={<ShieldCheck className="size-4" />} hint="See every department's calls." over={over} setOver={setOver} onDrop={drop({ kind: "admins" })}>
-          {admins.map(card)}
+        <Zone id="admins" title="Admins" icon={<ShieldCheck className="size-4" />} hint="Whole company, unless marked with a department (they then see only that department)." over={over} setOver={setOver} onDrop={drop({ kind: "admins" })}>
+          {admins.map((u) => (
+            <div key={u.id}>
+              {card(u)}
+              <div className={`mt-0.5 pl-8 text-xs ${u.team ? "font-medium text-warning-text" : "text-muted-foreground"}`}>
+                {u.team ? `Only ${u.team}` : "Whole company"}
+              </div>
+            </div>
+          ))}
         </Zone>
         {depts.map((d) => {
           const st = structure(active, d);
@@ -186,12 +210,30 @@ export function DepartmentsPage() {
       />
       <ConfirmDialog
         open={!!confirmAdmin}
-        title={`Make ${confirmAdmin?.u.name || confirmAdmin?.u.email || "this person"} an admin?`}
-        body="Admins see every department's calls."
-        confirmLabel="Make admin"
+        title={`${confirmAdmin?.u.name || confirmAdmin?.u.email || "This person"} as admin`}
+        body={
+          <div className="space-y-2">
+            <p>What should they see as an admin?</p>
+            <label className="flex items-start gap-2">
+              <input type="radio" name="admin-scope" className="mt-1" checked={adminScope === "all"} onChange={() => setAdminScope("all")} />
+              <span><b>The whole company</b>: every department.</span>
+            </label>
+            {confirmAdmin?.dept && (
+              <label className="flex items-start gap-2">
+                <input type="radio" name="admin-scope" className="mt-1" checked={adminScope === "dept"} onChange={() => setAdminScope("dept")} />
+                <span><b>Only {confirmAdmin.dept}</b>: an admin limited to that department.</span>
+              </label>
+            )}
+          </div>
+        }
+        confirmLabel="Save"
         onClose={() => setConfirmAdmin(null)}
         onConfirm={() => {
-          if (confirmAdmin) move.mutate(confirmAdmin);
+          if (confirmAdmin) {
+            const team = adminScope === "dept" ? confirmAdmin.dept : null;
+            const u = confirmAdmin.u;
+            if (!(u.role === "ADMIN" && (u.team ?? null) === team)) move.mutate({ u, spot: { kind: "admins", team } });
+          }
           setConfirmAdmin(null);
         }}
       />
@@ -200,7 +242,7 @@ export function DepartmentsPage() {
 }
 
 function describe(s: Spot) {
-  if (s.kind === "admins") return "Admins";
+  if (s.kind === "admins") return s.team ? `Admin (only ${s.team})` : "Admin (whole company)";
   if (s.kind === "unassigned") return "No department";
   if (s.kind === "head") return `Head of ${s.dept}`;
   if (s.kind === "manager") return `Manager in ${s.dept}`;
