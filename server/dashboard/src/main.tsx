@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
-import { ApiError, isServerAway, setUnauthorizedHandler } from "./api";
+import { ApiError, isRateLimited, isServerAway, setUnauthorizedHandler } from "./api";
 import { App } from "./App";
 import { Reminders } from "./components/Reminders";
 import { Toaster } from "@/components/ui/sonner";
@@ -22,8 +22,9 @@ const queryClient = new QueryClient({
       refetchOnWindowFocus: false,
       // Server restarting: keep asking for 40 s before showing an error, and go on every 5 s after that, so nobody is
       // left on an error page that "Try again" would have fixed.
-      retry: (count, err) => (isServerAway(err) ? count < 20 : !(err instanceof ApiError && err.status < 500) && count < 2),
-      retryDelay: (count, err) => (isServerAway(err) ? 2000 : Math.min(1000 * 2 ** count, 30_000)),
+      // Over the request limit: wait as long as the server says, then ask again, instead of showing an error.
+      retry: (count, err) => (isServerAway(err) ? count < 20 : isRateLimited(err) ? count < 3 : !(err instanceof ApiError && err.status < 500) && count < 2),
+      retryDelay: (count, err) => (isServerAway(err) ? 2000 : isRateLimited(err) ? (err.retryAfter ?? 5) * 1000 + Math.random() * 1000 : Math.min(1000 * 2 ** count, 30_000)),
       refetchInterval: (q) => (q.state.status === "error" && isServerAway(q.state.error) ? 5000 : false),
     },
   },

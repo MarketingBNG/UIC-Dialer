@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { Realtime, topicFor } from "../src/realtime.js";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { groupChanges, Realtime, topicFor, type ChangeEvent } from "../src/realtime.js";
 import { setupTestApp, uniqueEmail } from "./helpers.js";
 
 let t: Awaited<ReturnType<typeof setupTestApp>>;
@@ -75,6 +75,43 @@ describe("topicFor", () => {
     expect(topicFor("POST", "/internal/jobs/:jobId/heartbeat")).toBeNull();
     expect(topicFor("POST", "/v1/device/heartbeat")).toBeNull();
     expect(topicFor("GET", "/api/contacts")).toBeNull();
+  });
+});
+
+describe("groupChanges", () => {
+  it("turns a flood of notices into one every few seconds, without losing the last or delaying other kinds", () => {
+    vi.useFakeTimers();
+    try {
+      const got: ChangeEvent[] = [];
+      const g = groupChanges("me", (e) => got.push(e));
+      for (let i = 0; i < 300; i++) {
+        g.send({ topic: "calls", userId: `rep${i}` }); // a minute of transcripts, 5 a second
+        vi.advanceTimersByTime(200);
+      }
+      expect(got.length).toBeGreaterThanOrEqual(12);
+      expect(got.length).toBeLessThanOrEqual(13);
+      vi.advanceTimersByTime(5_000);
+      expect(got.at(-1)!.userId).toBe("rep299");
+
+      // In the middle of a flood: the person's own change, a ringing phone and a dial still go out at once.
+      got.length = 0;
+      g.send({ topic: "calls", userId: "x" });
+      g.send({ topic: "calls", userId: "me" });
+      g.send({ topic: "presence", userId: "x" });
+      g.send({ topic: "presence", userId: "x" });
+      g.send({ topic: "ringing", userId: "me", ring: { state: "ringing", phone: null } });
+      g.send({ topic: "ringing", userId: "me", ring: { state: "ended", phone: null } });
+      expect(got.filter((e) => e.userId === "me").length).toBe(3);
+      expect(got.filter((e) => e.topic === "presence").length).toBe(2);
+
+      const n = got.length;
+      g.send({ topic: "calls", userId: "y" });
+      g.stop();
+      vi.advanceTimersByTime(60_000);
+      expect(got.length).toBe(n);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

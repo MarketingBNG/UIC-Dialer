@@ -405,6 +405,8 @@ export class ApiError extends Error {
     public code?: string,
     /** The parsed JSON error body (e.g. contactId on EXISTS). */
     public body?: Record<string, unknown>,
+    /** 429 only: seconds until the server takes requests again. */
+    public retryAfter?: number,
   ) {
     super(message);
   }
@@ -413,6 +415,9 @@ export class ApiError extends Error {
 /** The server itself isn't there (it restarts for a few seconds at every update) or the network dropped: worth waiting for. */
 export const isServerAway = (err: unknown) =>
   err instanceof ApiError ? err.status >= 502 && err.status <= 504 && !err.body : err instanceof TypeError && /fetch|network|load failed/i.test(err.message);
+
+/** Too many requests from this person in a minute: it clears by itself. */
+export const isRateLimited = (err: unknown): err is ApiError => err instanceof ApiError && err.status === 429;
 
 /** Called on any 401 so the app drops back to the sign-in page. */
 let onUnauthorized: () => void = () => {};
@@ -452,6 +457,12 @@ export async function api<T>(path: string, init: { method?: string; body?: unkno
       if (typeof j.code === "string") code = j.code;
     } catch {
       /* not JSON */
+    }
+    if (res.status === 429) {
+      const wait = Number(res.headers.get("retry-after"));
+      const secs = Number.isFinite(wait) && wait > 0 ? Math.min(Math.ceil(wait), 60) : 5;
+      if (/^Rate limit exceeded/i.test(msg)) msg = `Too many requests just now. Try again in ${secs} second${secs === 1 ? "" : "s"}.`;
+      throw new ApiError(res.status, msg, code, body, secs);
     }
     throw new ApiError(res.status, msg, code, body);
   }

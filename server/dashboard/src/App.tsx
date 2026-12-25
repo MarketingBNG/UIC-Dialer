@@ -72,7 +72,8 @@ export function App() {
     return me.isPending ? <Spinner /> : <DownloadsPage signedIn={!!me.data} />;
   }
   if (me.isPending) return <Spinner />;
-  if (me.isError)
+  // Only when there is nothing to show: a failed background refresh must not replace the page someone is working on.
+  if (me.isError && me.data === undefined)
     return (
       <div className="mx-auto max-w-md p-4 pt-16">
         <ErrorBox error={me.error} onRetry={() => void me.refetch()} />

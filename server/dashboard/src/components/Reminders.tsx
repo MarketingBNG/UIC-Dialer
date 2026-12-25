@@ -136,7 +136,8 @@ export function Reminders() {
 
   const on = signedIn && permission === "granted";
   const fu = useQuery({
-    queryKey: ["followups-today"],
+    // Same key as Today with no lead filter, so both share one request.
+    queryKey: ["followups-today", null],
     queryFn: () => api<FollowUpsToday>("/api/followups/today?v=2"),
     refetchInterval: 60_000,
     refetchIntervalInBackground: true,

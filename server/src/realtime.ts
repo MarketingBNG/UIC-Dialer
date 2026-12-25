@@ -99,6 +99,47 @@ interface Stream {
   end: () => void;
 }
 
+/** Topics that can arrive many times a second (a batch of recordings being transcribed). */
+const GROUPED: ReadonlySet<Topic> = new Set(["activity", "contacts", "followups", "calls", "lists"]);
+const OWN_GAP_MS = 2_000;
+const OTHERS_GAP_MS = 5_000;
+
+/**
+ * Groups repeated change notices for one stream: the first goes out at once, more of the same topic within the gap
+ * become one notice at its end (never dropped). Every notice makes a screen refetch all it shows, so a batch of
+ * transcripts (4-5 a second) used to push an admin's screen over the request limit.
+ */
+export function groupChanges(userId: string, send: (e: ChangeEvent) => void): { send: (e: ChangeEvent) => void; stop: () => void } {
+  const open = new Map<string, { timer: ReturnType<typeof setTimeout>; last?: ChangeEvent }>();
+  let stopped = false;
+  const pass = (key: string, gap: number, e: ChangeEvent) => {
+    send(e);
+    const timer = setTimeout(() => {
+      const last = open.get(key)?.last;
+      open.delete(key);
+      if (last && !stopped) pass(key, gap, last);
+    }, gap);
+    timer.unref();
+    open.set(key, { timer });
+  };
+  return {
+    send: (e) => {
+      if (stopped) return;
+      if (!GROUPED.has(e.topic)) return send(e);
+      const own = e.userId === userId;
+      const key = `${e.topic}:${own}`;
+      const waiting = open.get(key);
+      if (waiting) waiting.last = e;
+      else pass(key, own ? OWN_GAP_MS : OTHERS_GAP_MS, e);
+    },
+    stop: () => {
+      stopped = true;
+      for (const o of open.values()) clearTimeout(o.timer);
+      open.clear();
+    },
+  };
+}
+
 /**
  * A change raised outside a web request (a background job, a transaction): sent through Postgres to every
  * instance's streams, so phones and desktops hear it at once. Never throws.
@@ -332,13 +373,14 @@ export async function realtimeRoutes(app: FastifyInstance, deps: Deps) {
     // Tell the client how soon to retry, and that it's connected (it refetches on "ready").
     write(`retry: 3000\nevent: ready\ndata: {}\n\n`);
     if (rt.stopping) return void res.end(); // connected while the server was going away
+    const grouped = groupChanges(user.id, (e) => write(sseFor(e)));
     const unsubscribe = rt.subscribe({
       userId: user.id,
       ...(req.device ? { deviceId: req.device.id } : {}),
       since: Date.now(),
       seesAll: user.role === "ADMIN",
       ...(sees ? { sees } : {}),
-      send: (e) => write(sseFor(e)),
+      send: grouped.send,
       end: () => {
         done();
         res.end();
@@ -348,6 +390,7 @@ export async function realtimeRoutes(app: FastifyInstance, deps: Deps) {
     const done = () => {
       clearInterval(beat);
       clearTimeout(expire);
+      grouped.stop();
       unsubscribe();
     };
     const expire = setTimeout(() => {
