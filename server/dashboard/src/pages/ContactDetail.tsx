@@ -88,7 +88,7 @@ export function ContactDetailPage() {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0 space-y-4">
           <LastCall items={timeline} />
-          <Timeline items={timeline} contactId={contact.id} />
+          <Timeline items={timeline} contactId={contact.id} research={detail.data.salesOs?.text} />
         </div>
         <div id="message-card" className="space-y-2">
           <NextCallBrief contactId={contact.id} />
@@ -471,7 +471,8 @@ function DncAction({ contact }: { contact: Contact }) {
 type TlFilter = "all" | "calls" | "notes" | "messages";
 const tlKind = (t: TimelineItem): Exclude<TlFilter, "all"> => (t.kind === "call" || t.type === "CALL" ? "calls" : t.type === "NOTE" ? "notes" : "messages");
 
-function Timeline({ items, contactId }: { items: TimelineItem[]; contactId: string }) {
+/** [research]: the Sales OS research shown in its own box on this page; the note holding the same text is one line here. */
+function Timeline({ items, contactId, research }: { items: TimelineItem[]; contactId: string; research?: string }) {
   const [filter, setFilter] = useState<TlFilter>("all");
   const count = (f: TlFilter) => (f === "all" ? items.length : items.filter((t) => tlKind(t) === f).length);
   const shown = filter === "all" ? items : items.filter((t) => tlKind(t) === filter);
@@ -501,7 +502,7 @@ function Timeline({ items, contactId }: { items: TimelineItem[]; contactId: stri
         <ol className="space-y-3">
           {shown.map((t) => (
             <li key={`${t.kind}-${t.id}`} className="border-l-2 pl-3">
-              {t.kind === "call" ? <CallEntry item={t} /> : <ActivityEntry item={t} contactId={contactId} />}
+              {t.kind === "call" ? <CallEntry item={t} /> : <ActivityEntry item={t} contactId={contactId} inBox={t.type === "NOTE" && !!research && t.note?.trim() === research.trim()} />}
             </li>
           ))}
         </ol>
@@ -558,7 +559,7 @@ function CallEntry({ item }: { item: Extract<TimelineItem, { kind: "call" }> }) 
   );
 }
 
-function ActivityEntry({ item, contactId }: { item: Extract<TimelineItem, { kind: "activity" }>; contactId: string }) {
+function ActivityEntry({ item, contactId, inBox }: { item: Extract<TimelineItem, { kind: "activity" }>; contactId: string; inBox: boolean }) {
   const me = useMe();
   const [changing, setChanging] = useState(false);
   // A rep changes their own outcomes; managers and admins any they can see (the server checks the same).
@@ -566,7 +567,7 @@ function ActivityEntry({ item, contactId }: { item: Extract<TimelineItem, { kind
   return (
     <div>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium">{typeLabel(item)}</span>
+        <span className="font-medium">{inBox ? "New lead from Sales OS" : typeLabel(item)}</span>
         {item.type === "WHATSAPP" && item.channel && <Badge variant={item.channel === "SMS" ? "blue" : "green"}>{item.channel === "SMS" ? "SMS" : "WhatsApp"}</Badge>}
         {item.outcome && item.outcomeLabel && <OutcomeChip label={item.outcomeLabel} color={item.outcomeColor} />}
         {item.outcome && !item.outcomeLabel && <Badge variant={item.outcome === "INTERESTED" ? "green" : item.outcome === "NOT_INTERESTED" ? "red" : item.outcome === "NO_ANSWER" ? "amber" : "blue"}>{OUTCOME_LABEL[item.outcome]}</Badge>}
@@ -593,7 +594,7 @@ function ActivityEntry({ item, contactId }: { item: Extract<TimelineItem, { kind
         )}
       </div>
       <Meta when={item.occurredAt} user={item.user} />
-      {item.note && <Clamped text={item.note} />}
+      {inBox ? <p className="mt-1 text-sm text-muted-foreground">See the Sales OS research box.</p> : item.note && <Clamped text={item.note} />}
       {item.followUpAt && <p className="mt-1 text-sm text-muted-foreground">Follow up: {formatWhen(item.followUpAt)}</p>}
       {item.call && <Summary text={item.call.summary} />}
       {changing && <ChangeOutcomeDialog contactId={contactId} activityId={item.id} currentOutcomeId={item.outcomeId ?? null} onClose={() => setChanging(false)} />}
