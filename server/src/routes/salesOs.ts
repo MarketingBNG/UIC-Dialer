@@ -133,7 +133,7 @@ export async function salesOsRoutes(app: FastifyInstance, deps: Deps) {
     const unknown = Object.keys(patch).filter((k) => !(k in SalesOsSettings.shape) || (SALES_OS_SERVER_KEYS as readonly string[]).includes(k));
     if (unknown.length) throw new HttpError(400, `Unknown setting: ${unknown.join(", ")}`);
     // apiKey / baseUrl: a string replaces it, null or "" removes it, absent keeps it.
-    for (const k of ["apiKey", "baseUrl"]) if (patch[k] === "") patch[k] = null;
+    for (const k of ["apiKey", "baseUrl", "webUrl"]) if (patch[k] === "") patch[k] = null;
     const r = SalesOsSettings.safeParse(applyPatch(await getSalesOsSettings(deps.db, { fresh: true }), patch));
     if (!r.success) throw new HttpError(400, r.error.issues[0]?.message ?? "Invalid setting");
     if (r.data.enabled && (!r.data.baseUrl || !r.data.apiKey)) throw new HttpError(400, "Add the Sales OS address and API key before switching it on");

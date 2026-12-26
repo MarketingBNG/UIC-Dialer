@@ -586,6 +586,8 @@ export interface SalesOsResearch {
   leadId: string | null;
   tier: string | null;
   text: string;
+  /** The lead's page in Sales OS (missing on older servers). */
+  url?: string | null;
 }
 export interface ContactDetail {
   contact: Contact;

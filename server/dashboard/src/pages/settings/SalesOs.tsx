@@ -29,6 +29,8 @@ interface SalesOsView {
   settings: {
     enabled: boolean;
     baseUrl: string | null;
+    /** The Sales OS site people open; "Open in Sales OS" links go there. */
+    webUrl: string | null;
     apiKey: { set: boolean; hint: string | null };
     importLeads: boolean;
     /** While importLeads is off: dialer user ids that still get their Sales OS leads. */
@@ -112,8 +114,11 @@ function Form({ view }: { view: SalesOsView }) {
   const qc = useQueryClient();
   const save = useSave();
   const urlId = useId();
+  const webId = useId();
   const keyId = useId();
   const [url, setUrl] = useState(s.baseUrl ?? "");
+  const [web, setWeb] = useState(s.webUrl ?? "");
+  useEffect(() => setWeb(s.webUrl ?? ""), [s.webUrl]);
   const [key, setKey] = useState("");
   const [every, setEvery] = useState(s.syncEveryMin);
   const [before, setBefore] = useState(s.leadAlertMinBefore);
@@ -209,6 +214,16 @@ function Form({ view }: { view: SalesOsView }) {
             </Button>
           </div>
           <Hint>Already set to USA India CFO's Sales OS. Change it only if Sales OS moves; clear it to go back to the built-in one.</Hint>
+        </div>
+        <div className="mt-3">
+          <Label htmlFor={webId}>Sales OS website</Label>
+          <div className="mt-1.5 flex gap-2">
+            <Input id={webId} value={web} placeholder="https://..." onChange={(e) => setWeb(e.target.value)} />
+            <Button variant="outline" disabled={save.isPending || web.trim() === (s.webUrl ?? "")} onClick={() => save.mutate({ webUrl: web.trim() || null })}>
+              Save
+            </Button>
+          </div>
+          <Hint>Where "Open in Sales OS" on a contact goes. Clear it to go back to the built-in one.</Hint>
         </div>
       </details>
 

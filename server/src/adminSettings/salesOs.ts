@@ -23,6 +23,8 @@ export const SalesOsSettings = z.object({
   // Master switch: off = no Sales OS calls at all.
   enabled: z.boolean(),
   baseUrl: BaseUrl.nullable(),
+  // Where people open Sales OS in the browser (not the service address): "Open in Sales OS" links go to <webUrl>/leads/<id>.
+  webUrl: BaseUrl.nullable(),
   // Manager-role Sales OS API key (secret: never returned or logged, see maskSalesOs). It also signs calls sent back.
   apiKey: z.string().trim().min(10).max(300).nullable(),
   // Each rep's open Sales OS leads become dialer contacts with a "New lead" task and the research as a note.
@@ -76,10 +78,13 @@ export type SalesOsSettings = z.infer<typeof SalesOsSettings>;
 
 /** USA India CFO's Sales OS service. Built in so an admin only pastes the API key; Settings > Advanced can override it. */
 export const DEFAULT_SALES_OS_URL = "https://xnbyl7gvxpocbz9aew9khga2.usaindiacfo.us";
+/** The Sales OS site people sign in to. */
+export const DEFAULT_SALES_OS_WEB_URL = "https://leads.usaindiacfo.us";
 
 export const defaultsSalesOs = (): SalesOsSettings => ({
   enabled: false,
   baseUrl: DEFAULT_SALES_OS_URL,
+  webUrl: DEFAULT_SALES_OS_WEB_URL,
   apiKey: null,
   importLeads: true,
   importOnlyFor: [],
@@ -104,7 +109,7 @@ export const defaultsSalesOs = (): SalesOsSettings => ({
 export const getSalesOsSettings = async (db: Tx, opts?: GetOpts): Promise<SalesOsSettings> => {
   const s = await loadGroup(db, "salesOs", SalesOsSettings.shape, defaultsSalesOs(), opts);
   // A cleared address falls back to the built-in one.
-  return s.baseUrl ? s : { ...s, baseUrl: DEFAULT_SALES_OS_URL };
+  return { ...s, baseUrl: s.baseUrl || DEFAULT_SALES_OS_URL, webUrl: s.webUrl || DEFAULT_SALES_OS_WEB_URL };
 };
 /** This user's Sales OS leads are added and shown: for everyone, or only for the people picked while it is off. */
 export const salesOsLeadsFor = (s: Pick<SalesOsSettings, "enabled" | "importLeads" | "importOnlyFor">, userId: string) =>

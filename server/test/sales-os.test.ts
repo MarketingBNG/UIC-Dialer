@@ -1181,6 +1181,15 @@ describe("Sales OS research on the desktop", () => {
     const mine = await t.sessionFor(email);
     const page = (await t.app.inject({ method: "GET", url: `/api/contacts/${contact.id}`, headers: mine })).json();
     expect(page.salesOs).toMatchObject({ leadId, tier: "B" });
+    // "Open in Sales OS": the lead's own page; the address follows the setting, and clearing it goes back to the built-in one.
+    const linkNow = async () => (await t.app.inject({ method: "GET", url: `/api/contacts/${contact.id}/sales-os`, headers: admin })).json().salesOs.url;
+    const setWeb = (webUrl: string | null) => t.app.inject({ method: "PUT", url: "/api/settings/salesos", headers: admin, payload: { webUrl } });
+    expect(await linkNow()).toBe(`https://leads.usaindiacfo.us/leads/${encodeURIComponent(leadId)}`);
+    expect((await setWeb("https://sales.example.com/")).statusCode).toBe(200);
+    expect(await linkNow()).toBe(`https://sales.example.com/leads/${encodeURIComponent(leadId)}`);
+    expect((await setWeb("javascript:alert(1)")).statusCode).toBe(400);
+    expect((await setWeb(null)).statusCode).toBe(200);
+    expect(await linkNow()).toBe(`https://leads.usaindiacfo.us/leads/${encodeURIComponent(leadId)}`);
     expect(page.salesOs.text).toContain("Say: Hello Texas.");
     const one = (await t.app.inject({ method: "GET", url: `/api/contacts/${contact.id}/sales-os`, headers: mine })).json();
     expect(one.salesOs.text).toBe(page.salesOs.text);

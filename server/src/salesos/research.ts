@@ -1,9 +1,12 @@
 import type { Db } from "../db.js";
+import { getSalesOsSettings } from "../adminSettings/salesOs.js";
 import { SALES_OS_SOURCE } from "./sync.js";
 
 export interface SalesOsResearch {
   leadId: string | null;
   tier: string | null;
+  /** The lead's own page in Sales OS. */
+  url: string | null;
   /** The research note filed with the lead (tier, company, contact, why, opener, points, questions). */
   text: string;
 }
@@ -25,6 +28,7 @@ export async function salesOsResearch(db: Db, contactIds: string[]): Promise<Map
     where: { clientId: { in: events.map((e) => `lead-note:${e.id}`) } },
     select: { clientId: true, note: true },
   });
+  const { webUrl } = await getSalesOsSettings(db);
   const noteBy = new Map(notes.map((n) => [n.clientId, n.note?.trim() ?? ""]));
   for (const e of events) {
     if (!e.contactId || out.has(e.contactId)) continue;
@@ -32,7 +36,7 @@ export async function salesOsResearch(db: Db, contactIds: string[]): Promise<Map
     if (!text) continue;
     const p = (e.payload ?? {}) as { salesOs?: { tier?: unknown } };
     const tier = typeof p.salesOs?.tier === "string" ? p.salesOs.tier : null;
-    out.set(e.contactId, { leadId: e.externalId, tier, text });
+    out.set(e.contactId, { leadId: e.externalId, tier, text, url: e.externalId ? `${webUrl}/leads/${encodeURIComponent(e.externalId)}` : null });
   }
   return out;
 }

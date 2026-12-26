@@ -92,7 +92,7 @@ export function ContactDetailPage() {
         </div>
         <div id="message-card" className="space-y-2">
           <NextCallBrief contactId={contact.id} />
-          {detail.data?.salesOs?.text && <SalesOsResearchPanel research={detail.data.salesOs} />}
+          {detail.data?.salesOs?.text && <SalesOsResearchPanel key={`research-${contact.id}`} foldable research={detail.data.salesOs} />}
           <LeadCard key={JSON.stringify([contact.leadStatus, contact.tags])} contact={contact} />
           <HandledCard key={contact.id} contactId={contact.id} ownerId={contact.owner?.id ?? null} />
           <MessageCard contact={contact} />
