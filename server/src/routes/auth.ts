@@ -112,7 +112,12 @@ export async function authRoutes(app: FastifyInstance, deps: Deps) {
   app.get("/auth/google", strict, async (req, reply) => {
     if (!deps.oidc) throw new HttpError(503, "Dashboard sign-in is not configured");
     const { desktop } = DesktopStart.parse(req.query);
-    const { url, verifier, state, nonce } = await deps.oidc.start();
+    const started = await deps.oidc.start().catch((err: unknown) => {
+      req.log.error({ err }, "google could not be reached for sign-in");
+      return null;
+    });
+    if (!started) return reply.redirect("/?error=failed");
+    const { url, verifier, state, nonce } = started;
     const sealed = await deps.tokens.seal({ typ: "oidc", verifier, state, nonce, ...(desktop ? { desktop } : {}) }, 600);
     reply.setCookie(OIDC_COOKIE, sealed, { ...cookieOpts, maxAge: 600 });
     return reply.redirect(url);

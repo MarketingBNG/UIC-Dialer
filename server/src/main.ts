@@ -35,7 +35,7 @@ const storage = new LocalStorage(config.STORAGE_DIR);
 await storage.init();
 
 const oidc = config.GOOGLE_WEB_CLIENT_SECRET
-  ? await DashboardOidc.create(config.GOOGLE_WEB_CLIENT_ID, config.GOOGLE_WEB_CLIENT_SECRET, config.PUBLIC_URL)
+  ? DashboardOidc.create(config.GOOGLE_WEB_CLIENT_ID, config.GOOGLE_WEB_CLIENT_SECRET, config.PUBLIC_URL)
   : undefined;
 
 const zoho = config.ZOHO_REFRESH_TOKEN
@@ -112,6 +112,8 @@ const app = await buildApp(
 
 if (!oidc) app.log.warn("GOOGLE_WEB_CLIENT_SECRET not set: dashboard sign-in disabled");
 logWarn = (m) => app.log.warn(m);
+// Ready before the first sign-in; if Google can't be reached now, that sign-in tries again.
+oidc?.ready().catch((err: unknown) => app.log.warn({ err }, "google sign-in settings not read yet"));
 
 // One-time: the AI on/off switches still only in env become stored settings (stored values are never changed).
 await seedAiSettings(db, config).then(
