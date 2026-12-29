@@ -10,6 +10,7 @@ import { briefContext } from "../ai/brief.js";
 import { requireWorker } from "../auth/guards.js";
 import { HttpError, type Deps } from "../context.js";
 import { callKeyterms } from "../calls/keyterms.js";
+import { contactPerson, loadFixer, tidyTranscript } from "../calls/tidy.js";
 import { CompressQuery, storeCompressedAudio } from "../calls/compress.js";
 import { holdBacklogTranscribeJobs, skipJunkTranscribeJobs } from "../calls/junk.js";
 import { ALLOWED_AUDIO_MIME } from "../storage/local.js";
@@ -189,6 +190,22 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
             })
           ).map((r) => r.callId),
     );
+    // Summaries and coaching: who the customer is, so a misheard name isn't taken for another person or the rep's mistake.
+    const reading = new Set(jobs.filter((j) => j.kind === "summarize" || j.kind === "score").map((j) => j.callId));
+    const customers = new Map<string, { name: string | null; company: string | null }>();
+    if (reading.size > 0) {
+      const mine = calls.filter((c) => reading.has(c.id));
+      const contacts = await deps.db.contact.findMany({
+        where: { phoneE164: { in: mine.flatMap((c) => (c.phoneE164 ? [c.phoneE164] : [])) } },
+        select: { phoneE164: true, name: true, company: true },
+      });
+      const byPhone = new Map(contacts.map((c) => [c.phoneE164, c]));
+      for (const c of mine) {
+        const k = c.phoneE164 ? byPhone.get(c.phoneE164) : undefined;
+        const saved = k?.name ?? c.contactName;
+        customers.set(c.id, { name: contactPerson(saved) ?? saved, company: k?.company ?? null });
+      }
+    }
     // Score jobs: the script of the call list the call was made from (call -> activity -> list item -> list).
     const scoring = jobs.filter((j) => j.kind === "score").map((j) => j.callId);
     const scripts = new Map<string, { id: string; name: string; sections: unknown }>();
@@ -239,7 +256,7 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
         ...aiOpts(j.kind),
         // Summaries: the staff member on the call, so Claude can tell Agent from Customer.
         ...(j.kind === "summarize" || j.kind === "score"
-          ? { agentName: byId.get(j.callId)?.user.name ?? byId.get(j.callId)?.user.email ?? null }
+          ? { agentName: byId.get(j.callId)?.user.name ?? byId.get(j.callId)?.user.email ?? null, customer: customers.get(j.callId) ?? null }
           : {}),
         ...(j.kind === "score"
           ? (() => {
@@ -274,14 +291,21 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
     return reply.send(deps.storage.read(call.filePath));
   });
 
+  /**
+   * As stored by default: a translate job writes these rows back, so they must be the originals.
+   * ?tidy=1 (summaries, coaching): joined rows and corrected names, as people see them.
+   */
   app.get<{ Params: { callId: string } }>("/internal/transcripts/:callId", auth, async (req) => {
     const callId = z.uuid().parse(req.params.callId);
     const t = await deps.db.transcript.findUnique({
       where: { callId },
-      select: { callId: true, text: true, language: true, segments: true, textEn: true },
+      select: { callId: true, text: true, language: true, segments: true, textEn: true, call: { select: { contactName: true, phoneE164: true, user: { select: { name: true } } } } },
     });
     if (!t) throw new HttpError(404, "No transcript");
-    return t;
+    const { call, ...stored } = t;
+    if (z.object({ tidy: z.string().optional() }).parse(req.query).tidy !== "1") return stored;
+    const contact = call.phoneE164 ? await deps.db.contact.findUnique({ where: { phoneE164: call.phoneE164 }, select: { name: true } }) : null;
+    return tidyTranscript(stored, (await loadFixer(deps.db))({ agent: call.user.name, customer: contact?.name ?? call.contactName }));
   });
 
   app.post<{ Params: { jobId: string } }>("/internal/jobs/:jobId/heartbeat", auth, async (req, reply) => {

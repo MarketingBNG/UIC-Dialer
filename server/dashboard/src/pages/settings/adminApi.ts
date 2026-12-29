@@ -25,6 +25,10 @@ export interface AiGroup {
   transcribeWords: string[];
   /** Also send the names of the people on the call and of the staff. */
   transcribeNames: boolean;
+  /** Transcripts are tidied when shown: cut sentences joined, our names spelled right. */
+  tidyTranscripts: boolean;
+  /** Shorter calls get no coaching score; 0 = score every call. */
+  scoreMinSeconds: number;
   skipShortSeconds: number;
   skipNotConnected: boolean;
   tagJunkTranscripts: boolean;

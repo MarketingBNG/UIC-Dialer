@@ -5,7 +5,7 @@ import structlog
 
 from .pii import mask_text
 from .score import ScoreError, score_batch, score_call
-from .translator import Translator
+from .translator import Translator, reading
 
 log = structlog.get_logger()
 
@@ -41,7 +41,7 @@ class Scorer(Translator):
         job_id = job["jobId"]
         self._hold(job_id)
         try:
-            transcript = self.api.get_transcript(job["callId"])
+            transcript = reading(self.api, job)
             model = self.model_for(job)
             out, usage = score_call(self.client, transcript, job.get("agentName"), job.get("script"), model)
             self.api.post_score(job_id, score_payload(out, usage, model, False, job.get("scriptId"),
@@ -59,7 +59,7 @@ class Scorer(Translator):
         model = self.batch_model(jobs)
         for job in jobs:
             try:
-                calls[job["jobId"]] = (self.api.get_transcript(job["callId"]), job.get("agentName"), job.get("script"))
+                calls[job["jobId"]] = (reading(self.api, job), job.get("agentName"), job.get("script"))
             except Exception as e:  # noqa: BLE001
                 log.exception("could not fetch transcript", job_id=job["jobId"])
                 self._fail(job["jobId"], e)

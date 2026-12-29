@@ -5,7 +5,7 @@ import structlog
 
 from .pii import mask_text
 from .summarize import SummaryError, summarize_batch, summarize_call
-from .translator import Translator
+from .translator import Translator, reading
 
 log = structlog.get_logger()
 
@@ -33,7 +33,7 @@ class Summarizer(Translator):
         job_id = job["jobId"]
         self._hold(job_id)
         try:
-            transcript = self.api.get_transcript(job["callId"])
+            transcript = reading(self.api, job)
             model = self.model_for(job)
             out, usage = summarize_call(self.client, transcript, job.get("agentName"), model)
             self.api.post_summary(job_id, summary_payload(out, usage, model, False, bool(job.get("maskPii"))))
@@ -50,7 +50,7 @@ class Summarizer(Translator):
         model = self.batch_model(jobs)
         for job in jobs:
             try:
-                calls[job["jobId"]] = (self.api.get_transcript(job["callId"]), job.get("agentName"))
+                calls[job["jobId"]] = (reading(self.api, job), job.get("agentName"))
             except Exception as e:  # noqa: BLE001
                 log.exception("could not fetch transcript", job_id=job["jobId"])
                 self._fail(job["jobId"], e)

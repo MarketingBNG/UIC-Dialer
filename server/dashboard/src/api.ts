@@ -99,6 +99,8 @@ export interface CallDetail extends Omit<CallItem, "transcript" | "score"> {
     /** Provider segments; after translation each object also carries `en`. */
     segments: unknown;
     textEn?: string | null;
+    /** The call was in English: both versions say the same, so one is enough. */
+    sameInEnglish?: boolean;
     translationModel?: string | null;
     translationPending?: boolean;
     /** AI summary (Milestone 5); absent on older servers, null until summarized. */
@@ -115,6 +117,8 @@ export interface CallAi {
   onDemand: boolean;
   summaries: boolean;
   scoring: boolean;
+  /** Set when the call is too short for a coaching score: the shortest length (seconds) that gets one. */
+  scoreTooShort?: number | null;
   /** The call is still being transcribed (a clicked summary / score follows). */
   transcribing: boolean;
   summaryWorking: boolean;

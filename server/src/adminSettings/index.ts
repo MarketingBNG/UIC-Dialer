@@ -15,8 +15,12 @@ export type SettingsGroup = "ai" | "alerts" | "crm" | "calling" | "security" | "
 export const settingsCache = { ttlMs: process.env["VITEST"] ? 0 : 30_000 };
 const cache = new Map<SettingsGroup, { value: unknown; at: number }>();
 
+/** Goes up on every save, so values other files keep from the settings are read again at once. */
+export const settingsVersion = { n: 0 };
+
 /** Drops cached values (one group, or all). Called after every save in this process. */
 export function invalidateSettings(group?: SettingsGroup): void {
+  settingsVersion.n++;
   if (group) cache.delete(group);
   else cache.clear();
 }

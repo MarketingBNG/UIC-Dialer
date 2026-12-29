@@ -20,6 +20,7 @@ MAX_ITEMS, MAX_TAGS = 20, 8
 PROMPT = """You summarise phone calls between staff of USA India CFO (an Indian accounting / CFO services firm)
 and the people they call (clients, prospects, vendors). The transcript is below, one line per utterance,
 "speaker: text" when speakers are known. The staff member on this call is: {agent}.
+{customer}
 
 Return:
 - summary: 2-5 plain sentences: who called whom, why, what was agreed.
@@ -64,6 +65,17 @@ class SummaryError(Exception):
     usage: dict | None = None
 
 
+def customer_text(customer: dict | None) -> str:
+    """Who the customer is (job["customer"], from the contact), so a misheard name is not taken for someone else."""
+    name = " ".join(str((customer or {}).get("name") or "").split())
+    company = " ".join(str((customer or {}).get("company") or "").split())
+    if not name and not company:
+        return "The customer's name is not known. Names in the transcript may be misheard."
+    who = f"{name} (company: {company})" if name and company else name or f"someone at {company}"
+    return (f"The customer is saved in our contacts as: {who}. The transcript may have misheard names: when a name in it "
+            "sounds like this one or like the staff member's, it is that person; write it as given here.")
+
+
 def transcript_lines(transcript: dict) -> tuple[list[str], list[str]]:
     """("speaker: text" lines, distinct speaker names in order). English where a translation exists."""
     segs = transcript.get("segments") or []
@@ -82,14 +94,15 @@ def transcript_lines(transcript: dict) -> tuple[list[str], list[str]]:
     return lines, speakers
 
 
-def request_params(model: str, lines: list[str], agent: str | None) -> dict:
+def request_params(model: str, lines: list[str], agent: str | None, customer: dict | None = None) -> dict:
     body = "\n".join(lines)
     if len(body) > MAX_CHARS:
         body = body[:MAX_CHARS] + "\n[transcript cut here: too long]"
     params = {
         "model": model,
         "max_tokens": 4000,
-        "messages": [{"role": "user", "content": PROMPT.format(agent=agent or "not known") + body}],
+        "messages": [{"role": "user", "content": PROMPT.format(agent=agent or "not known",
+                                                                      customer=customer_text(customer)) + body}],
         "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
     }
     if model.startswith("claude-sonnet"):
@@ -151,7 +164,7 @@ def summarize_call(client, transcript: dict, agent: str | None = None, model: st
         raise e
     tried, err = [], None
     for _ in range(2):
-        msg = client.messages.create(**request_params(model, lines, agent))
+        msg = client.messages.create(**request_params(model, lines, agent, transcript.get("customer")))
         tried.append(_usage(msg, model))
         try:
             out = parse_reply(msg, speakers)
@@ -182,7 +195,8 @@ def summarize_batch(client, calls: dict[str, tuple[dict, str | None]], model: st
     if not todo:
         return results
     bid = open_batch(client, lambda: [
-        {"custom_id": cid, "params": request_params(model, lines, agent)} for cid, (lines, _, agent) in todo.items()
+        {"custom_id": cid, "params": request_params(model, lines, agent, calls[cid][0].get("customer"))}
+        for cid, (lines, _, agent) in todo.items()
     ], batch_id, on_submit, guard, allowed)
     wait_batch(client, bid, poll_s)
     for r in batch_results(client, bid, poll_s):

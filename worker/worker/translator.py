@@ -48,6 +48,11 @@ def translation_payload(segments: list[dict], usage: dict, default_model: str, b
     }
 
 
+def reading(api, job: dict) -> dict:
+    """The transcript a summary or score reads: tidied, with who the customer is."""
+    return {**api.get_transcript(job["callId"], tidy=True), "customer": job.get("customer")}
+
+
 class Translator:
     """Claims `KIND` jobs; subclasses (the summarizer) override the work methods and the model."""
 

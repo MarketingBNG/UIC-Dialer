@@ -100,8 +100,10 @@ class Api:
     # ---- Translation ----
 
     @_network_retry
-    def get_transcript(self, call_id: str) -> dict:
-        res = self.http.get(f"/internal/transcripts/{call_id}")
+    def get_transcript(self, call_id: str, tidy: bool = False) -> dict:
+        """The stored transcript. `tidy`: rows joined and names corrected, for reading only (a translation is
+        written back row by row, so it needs the stored rows)."""
+        res = self.http.get(f"/internal/transcripts/{call_id}", params={"tidy": "1"} if tidy else None)
         res.raise_for_status()
         return res.json()
 

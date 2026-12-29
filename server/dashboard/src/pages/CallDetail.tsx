@@ -105,6 +105,8 @@ export function CallDetailPage() {
   const segments = useMemo(() => parseSegments(call.data?.transcript?.segments), [call.data]);
   const hasAudio = !!call.data?.filePath;
   const hasEnglish = !!call.data?.transcript?.textEn;
+  // A call in English: both versions say the same, so no English / Original switch.
+  const twoLanguages = hasEnglish && !call.data?.transcript?.sameInEnglish;
   const english = hasEnglish && (langChoice ?? "en") === "en";
   const segText = (s: { text: string; en: string | null }) => (english ? s.en ?? s.text : s.text);
   // Agent / Customer label per speaker name, from the AI summary.
@@ -296,7 +298,7 @@ export function CallDetailPage() {
               Transcript <TalkTag tag={c.transcript?.tag} />
             </h2>
             <div className="flex flex-wrap items-center gap-2">
-              {hasEnglish && (
+              {twoLanguages && (
                 <ToggleGroup type="single" className="gap-1" aria-label="Transcript language" value={english ? "en" : "orig"} onValueChange={(v) => v && setLangChoice(v as "en" | "orig")}>
                   <ToggleGroupItem value="en" className="min-h-11 rounded-full px-3 text-xs sm:min-h-9">English</ToggleGroupItem>
                   <ToggleGroupItem value="orig" className="min-h-11 rounded-full px-3 text-xs sm:min-h-9">Original</ToggleGroupItem>
@@ -350,7 +352,19 @@ export function CallDetailPage() {
         <div className="space-y-4 lg:order-2">
         {c.transcript?.summary ? <SummaryCard t={c.transcript} /> : <AiAsk c={c} kind="summary" />}
 
-        {!c.score && c.ai?.scoring ? <AiAsk c={c} kind="score" /> : <ScoreCard score={c.score ?? null} pending={!!c.scorePending} />}
+        {c.ai?.scoreTooShort != null ? (
+          c.transcript && !c.transcript.tag && (
+            <Card role="region" aria-label="Coaching" className="p-4 text-sm text-muted-foreground">
+              <p>
+                <span className="font-semibold text-foreground">Coaching</span> · Too short to score. Calls under {c.ai.scoreTooShort} seconds don't get a score.
+              </p>
+            </Card>
+          )
+        ) : !c.score && c.ai?.scoring ? (
+          <AiAsk c={c} kind="score" />
+        ) : (
+          <ScoreCard score={c.score ?? null} pending={!!c.scorePending} moodShown={!!c.transcript?.summary && !!c.transcript.sentiment} />
+        )}
 
         {/* Rarely needed facts stay folded away. */}
         <Card role="region" aria-label="Call details" className="p-0">
@@ -525,7 +539,7 @@ const SENTIMENT_VARIANT: Record<string, "green" | "gray" | "red" | "amber"> = {
 };
 
 /** AI score of the call: overall /100, script adherence, sentiment, objections, next step, strengths, improvements. */
-function ScoreCard({ score, pending }: { score: ScoreDto | null; pending: boolean }) {
+function ScoreCard({ score, pending, moodShown }: { score: ScoreDto | null; pending: boolean; moodShown: boolean }) {
   const features = useQuery({ queryKey: ["features"], queryFn: () => api<Features>("/api/features"), staleTime: 5 * 60_000 });
   if (!score) {
     if (pending) return null; // "Scoring" is shown by ProcessingStatus
@@ -543,7 +557,8 @@ function ScoreCard({ score, pending }: { score: ScoreDto | null; pending: boolea
         <h2 id="score-h" className="font-semibold">
           Coaching: what went well / do better next time
         </h2>
-        <Badge variant={SENTIMENT_VARIANT[score.sentiment] ?? "gray"} className="capitalize">Customer: {score.sentiment}</Badge>
+        {/* Once per page: the summary above says it. */}
+        {!moodShown && <Badge variant={SENTIMENT_VARIANT[score.sentiment] ?? "gray"}>Customer: {score.sentiment}</Badge>}
       </div>
       <div className="mt-2 flex flex-wrap items-end gap-6">
         <div>
@@ -584,7 +599,7 @@ function ScoreCard({ score, pending }: { score: ScoreDto | null; pending: boolea
           <p className="mt-1 text-sm">{score.nextStep}</p>
         </div>
       )}
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+      <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
         {score.improvements.length > 0 && (
           <div>
             <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Do better next time</h3>
@@ -607,7 +622,7 @@ function ScoreCard({ score, pending }: { score: ScoreDto | null; pending: boolea
         )}
       </div>
       <p className="mt-3 text-xs text-muted-foreground">
-        {score.model} · {formatWhen(score.createdAt)}
+        Scored by AI from the transcript on {formatWhen(score.createdAt)}. Use it for coaching, not as a verdict.
       </p>
     </Card>
   );

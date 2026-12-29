@@ -47,6 +47,8 @@ data class CallDetailState(
     val aiNoteScore: Boolean = false,
 ) {
     val hasEnglish: Boolean get() = !call?.transcript?.textEn.isNullOrBlank()
+    /** English / Original is offered only when they differ. */
+    val twoLanguages: Boolean get() = hasEnglish && call?.transcript?.sameInEnglish != true
     val translationPending: Boolean get() = call?.translationPending == true || call?.transcript?.translationPending == true
     val language: TranscriptLanguage
         get() = if (!hasEnglish) TranscriptLanguage.ORIGINAL else chosenLanguage ?: TranscriptLanguage.ENGLISH

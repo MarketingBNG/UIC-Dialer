@@ -125,7 +125,8 @@ class FakeApi:
         taken, self.jobs = self.jobs[:limit], self.jobs[limit:]
         return taken
 
-    def get_transcript(self, call_id):
+    def get_transcript(self, call_id, tidy=False):
+        assert tidy  # summaries and scores read the tidied text
         return TRANSCRIPT
 
     def post_score(self, job_id, payload):
@@ -141,12 +142,23 @@ class FakeApi:
 def test_scorer_claims_score_jobs_and_posts_live_results():
     settings = Settings.from_env(ENV)
     api = FakeApi([{"jobId": "j1", "callId": "c1", "priority": 10, "agentName": "Ravi", "script": SCRIPT,
+                    "customer": {"name": "Naveen Varma", "company": "Cyspace"},
                     "scriptId": "s-1"}])
     s = Scorer(api, client(reply(GOOD)), settings)
     assert s.tick() == 1
     assert api.claims[0] == ("score",)
     assert api.scores["j1"]["overall"] == 78 and api.scores["j1"]["scriptId"] == "s-1"
-    assert "Introduce yourself" in s.client.messages.calls[0]["messages"][0]["content"]
+    prompt = s.client.messages.calls[0]["messages"][0]["content"]
+    assert "Introduce yourself" in prompt and "Naveen Varma (company: Cyspace)" in prompt
+    assert "never blame the staff member for a wrong or changing name" in prompt
+
+
+def test_score_batch_names_the_customer():
+    t = {**TRANSCRIPT, "customer": {"name": "Naveen {Varma}", "company": None}}
+    b = FakeBatches()
+    score_batch(client(batches=b), {"j1": (t, "Ravi", None), "j2": (TRANSCRIPT, None, None)}, poll_s=0)
+    sent = [r["params"]["messages"][0]["content"] for r in b.created[0]]
+    assert "saved in our contacts as: Naveen {Varma}." in sent[0] and "name is not known" in sent[1]
 
 
 def test_scorer_failure_reports_usage():

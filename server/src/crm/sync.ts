@@ -9,6 +9,7 @@ import type { Config } from "../config.js";
 import type { Db } from "../db.js";
 import { numberKey } from "../privacy/clientNumbers.js";
 import { toE164 } from "../phone.js";
+import { loadFixer, tidyTranscript } from "../calls/tidy.js";
 import { type AlertSender, resolveAlert, sendAlert } from "../alerts/cliq.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { getLeadSettings } from "../leads/tags.js";
@@ -870,7 +871,7 @@ export class CrmSync {
     // Voicemail / no talk / operator message: the Call is logged, but there is nothing worth a Note.
     if (t && !t.tag && !(fieldsOnly && crmNoteId)) {
       const date = istKey(call.startedAt); // India day: a 2 am call is not "yesterday"
-      const note = { Note_Title: `Call transcript – ${date}`, Note_Content: noteContent(t, link) };
+      const note = { Note_Title: `Call transcript – ${date}`, Note_Content: noteContent(tidyTranscript(t, (await loadFixer(this.db))({ agent: call.user.name, customer: call.contactName })), link) };
       crmNoteId = await this.upsert(w, "Notes", crmNoteId, { ...note, Parent_Id: { module: { api_name: module }, id: record.id } });
     }
     await this.db.call.update({ where: { id: call.id }, data: { ...done, crmStatus: "SYNCED", crmNoteId } });

@@ -151,14 +151,21 @@ fun CallDetailScreen(id: String, onBack: () -> Unit) {
                     } else call.transcript?.let { t -> item(key = "summary") { SummaryCard(t, t.summaryPending) } }
                     if (canAskAi(call, score = true)) item(key = "score") {
                         AiAskCard(call, score = true, asking = state.asking == true, note = state.aiNote.takeIf { state.aiNoteScore }) { vm.askAi(score = true) }
-                    } else if (call.score != null || call.scorePending) item(key = "score") { ScoreCard(call.score, call.scorePending) }
+                    } else if (call.score != null || call.scorePending) item(key = "score") {
+                        // The customer's mood once: the summary card has it.
+                        ScoreCard(call.score, call.scorePending, showMood = call.transcript?.let { it.summary.isNullOrBlank() || it.sentiment == null } ?: true)
+                    } else tooShortToScore(call)?.let { why ->
+                        item(key = "score") {
+                            Text(why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp))
+                        }
+                    }
                     item(key = "th") {
                         Row(Modifier.fillMaxWidth().padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("Transcript", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                             if (transcript != null) TextButton(onClick = { copyText(context, transcript) }) { Text("Copy") }
                         }
                     }
-                    if (state.hasEnglish) item(key = "lang") { LanguageToggle(state.language, vm::selectLanguage) }
+                    if (state.twoLanguages) item(key = "lang") { LanguageToggle(state.language, vm::selectLanguage) }
                     if (state.translationPending && !state.hasEnglish && call.transcript != null) item(key = "pending") {
                         Text("English translation in progress", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))

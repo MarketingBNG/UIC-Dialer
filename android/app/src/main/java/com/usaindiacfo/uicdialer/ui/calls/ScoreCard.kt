@@ -19,7 +19,7 @@ import com.usaindiacfo.uicdialer.ui.theme.UicColors
 
 /** "AI score" card: overall /100, script adherence, sentiment, objections, next step, strengths, improvements. */
 @Composable
-internal fun ScoreCard(score: CallScore?, pending: Boolean) {
+internal fun ScoreCard(score: CallScore?, pending: Boolean, showMood: Boolean = true) {
     if (score == null) {
         if (pending) Text("Scoring…", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp))
@@ -29,7 +29,7 @@ internal fun ScoreCard(score: CallScore?, pending: Boolean) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("AI score", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Text("Customer: ${score.sentiment}", style = MaterialTheme.typography.labelMedium)
+                if (showMood) Text("Customer: ${score.sentiment}", style = MaterialTheme.typography.labelMedium)
             }
             Row(verticalAlignment = Alignment.Bottom) {
                 Text("${score.overall}", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.SemiBold, color = scoreColor(score.overall))

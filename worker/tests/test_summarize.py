@@ -132,7 +132,8 @@ class FakeApi:
         taken, self.jobs = self.jobs[:limit], self.jobs[limit:]
         return taken
 
-    def get_transcript(self, call_id):
+    def get_transcript(self, call_id, tidy=False):
+        assert tidy  # summaries and scores read the tidied text
         return TRANSCRIPT
 
     def post_summary(self, job_id, payload):
@@ -147,12 +148,14 @@ class FakeApi:
 
 def test_summarizer_claims_summarize_jobs_and_posts_live_results():
     settings = Settings.from_env({**ENV, "SUMMARY_MODEL": "claude-sonnet-5-5"})
-    api = FakeApi([{"jobId": "j1", "callId": "c1", "priority": 10, "agentName": "Ravi"}])
+    api = FakeApi([{"jobId": "j1", "callId": "c1", "priority": 10, "agentName": "Ravi",
+                    "customer": {"name": "Naveen Varma", "company": None}}])
     s = Summarizer(api, client(reply(GOOD)), settings)
     assert s.tick() == 1
     assert api.claims[0] == ("summarize",)
     assert api.summaries["j1"]["sentiment"] == "positive"
-    assert "Ravi" in s.client.messages.calls[0]["messages"][0]["content"]
+    prompt = s.client.messages.calls[0]["messages"][0]["content"]
+    assert "Ravi" in prompt and "saved in our contacts as: Naveen Varma." in prompt
 
 
 def test_summarizer_failure_reports_usage():

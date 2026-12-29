@@ -260,6 +260,8 @@ data class Transcript(
     val provider: String,
     val segments: JsonElement? = null,
     val textEn: String? = null,
+    /** The call was in English: both versions say the same, so one is enough. */
+    val sameInEnglish: Boolean = false,
     val translationModel: String? = null,
     val translationPending: Boolean = false,
     /** AI summary (server Milestone 5); null until summarized or on older servers. */
@@ -319,6 +321,8 @@ data class CallDetail(
     val onDemand: Boolean = false,
     val summaries: Boolean = false,
     val scoring: Boolean = false,
+    /** Set when the call is too short for a score: the shortest length (seconds) that gets one. */
+    val scoreTooShort: Int? = null,
     /** Still being transcribed: a clicked summary / score follows. */
     val transcribing: Boolean = false,
     val summaryWorking: Boolean = false,

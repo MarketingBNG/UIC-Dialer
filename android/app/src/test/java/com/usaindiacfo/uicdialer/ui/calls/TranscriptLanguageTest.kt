@@ -1,5 +1,6 @@
 package com.usaindiacfo.uicdialer.ui.calls
 
+import com.usaindiacfo.uicdialer.data.api.CallAi
 import com.usaindiacfo.uicdialer.data.api.CallDetail
 import com.usaindiacfo.uicdialer.data.api.CallSource
 import com.usaindiacfo.uicdialer.data.api.CallStatus
@@ -27,6 +28,21 @@ class TranscriptLanguageTest {
         val s = CallDetailState(loading = false, call = call(translated))
         assertEquals(TranscriptLanguage.ENGLISH, s.language)
         assertEquals("hello", s.transcriptText)
+    }
+
+    @Test fun oneTextWhenTheCallWasInEnglish() {
+        assertTrue(CallDetailState(call = call(translated)).twoLanguages)
+        assertFalse(CallDetailState(call = call(translated.copy(sameInEnglish = true))).twoLanguages)
+        assertFalse(CallDetailState(call = call(Transcript("namaste", "hi", "fireflies"))).twoLanguages)
+    }
+
+    @Test fun shortCallSaysWhyThereIsNoScore() {
+        val short = call(translated).copy(ai = CallAi(scoreTooShort = 45))
+        assertEquals("Too short to score. Calls under 45 seconds don't get a score.", tooShortToScore(short))
+        assertFalse(canAskAi(short, score = true))
+        assertNull(tooShortToScore(call(translated).copy(ai = CallAi(scoring = true))))
+        assertNull(tooShortToScore(short.copy(transcript = null)))
+        assertNull(tooShortToScore(short.copy(transcript = translated.copy(tag = "VOICEMAIL"))))
     }
 
     @Test fun originalWhenChosen() {

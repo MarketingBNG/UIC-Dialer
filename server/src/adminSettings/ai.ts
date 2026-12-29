@@ -25,6 +25,9 @@ export const DEFAULT_MODELS: AiModels = {
   brief: "claude-sonnet-5-5",
 };
 
+/** Below this a call is mostly greetings and "not interested" (src/calls/scoreGate.ts). */
+export const DEFAULT_SCORE_MIN_SECONDS = 45;
+
 /** Admin AI switches, stored in settings.ai (JSON). Older rows hold only { coaching, briefs } and still parse. */
 export const AiSettings = z.object({
   // AI summary, action items and sentiment after every call. Coaching and plans run only after a summary.
@@ -52,6 +55,10 @@ export const AiSettings = z.object({
     .max(MAX_WORDS, `At most ${MAX_WORDS} words and names`),
   // Also send the names of the people on the call (staff member, customer, company) and the staff's first names.
   transcribeNames: z.boolean(),
+  // Transcripts are tidied when shown (src/calls/tidy.ts): cut sentences joined, our names spelled right.
+  tidyTranscripts: z.boolean(),
+  // Calls shorter than this get no coaching score (src/calls/scoreGate.ts); 0 = score every call.
+  scoreMinSeconds: z.number({ message: "Shortest call to score must be a number of seconds" }).int().min(0, "Shortest call to score: 0 to 600 seconds").max(600, "Shortest call to score: 0 to 600 seconds"),
   // Transcription gate (src/calls/junk.ts). Recordings shorter than this (with a small file) are not transcribed; 0 = off.
   skipShortSeconds: z.number({ message: "Skip threshold must be a number of seconds" }).int().min(0, "Skip threshold: 0 to 60 seconds").max(60, "Skip threshold: 0 to 60 seconds"),
   // Missed / rejected / blocked / voicemail call-log entries are not transcribed.
@@ -76,6 +83,8 @@ export const defaultsAi = (env: AiEnv): AiSettings => ({
   transcribeLanguage: null,
   transcribeWords: [...DEFAULT_WORDS],
   transcribeNames: true,
+  tidyTranscripts: true,
+  scoreMinSeconds: DEFAULT_SCORE_MIN_SECONDS,
   ...DEFAULT_GATE,
 });
 

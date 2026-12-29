@@ -8,7 +8,7 @@ the model is SCORE_MODEL (default: the summary model). `score_batch` uses the Me
 import json
 import time
 
-from .summarize import MAX_CHARS, SENTIMENTS, transcript_lines
+from .summarize import MAX_CHARS, SENTIMENTS, customer_text, transcript_lines
 from .translate import SONNET
 from .batches import batch_results, open_batch, wait_batch
 
@@ -17,6 +17,7 @@ MAX_OBJECTIONS, MAX_POINTS = 10, 5
 PROMPT = """You coach sales and service staff of USA India CFO (an Indian accounting / CFO services firm). Below is one
 phone call between a staff member and a customer or prospect, one line per utterance ("speaker: text" when speakers
 are known). The staff member on this call is: {agent}.
+{customer}
 
 {script}
 
@@ -24,12 +25,18 @@ Return:
 - scriptAdherence: 0-100, how well the staff member followed the call script sections above (covered each section's
   intent, in a sensible order). 0 when no script is given (it is then ignored).
 - objections: up to 10 customer objections or concerns (price, timing, trust, "already have a CA", ...), each with
-  handled = true when the staff member addressed it convincingly. Empty list if there were none.
+  handled = true when the staff member addressed it convincingly. A plain answer to a question ("no, not yet") is
+  not an objection. Empty list if there were none.
 - sentiment: the customer's overall sentiment: positive, neutral, negative or mixed.
 - nextStep: the next step both sides agreed on, in one short sentence; an empty string if none was agreed.
 - strengths: up to 5 short things the staff member did well.
-- improvements: up to 5 short, concrete things the staff member should do better next time.
-- overall: 0-100 for the whole call (rapport, discovery, handling objections, a clear next step).
+- improvements: up to 5 short, concrete things the staff member should do better next time. Only what the call
+  clearly shows. The transcript is made by software that mishears names and words on a phone line and cuts
+  sentences: never blame the staff member for a wrong or changing name, odd wording or a broken sentence, and don't
+  guess about things outside the call (such as whether the customer really made an inquiry).
+- overall: 0-100 for the whole call (rapport, discovery, handling objections, a clear next step). Judge how the staff
+  member handled the call, not how the customer answered: when the customer isn't interested, already has the
+  service or has no time, a polite and clear close is a fair result, not a poor call.
 Keep names, amounts and tax terms exactly. Write in English.
 
 Transcript:
@@ -79,11 +86,13 @@ def script_text(script: dict | None) -> str:
     return f"Call script \"{name}\":\n" + "\n".join(lines)
 
 
-def request_params(model: str, lines: list[str], agent: str | None, script: dict | None) -> dict:
+def request_params(model: str, lines: list[str], agent: str | None, script: dict | None,
+                   customer: dict | None = None) -> dict:
     body = "\n".join(lines)
     if len(body) > MAX_CHARS:
         body = body[:MAX_CHARS] + "\n[transcript cut here: too long]"
-    content = PROMPT.format(agent=agent or "not known", script=script_text(script)) + body
+    content = PROMPT.format(agent=agent or "not known", customer=customer_text(customer),
+                            script=script_text(script)) + body
     params = {
         "model": model,
         "max_tokens": 3000,
@@ -158,7 +167,7 @@ def score_call(client, transcript: dict, agent: str | None = None, script: dict 
         raise e
     tried, err = [], None
     for _ in range(2):
-        msg = client.messages.create(**request_params(model, lines, agent, script))
+        msg = client.messages.create(**request_params(model, lines, agent, script, transcript.get("customer")))
         tried.append(_usage(msg, model))
         try:
             out = parse_reply(msg, bool(script))
@@ -189,7 +198,7 @@ def score_batch(client, calls: dict[str, tuple[dict, str | None, dict | None]], 
     if not todo:
         return results
     bid = open_batch(client, lambda: [
-        {"custom_id": cid, "params": request_params(model, lines, agent, script)}
+        {"custom_id": cid, "params": request_params(model, lines, agent, script, calls[cid][0].get("customer"))}
         for cid, (lines, agent, script) in todo.items()
     ], batch_id, on_submit, guard, allowed)
     wait_batch(client, bid, poll_s)

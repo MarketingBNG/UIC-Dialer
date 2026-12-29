@@ -15,6 +15,8 @@ import { firefliesUsage } from "../fireflies/budget.js";
 import { compressionStats, queueCompressionBackfill, queueSummaryBackfill, queueTranslationBackfill, requestAi, retryTranscription } from "../jobs/queue.js";
 import { getAiSettings } from "../adminSettings/ai.js";
 import { BOM, CSV_HEADER, csvLines } from "../calls/export.js";
+import { tooShortToScore } from "../calls/scoreGate.js";
+import { loadFixer, sameInEnglish, tidyTranscript } from "../calls/tidy.js";
 import { activeCliqUrl, getAlertSettings } from "../adminSettings/alerts.js";
 import { getCallingSettings } from "../adminSettings/calling.js";
 import { getDataSettings } from "../adminSettings/data.js";
@@ -262,6 +264,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     const more = rows.length > q.limit;
     const page = more ? rows.slice(0, q.limit) : rows;
     const from = await fromNumbers(deps.db, page);
+    const short = await tooShortToScore(deps.db, page.filter((c) => c.score));
     // The lead (CRM contact) each call belongs to, by number: its real name and owner.
     const phones = [...new Set(page.map((c) => c.phoneE164).filter((p): p is string => !!p))];
     const leads = phones.length
@@ -272,7 +275,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
       : [];
     const leadBy = new Map(leads.map(({ phoneE164, ...l }) => [phoneE164, l]));
     const items = page.map(({ score, deviceId: _d, simKey: _k, ...c }, i) => ({
-      ...c, ...from[i], score: score?.overall ?? null, lead: (c.phoneE164 && leadBy.get(c.phoneE164)) || null,
+      ...c, ...from[i], score: short.has(c.id) ? null : (score?.overall ?? null), lead: (c.phoneE164 && leadBy.get(c.phoneE164)) || null,
     }));
     // searchCapped: the search hit SEARCH_LIMIT, so older matches are left out (UI says "narrow your search").
     return { items, nextCursor: more ? items.at(-1)?.id : null, searchCapped: capped };
@@ -320,7 +323,8 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
         take,
         select,
       });
-      lines.push(...csvLines(page));
+      const fixerFor = await loadFixer(deps.db);
+      lines.push(...csvLines(page.map((c) => (c.transcript ? { ...c, transcript: tidyTranscript(c.transcript, fixerFor({ agent: c.user.name, customer: c.contactName })) } : c))));
       if (page.length < take) break;
       const end = page.at(-1)!;
       last = { startedAt: end.startedAt, id: end.id };
@@ -374,8 +378,13 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     const aiSet = await getAiSettings(deps.db, deps.config);
     const before = pending("transcribe") || pending("translate");
     const summaryWorking = pending("summarize") || (!!call.summaryRequestedAt && before);
-    const scoreWorking = pending("score") || (!!call.scoreRequestedAt && before);
-    const ai = { onDemand: aiSet.onDemand, summaries: aiSet.summarize, scoring: aiSet.coaching, transcribing: pending("transcribe"), summaryWorking, scoreWorking };
+    // Too short for a fair score (src/calls/scoreGate.ts): no score, no button, a line saying why.
+    const tooShort = (await tooShortToScore(deps.db, [call])).has(call.id);
+    const scoreWorking = !tooShort && (pending("score") || (!!call.scoreRequestedAt && before));
+    const ai = {
+      onDemand: aiSet.onDemand, summaries: aiSet.summarize, scoring: aiSet.coaching && !tooShort,
+      scoreTooShort: aiSet.coaching && tooShort ? aiSet.scoreMinSeconds : null, transcribing: pending("transcribe"), summaryWorking, scoreWorking,
+    };
     // Latest transcription job: why there is no transcript yet (budget wait, failure) in plain words on the page.
     // Latest transcription (no transcript yet) or summary (transcript without summary) job: the call page says why in
     // plain words (dashboard callStatus.ts noTranscriptReason / noSummaryReason).
@@ -383,8 +392,12 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
       deps.db.job.findFirst({ where: { callId: call.id, kind }, orderBy: { createdAt: "desc" }, select: { status: true, lastError: true, runAfter: true } });
     const transcribeJob = call.transcript ? null : await lastJob("transcribe");
     const summaryJob = call.transcript && !call.transcript.summary ? await lastJob("summarize") : null;
-    const transcript = call.transcript
-      ? { ...call.transcript, translationPending: pending("translate"), summaryPending: summaryWorking }
+    const contact = call.transcript && call.phoneE164 ? await deps.db.contact.findUnique({ where: { phoneE164: call.phoneE164 }, select: { name: true } }) : null;
+    const tidied = call.transcript
+      ? tidyTranscript(call.transcript, (await loadFixer(deps.db))({ agent: call.user.name, customer: contact?.name ?? call.contactName }))
+      : null;
+    const transcript = tidied
+      ? { ...tidied, sameInEnglish: !!tidied.textEn && sameInEnglish(tidied.segments), translationPending: pending("translate"), summaryPending: summaryWorking }
       : null;
     const crm = {
       enabled: !!deps.crm,
@@ -397,7 +410,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
       attempts: call.crmAttempts,
     };
     const { crmStatus: _a, crmCallId: _b, crmNoteId: _c, crmRecordModule: _d, crmRecordId: _e, crmSyncedAt: _f, crmSyncError: _g, crmAttempts: _h, crmQueuedAt: _i, crmNextAttemptAt: _j, crmLockedUntil: _k, score: s, ...rest } = call;
-    const score = s
+    const score = s && !tooShort
       ? {
           overall: s.overall,
           scriptAdherence: s.scriptAdherence,

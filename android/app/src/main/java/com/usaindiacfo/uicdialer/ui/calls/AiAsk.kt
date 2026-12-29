@@ -30,6 +30,10 @@ internal fun canAskAi(call: CallDetail, score: Boolean): Boolean {
         !(call.audioDeletedAt != null && call.transcript == null)
 }
 
+/** Why a short call has no coaching score; null when it isn't too short, or there was no talk to score anyway. */
+internal fun tooShortToScore(call: CallDetail): String? =
+    call.ai?.scoreTooShort?.takeIf { call.transcript != null && call.transcript.tag == null }?.let { "Too short to score. Calls under $it seconds don't get a score." }
+
 /**
  * "Summarise" / "Score this call". The AI runs only on the tap and the result is saved, so it never pays twice. Without a
  * transcript the tap transcribes the call first; the card says so.

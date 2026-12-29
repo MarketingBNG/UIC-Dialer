@@ -33,7 +33,7 @@ export function AiTab() {
       <GroupCard group="ai" title="AI" intro="Each feature adds AI work per call, counted in the monthly AI budget.">
         {(data) => <AiForm initial={data} />}
       </GroupCard>
-      <GroupCard group="ai" title="Words and names to get right" intro="The transcription listens for these, so it writes “Payoneer”, not “Pioneer”. Applies to new transcripts.">
+      <GroupCard group="ai" title="Words and names to get right" intro="Spelled this way in transcripts: “USA India CFO”, not “usa india cfo”. ElevenLabs also listens for them; Fireflies can't.">
         {(data) => <WordsForm initial={data} />}
       </GroupCard>
       <GroupCard group="ai" title="Transcription gate" intro="Calls that are not worth transcribing, so they don't use the transcription budget.">
@@ -52,7 +52,7 @@ const parseWords = (text: string) => {
 };
 
 function WordsForm({ initial }: { initial: AiGroupView }) {
-  const start = { text: initial.transcribeWords.join("\n"), names: initial.transcribeNames };
+  const start = { text: initial.transcribeWords.join("\n"), names: initial.transcribeNames, tidy: initial.tidyTranscripts };
   const { value: v, set, dirty } = useDraft(start);
   const save = useSaveGroup("ai");
   const id = useId();
@@ -65,7 +65,7 @@ function WordsForm({ initial }: { initial: AiGroupView }) {
       onSubmit={(e) => {
         e.preventDefault();
         if (!dirty || invalid) return;
-        save.mutate({ ...(v.text !== start.text ? { transcribeWords: words } : {}), ...(v.names !== start.names ? { transcribeNames: v.names } : {}) });
+        save.mutate({ ...(v.text !== start.text ? { transcribeWords: words } : {}), ...(v.names !== start.names ? { transcribeNames: v.names } : {}), ...(v.tidy !== start.tidy ? { tidyTranscripts: v.tidy } : {}) });
       }}
     >
       <div>
@@ -80,6 +80,12 @@ function WordsForm({ initial }: { initial: AiGroupView }) {
         hint="Adds the staff member, the customer and their company, and the first names of everyone who uses UIC."
         checked={v.names}
         onChange={(x) => set("names", x)}
+      />
+      <SwitchRow
+        label="Tidy transcripts"
+        hint="Joins sentences that were cut into pieces and corrects capitals, “ma'am” and the names above, on old calls too. The original transcript is kept; turn this off to see it."
+        checked={v.tidy}
+        onChange={(x) => set("tidy", x)}
       />
       <SaveBar dirty={dirty} pending={save.isPending} error={save.error} invalid={invalid} />
     </form>
@@ -139,12 +145,13 @@ function GateForm({ initial }: { initial: AiGroupView }) {
 export const AiHintsTab = AiTab;
 
 type DraftModels = Record<keyof AiModels, ModelId | "">;
-type Draft = Omit<AiGroup, "models" | "transcribeWords" | "transcribeNames" | keyof Gate> & { models: DraftModels };
+type Draft = Omit<AiGroup, "models" | "transcribeWords" | "transcribeNames" | "tidyTranscripts" | keyof Gate> & { models: DraftModels };
 
 /** Only what the admin changed (and only the model choices that changed), so nothing else gets pinned. */
 function changes(start: Draft, v: Draft): GroupTypes["ai"]["patch"] {
   const out: GroupTypes["ai"]["patch"] = {};
   for (const k of ["summarize", "coaching", "briefs", "briefsOnOpen", "translate", "onDemand", "backlogAuto"] as const) if (v[k] !== start[k]) out[k] = v[k];
+  if (v.scoreMinSeconds !== start.scoreMinSeconds) out.scoreMinSeconds = v.scoreMinSeconds;
   if (v.transcribeLanguage !== start.transcribeLanguage) out.transcribeLanguage = v.transcribeLanguage;
   const models: Partial<AiModels> = {};
   for (const [k] of MODEL_FEATURES) {
@@ -167,11 +174,13 @@ function AiForm({ initial }: { initial: AiGroupView }) {
     translate: initial.translate,
     onDemand: initial.onDemand,
     backlogAuto: initial.backlogAuto,
+    scoreMinSeconds: initial.scoreMinSeconds,
     models: startModels,
     transcribeLanguage: initial.transcribeLanguage,
   };
   const { value: v, set, dirty } = useDraft(start);
   const save = useSaveGroup("ai");
+  const invalid = rangeError([["Shortest call to score", v.scoreMinSeconds, 0, 600]]);
   const langId = useId();
   // Only known once a worker claimed such a job in the last 10 minutes.
   const workerOff = [v.coaching && initial.workerScoring === false && "coaching", v.briefs && !v.briefsOnOpen && initial.workerBriefs === false && "next call plans"].filter(Boolean);
@@ -181,7 +190,7 @@ function AiForm({ initial }: { initial: AiGroupView }) {
       className="mt-2 space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (dirty) save.mutate(changes(start, v));
+        if (dirty && !invalid) save.mutate(changes(start, v));
       }}
     >
       <div className="divide-y">
@@ -224,6 +233,15 @@ function AiForm({ initial }: { initial: AiGroupView }) {
           checked={v.coaching}
           disabled={!v.summarize}
           onChange={(x) => set("coaching", x)}
+        />
+        <NumberField
+          label="Shortest call to score"
+          hint="Shorter calls show “Too short to score”: they would get a low score just for being short. Scores made earlier are hidden, not deleted. 0 = score every call."
+          suffix="seconds"
+          min={0}
+          max={600}
+          value={v.scoreMinSeconds}
+          onChange={(x) => set("scoreMinSeconds", x)}
         />
         <SwitchRow
           label="Next call plans"
@@ -289,7 +307,7 @@ function AiForm({ initial }: { initial: AiGroupView }) {
       <p className="text-sm text-muted-foreground">
         Transcription service: {initial.provider ?? "not reported yet"} (set by the server team)
       </p>
-      <SaveBar dirty={dirty} pending={save.isPending} error={save.error} />
+      <SaveBar dirty={dirty} pending={save.isPending} error={save.error} invalid={invalid} />
     </form>
   );
 }

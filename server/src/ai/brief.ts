@@ -2,6 +2,7 @@ import type { Db } from "../db.js";
 import type { Prisma, User } from "../generated/prisma/client.js";
 import { callScope } from "../auth/guards.js";
 import { isDnc } from "../activity/dnc.js";
+import { tooShortToScore } from "../calls/scoreGate.js";
 
 /** Calls (with a summary) and notes a next call plan reads. */
 export const BRIEF_MAX_CALLS = 8;
@@ -57,6 +58,8 @@ export async function briefContext(db: Db, callId: string) {
       },
     },
   });
+  // A very short call's score says little about the customer: the plan goes by its summary.
+  const short = await tooShortToScore(db, calls.filter((c) => c.score));
   const notes = await db.activity.findMany({
     where: { contactId: contact.id, note: { not: null } },
     orderBy: { occurredAt: "desc" },
@@ -86,7 +89,7 @@ export async function briefContext(db: Db, callId: string) {
         repName: userName(c.user),
         summary: c.transcript?.summary ?? "",
         outcome: act ? (act.outcomeDef?.label ?? act.outcome ?? null) : null,
-        ...(c.score
+        ...(c.score && !short.has(c.id)
           ? {
               score: {
                 overall: c.score.overall,
@@ -203,13 +206,16 @@ async function briefDto(db: Db, phoneE164: string, row: BriefRow) {
   };
 }
 
-/** The newest call score on this number among the calls this user may see. */
+/** The newest call score on this number among the calls this user may see (calls too short to score are passed over). */
 export async function lastCoaching(db: Db, user: User, phoneE164: string) {
-  const c = await db.call.findFirst({
+  const scored = await db.call.findMany({
     where: { AND: [callScope(user), { phoneE164, score: { isNot: null } }] },
     orderBy: { startedAt: "desc" },
-    select: { id: true, startedAt: true, score: { select: { overall: true, strengths: true, improvements: true, nextStep: true } } },
+    take: 20,
+    select: { id: true, startedAt: true, durationS: true, score: { select: { overall: true, strengths: true, improvements: true, nextStep: true } } },
   });
+  const short = await tooShortToScore(db, scored);
+  const c = scored.find((x) => !short.has(x.id));
   if (!c?.score) return null;
   return {
     callId: c.id,
