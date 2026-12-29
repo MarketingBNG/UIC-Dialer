@@ -144,7 +144,7 @@ type Draft = Omit<AiGroup, "models" | "transcribeWords" | "transcribeNames" | ke
 /** Only what the admin changed (and only the model choices that changed), so nothing else gets pinned. */
 function changes(start: Draft, v: Draft): GroupTypes["ai"]["patch"] {
   const out: GroupTypes["ai"]["patch"] = {};
-  for (const k of ["summarize", "coaching", "briefs", "translate", "onDemand", "backlogAuto"] as const) if (v[k] !== start[k]) out[k] = v[k];
+  for (const k of ["summarize", "coaching", "briefs", "briefsOnOpen", "translate", "onDemand", "backlogAuto"] as const) if (v[k] !== start[k]) out[k] = v[k];
   if (v.transcribeLanguage !== start.transcribeLanguage) out.transcribeLanguage = v.transcribeLanguage;
   const models: Partial<AiModels> = {};
   for (const [k] of MODEL_FEATURES) {
@@ -163,6 +163,7 @@ function AiForm({ initial }: { initial: AiGroupView }) {
     summarize: initial.summarize,
     coaching: initial.coaching,
     briefs: initial.briefs,
+    briefsOnOpen: initial.briefsOnOpen,
     translate: initial.translate,
     onDemand: initial.onDemand,
     backlogAuto: initial.backlogAuto,
@@ -173,7 +174,7 @@ function AiForm({ initial }: { initial: AiGroupView }) {
   const save = useSaveGroup("ai");
   const langId = useId();
   // Only known once a worker claimed such a job in the last 10 minutes.
-  const workerOff = [v.coaching && initial.workerScoring === false && "coaching", v.briefs && initial.workerBriefs === false && "next call plans"].filter(Boolean);
+  const workerOff = [v.coaching && initial.workerScoring === false && "coaching", v.briefs && !v.briefsOnOpen && initial.workerBriefs === false && "next call plans"].filter(Boolean);
   const needsSummary = "Coaching and next call plans only run after a summary. Turn this on to use them.";
   return (
     <form
@@ -230,6 +231,17 @@ function AiForm({ initial }: { initial: AiGroupView }) {
           checked={v.briefs}
           disabled={!v.summarize}
           onChange={(x) => set("briefs", x)}
+        />
+        <SwitchRow
+          label="Make plans only when someone opens the contact (saves AI credits)"
+          hint={
+            v.briefsOnOpen
+              ? "A new plan is made when someone opens the contact and there was a call since the last plan. It takes about half a minute the first time."
+              : "Off: a new plan is made after every call, even if nobody opens the contact."
+          }
+          checked={v.briefsOnOpen}
+          disabled={!v.summarize || !v.briefs}
+          onChange={(x) => set("briefsOnOpen", x)}
         />
       </div>
       {workerOff.length > 0 && v.summarize && (

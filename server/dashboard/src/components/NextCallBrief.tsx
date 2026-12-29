@@ -39,10 +39,10 @@ export function NextCallBrief({ contactId, compact = false }: { contactId: strin
       return d?.pending && pollSince !== null && Date.now() - pollSince < POLL_MAX_MS ? POLL_MS : false;
     },
   });
-  // A plan already being built when the card opens is polled too.
+  // Opening the contact can start a new plan by itself: poll whenever one is on its way, each time anew.
   useEffect(() => {
-    if (q.data?.pending && pollSince === null) setPollSince(Date.now());
-  }, [q.data?.pending, pollSince]);
+    if (q.data?.pending) setPollSince(Date.now());
+  }, [q.data?.pending]);
   const refresh = useMutation({
     mutationFn: () => refreshContactBrief(contactId),
     onSuccess: (r) => {
@@ -79,7 +79,9 @@ export function NextCallBrief({ contactId, compact = false }: { contactId: strin
     return (
       <Card className="p-4">
         {header}
-        <p className="mt-2 text-sm text-muted-foreground">No plan yet: it appears after the first summarized call.</p>
+        <p className="mt-2 text-sm text-muted-foreground">
+          {pending ? "Writing the plan. It appears here in about half a minute." : "No plan yet: it appears after the first summarized call."}
+        </p>
       </Card>
     );
   }

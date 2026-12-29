@@ -33,6 +33,9 @@ export const AiSettings = z.object({
   coaching: z.boolean(),
   // Next call plans (a brief job for the contact after each scored / summarized call).
   briefs: z.boolean(),
+  // Next call plans are made when someone opens the contact and the plan is missing or older than the newest
+  // summarized call (saves Claude credits). Off: made after every call.
+  briefsOnOpen: z.boolean(),
   // English translation after every transcript.
   translate: z.boolean(),
   // AI on click: summaries and coaching scores are made only when someone clicks "Summarise" / "Score this call"
@@ -65,6 +68,7 @@ export const defaultsAi = (env: AiEnv): AiSettings => ({
   summarize: env.SUMMARIZE_ENABLED,
   coaching: env.SCORE_ENABLED,
   briefs: env.BRIEFS_ENABLED,
+  briefsOnOpen: true,
   translate: env.TRANSLATE_ENABLED,
   onDemand: env.AI_ON_DEMAND ?? true,
   backlogAuto: env.AI_BACKLOG_AUTO ?? false,

@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Prisma } from "../src/generated/prisma/client.js";
+import { followUpsToday } from "../src/activity/followups.js";
+import { numberKey } from "../src/privacy/clientNumbers.js";
 import { DEFAULT_DEVICE_CONFIG } from "../src/settings.js";
 import { setupTestApp, sha256, uniqueEmail } from "./helpers.js";
 
@@ -152,6 +154,116 @@ describe("next call plan routes", () => {
     expect((await dash("POST", url, repEmail)).statusCode).toBe(404);
     expect((await dash("GET", `/api/contacts/${contact.id}/brief`, repEmail)).json()).toMatchObject({ enabled: false, pending: false });
     expect((await dash("POST", url, otherEmail)).statusCode).toBe(404);
+  });
+
+  describe("plans made when someone opens the contact", () => {
+    const jobs = (callId: string) => t.db.job.findMany({ where: { callId, kind: "brief" } });
+    const setup = async () => {
+      const phone = randomPhone();
+      const contact = await t.db.contact.create({ data: { phoneE164: phone, ownerId: repId } });
+      return { phone, contact, url: `/api/contacts/${contact.id}/brief` };
+    };
+
+    it("no plan yet: opening queues one; opening again shares it; nothing summarized: nothing queued", async () => {
+      const { phone, url } = await setup();
+      expect((await dash("GET", url, repEmail)).json()).toMatchObject({ enabled: true, pending: false, brief: null });
+      const c = await call(phone, new Date());
+      expect((await dash("GET", url, repEmail)).json()).toMatchObject({ pending: true, brief: null });
+      expect((await dash("GET", url, adminEmail)).json().pending).toBe(true);
+      expect(await jobs(c.id)).toMatchObject([{ status: "QUEUED", priority: 10 }]);
+    });
+
+    it("an up-to-date plan costs nothing; one older than the newest call is made again (phone too)", async () => {
+      const { phone, contact, url } = await setup();
+      const old = await call(phone, new Date(Date.now() - 86_400_000));
+      await brief(contact.id, old.id);
+      expect((await dash("GET", url, repEmail)).json().pending).toBe(false);
+      expect(await jobs(old.id)).toHaveLength(0);
+      const newer = await call(phone, new Date());
+      const dev = await t.app.inject({ url: `/v1/contacts/${contact.id}/brief`, headers: rep.headers });
+      expect(dev.json()).toMatchObject({ pending: true, brief: { goal: "Meet", stale: true } });
+      expect(await jobs(newer.id)).toHaveLength(1);
+    });
+
+    it("a plan whose call was deleted is made again after a newer call", async () => {
+      const { phone, contact, url } = await setup();
+      const old = await call(phone, new Date(Date.now() - 2 * 86_400_000));
+      await brief(contact.id, old.id, 86_400_000);
+      await t.db.contactBrief.update({ where: { contactId: contact.id }, data: { basedOnCallId: null } });
+      await t.db.$executeRaw`UPDATE "contact_briefs" SET "updated_at" = now() - interval '1 day' WHERE "contact_id" = ${contact.id}::uuid`;
+      expect((await dash("GET", url, repEmail)).json()).toMatchObject({ pending: false, brief: { stale: false } });
+      await call(phone, new Date());
+      expect((await dash("GET", url, repEmail)).json()).toMatchObject({ pending: true, brief: { stale: true } });
+    });
+
+    it("a failed job is not tried again by opening for an hour; Refresh and a newer call still work", async () => {
+      const { phone, url } = await setup();
+      const c = await call(phone, new Date(Date.now() - 60_000));
+      await dash("GET", url, repEmail);
+      await t.db.job.updateMany({ where: { callId: c.id, kind: "brief" }, data: { status: "FAILED" } });
+      expect((await dash("GET", url, repEmail)).json().pending).toBe(false);
+      expect(await jobs(c.id)).toHaveLength(1);
+      expect((await dash("POST", `${url}/refresh`, repEmail)).json()).toEqual({ pending: true });
+      await closeOpen();
+      const newer = await call(phone, new Date());
+      expect((await dash("GET", url, repEmail)).json().pending).toBe(true);
+      expect(await jobs(newer.id)).toHaveLength(1);
+      await t.db.job.updateMany({ where: { callId: newer.id }, data: { status: "FAILED", createdAt: new Date(Date.now() - 2 * 3_600_000) } });
+      expect((await dash("GET", url, repEmail)).json().pending).toBe(true);
+    });
+
+    it("Refresh rebuilds a plan made minutes ago when there was a call since", async () => {
+      const { phone, contact, url } = await setup();
+      const old = await call(phone, new Date(Date.now() - 60_000));
+      await brief(contact.id, old.id); // just built
+      expect((await dash("POST", `${url}/refresh`, repEmail)).json()).toEqual({ pending: false });
+      const newer = await call(phone, new Date());
+      expect((await dash("POST", `${url}/refresh`, repEmail)).json()).toEqual({ pending: true });
+      expect(await jobs(newer.id)).toHaveLength(1);
+    });
+
+    it("nothing is queued when the switch or plans are off, for a do-not-call number, or for a rep who may not see the plan", async () => {
+      const { phone, url } = await setup();
+      const c = await call(phone, new Date());
+      for (const ai of [{ briefsOnOpen: false }, { briefs: false }]) {
+        await setAi(ai);
+        expect((await dash("GET", url, repEmail)).json().pending).toBe(false);
+      }
+      await setAi(Prisma.DbNull);
+      const otherId = (await t.db.user.findUniqueOrThrow({ where: { email: otherEmail } })).id;
+      await t.db.call.update({ where: { id: c.id }, data: { userId: otherId } });
+      expect((await dash("GET", url, repEmail)).json()).toMatchObject({ pending: false, brief: null });
+      expect(await jobs(c.id)).toHaveLength(0);
+
+      const dnc = await setup();
+      const d = await call(dnc.phone, new Date());
+      await t.db.dncNumber.create({ data: { key: numberKey(dnc.phone), raw: dnc.phone, phoneE164: dnc.phone } });
+      expect((await dash("GET", dnc.url, repEmail)).json().pending).toBe(false);
+      expect(await jobs(d.id)).toHaveLength(0);
+    });
+
+    it("the ringing card and the follow-up heads-up leave out an outdated plan, and don't make one", async () => {
+      const { phone, contact } = await setup();
+      const old = await call(phone, new Date(Date.now() - 86_400_000));
+      await brief(contact.id, old.id);
+      await t.db.contact.update({ where: { id: contact.id }, data: { nextFollowUpAt: new Date() } });
+      const user = await t.db.user.findUniqueOrThrow({ where: { id: repId } });
+      const card = async () => (await t.app.inject({ url: `/v1/contacts/by-phone?phone=${encodeURIComponent(phone)}`, headers: rep.headers })).json().brief;
+      const headsUp = async () => {
+        const r = await followUpsToday({ db: t.db, config: t.config } as Parameters<typeof followUpsToday>[0], user.id);
+        return JSON.stringify(r).includes("Meet");
+      };
+      expect(await card()).toMatchObject({ goal: "Meet" });
+      expect(await headsUp()).toBe(true);
+      const newer = await call(phone, new Date());
+      expect(await card()).toBeNull();
+      expect(await headsUp()).toBe(false);
+      expect(await jobs(newer.id)).toHaveLength(0);
+      // Plans after every call: shown as before (a new one is seconds away).
+      await setAi({ briefsOnOpen: false });
+      expect(await card()).toMatchObject({ stale: true });
+      expect(await headsUp()).toBe(true);
+    });
   });
 
   it("by-phone includes the plan and the last coaching", async () => {

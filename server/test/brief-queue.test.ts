@@ -12,6 +12,8 @@ beforeAll(async () => {
   t = await setupTestApp({ SUMMARIZE_ENABLED: "true", SCORE_ENABLED: "true", BRIEFS_ENABLED: "true" });
   userId = (await t.db.user.create({ data: { email: uniqueEmail("bq"), name: "Ravi Staff" } })).id;
 });
+/** Plans after every call ("only when someone opens the contact" switched off). */
+const EVERY_CALL = { briefsOnOpen: false };
 /** The settings row may not exist yet in a fresh database. */
 const setSettings = (data: { ai?: object | typeof Prisma.DbNull; costs?: object }) =>
   t.db.setting.upsert({ where: { id: 1 }, create: { id: 1, deviceConfig: DEFAULT_DEVICE_CONFIG, ...data }, update: data });
@@ -25,7 +27,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await closeOpen();
-  await setSettings({ ai: Prisma.DbNull, costs: {} });
+  await setSettings({ ai: EVERY_CALL, costs: {} });
 });
 
 const randomPhone = () => `+9198${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`;
@@ -65,7 +67,7 @@ describe("brief queueing", () => {
     expect(await briefJobs([c.id])).toMatchObject([{ status: "QUEUED", priority: 10 }]);
 
     // Admin switched plans off: no brief.
-    await setSettings({ ai: { coaching: true, briefs: false } });
+    await setSettings({ ai: { ...EVERY_CALL, coaching: true, briefs: false } });
     const phone2 = randomPhone();
     await t.db.contact.create({ data: { phoneE164: phone2 } });
     const c2 = await call(phone2);
@@ -111,7 +113,7 @@ describe("brief queueing", () => {
   });
 
   it("a summary queues the brief itself when coaching is off", async () => {
-    await setSettings({ ai: { coaching: false, briefs: true } });
+    await setSettings({ ai: { ...EVERY_CALL, coaching: false, briefs: true } });
     const phone = randomPhone();
     await t.db.contact.create({ data: { phoneE164: phone } });
     const c = await call(phone, null);
@@ -121,7 +123,7 @@ describe("brief queueing", () => {
     expect(await briefJobs([c.id])).toHaveLength(1);
 
     // Coaching on: the summary queues the score, and the score queues the brief.
-    await setSettings({ ai: Prisma.DbNull });
+    await setSettings({ ai: EVERY_CALL });
     const phone2 = randomPhone();
     await t.db.contact.create({ data: { phoneE164: phone2 } });
     const c2 = await call(phone2, null);
@@ -129,6 +131,27 @@ describe("brief queueing", () => {
     expect((await worker(`/internal/jobs/${j2.id}/summary`, { workerId: "w-bq", ...SUMMARY })).statusCode).toBe(204);
     expect(await t.db.job.count({ where: { callId: c2.id, kind: "score" } })).toBe(1);
     expect(await briefJobs([c2.id])).toHaveLength(0);
+  });
+
+  it("plans made on open (default): no call queues one, whether it was summarized, scored or its score gave up", async () => {
+    await setSettings({ ai: Prisma.DbNull });
+    const ids: string[] = [];
+    for (const how of ["score", "gaveUp", "summary"] as const) {
+      if (how === "summary") await setSettings({ ai: { coaching: false, briefs: true } });
+      const phone = randomPhone();
+      await t.db.contact.create({ data: { phoneE164: phone } });
+      const c = await call(phone, how === "summary" ? null : undefined);
+      ids.push(c.id);
+      const j = await running(c.id, how === "summary" ? "summarize" : "score");
+      const res =
+        how === "score"
+          ? await worker(`/internal/jobs/${j.id}/score`, { workerId: "w-bq", ...SCORE })
+          : how === "summary"
+            ? await worker(`/internal/jobs/${j.id}/summary`, { workerId: "w-bq", ...SUMMARY })
+            : await worker(`/internal/jobs/${j.id}/result`, { ok: false, workerId: "w-bq", error: "bad", retryable: false });
+      expect(res.statusCode).toBe(204);
+    }
+    expect(await briefJobs(ids)).toHaveLength(0);
   });
 
   it("brief jobs count toward the Claude cap and are not handed out once it is reached", async () => {

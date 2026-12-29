@@ -98,8 +98,8 @@ data class ContactDetailState(
     val changeError: String? = null,
 )
 
-/** After a refresh: re-read the plan up to this many times, this far apart, until it is no longer pending. */
-private const val BRIEF_POLLS = 6
+/** While a plan is being made: re-read it up to this many times, this far apart, until it is no longer pending. */
+private const val BRIEF_POLLS = 12
 private const val BRIEF_POLL_MS = 5_000L
 /** "Summarise last call": re-read the call this many times, BRIEF_POLL_MS apart. */
 private const val SUMMARY_POLLS = 120
@@ -121,7 +121,8 @@ class ContactDetailViewModel(private val c: AppContainer, val phone: String) : V
                     brief = BriefStates.fromNetwork(it.brief, r.brief, r.lastCoaching))
             }
             c.contactCache.putContact(listOfNotNull(phone, r.contact?.phoneE164), r)
-            r.contact?.id?.let { loadBrief(it) }
+            // Opening the contact can start a new plan on the server: wait for it here.
+            r.contact?.id?.let { loadBrief(it); awaitBrief(it) }
         } catch (e: IOException) {
             _state.update { it.copy(loading = false, error = friendlyError(e)) }
         }
@@ -168,6 +169,19 @@ class ContactDetailViewModel(private val c: AppContainer, val phone: String) : V
         }
     }
 
+    /** Re-reads a plan that is being made until it is there. One at a time: load() also runs on every live update. */
+    private fun awaitBrief(id: String) {
+        if (briefWait?.isActive == true) return
+        briefWait = viewModelScope.launch {
+            repeat(BRIEF_POLLS) {
+                if (!_state.value.brief.pending) return@launch
+                delay(BRIEF_POLL_MS)
+                loadBrief(id)
+            }
+        }
+    }
+    private var briefWait: kotlinx.coroutines.Job? = null
+
     /** Refresh icon on the plan card. While the new plan is being built, re-reads it a few times so "Updating…" clears. */
     fun refreshBrief() {
         val id = _state.value.contact?.id ?: return
@@ -176,11 +190,7 @@ class ContactDetailViewModel(private val c: AppContainer, val phone: String) : V
             try {
                 val r = c.apiClient.refreshContactBrief(id)
                 _state.update { it.copy(brief = BriefStates.refreshed(it.brief, r)) }
-                repeat(BRIEF_POLLS) {
-                    if (!_state.value.brief.pending) return@launch
-                    delay(BRIEF_POLL_MS)
-                    loadBrief(id)
-                }
+                awaitBrief(id)
             } catch (e: IOException) {
                 _state.update { it.copy(brief = BriefStates.refreshFailed(it.brief, e)) }
             }

@@ -42,7 +42,7 @@ import { audit } from "../audit.js";
 import { LeadFields, getLeadSettings, leadUpdate } from "../leads/tags.js";
 import { getAiSettings } from "../ai/settings.js";
 import { getCrmSettings } from "../adminSettings/crm.js";
-import { briefView } from "../ai/brief.js";
+import { briefDueOnOpen, briefView, staleBriefs } from "../ai/brief.js";
 import { briefJobOpen, queueBrief } from "../jobs/queue.js";
 
 /** A plan refreshed less than this long ago is not rebuilt on demand. */
@@ -192,14 +192,21 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
 
   // ---- Next call plan (AI hints) ----
 
-  /** The plan, whether one is on its way, and the latest coaching on the number. */
-  const briefFor = async (user: User, contact: { id: string; phoneE164: string }) => {
-    const { briefs } = await getAiSettings(deps.db, deps.config);
-    const pending = briefs && (await briefJobOpen(deps.db, contact.phoneE164));
+  /**
+   * The plan, whether one is on its way, and the latest coaching on the number. `open`: someone opened the contact;
+   * with plans made on open, a missing or outdated plan is queued now (and reported as pending).
+   */
+  const briefFor = async (user: User, contact: { id: string; phoneE164: string }, open = false) => {
+    const { briefs, briefsOnOpen } = await getAiSettings(deps.db, deps.config);
+    let pending = briefs && (await briefJobOpen(deps.db, contact.phoneE164));
+    if (open && briefs && briefsOnOpen && !pending) {
+      const callId = await briefDueOnOpen(deps.db, user, contact);
+      if (callId) pending = await queueBrief(deps.db, callId, 10);
+    }
     return briefView(deps.db, user, contact, { enabled: briefs, pending });
   };
 
-  /** On-demand rebuild (live priority). At most once per contact per 5 minutes; an open job counts as pending. */
+  /** On-demand rebuild (live priority). At most once per contact per 5 minutes unless there was a newer call; an open job counts as pending. */
   const refreshBrief = async (contact: { id: string; phoneE164: string }) => {
     const { briefs } = await getAiSettings(deps.db, deps.config);
     if (!briefs) throw new HttpError(404, "Next call plans are off");
@@ -211,20 +218,22 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
     if (!last) throw new HttpError(409, "No summarized calls yet");
     if (await briefJobOpen(deps.db, contact.phoneE164)) return { pending: true };
     const row = await deps.db.contactBrief.findUnique({ where: { contactId: contact.id }, select: { updatedAt: true } });
-    if (row && Date.now() - row.updatedAt.getTime() < BRIEF_REFRESH_MS) return { pending: false };
+    // A call since the plan: rebuild now, also within the 5 minutes ("updated just now" would be wrong).
+    const recent = row && Date.now() - row.updatedAt.getTime() < BRIEF_REFRESH_MS;
+    if (recent && !(await staleBriefs(deps.db, [contact.id])).has(contact.id)) return { pending: false };
     return { pending: await queueBrief(deps.db, last.id, 10) };
   };
 
   app.get("/api/contacts/:id/brief", anyone, async (req) => {
     const user = currentUser(req);
     const c = await findContact({ AND: [{ id: idParam(req) }, contactScope(user)] });
-    return briefFor(user, c);
+    return briefFor(user, c, true);
   });
 
   app.get("/v1/contacts/:id/brief", device, async (req) => {
     const user = currentUser(req);
     const c = await findContact({ AND: [{ id: idParam(req) }, repContactScope(user.id)] });
-    return briefFor(user, c);
+    return briefFor(user, c, true);
   });
 
   app.post("/api/contacts/:id/brief/refresh", anyone, async (req) => {
@@ -438,8 +447,9 @@ export async function activityRoutes(app: FastifyInstance, deps: Deps) {
       activities: activities.map(activityDto),
       lastSummary: last?.transcript?.summary ?? null,
       summarizeCall: unsummarized ? { id: unsummarized.id, startedAt: unsummarized.startedAt } : null,
-      // No plan while plans are switched off (the phone has no "enabled" flag here).
-      brief: view.enabled ? view.brief : null,
+      // No plan while plans are switched off (the phone has no "enabled" flag here). With plans made on open, an
+      // outdated one is left out too: the ringing card can't say so. The contact screen asks for the plan itself.
+      brief: view.enabled && !(aiSet.briefsOnOpen && view.brief?.stale) ? view.brief : null,
       lastCoaching: view.lastCoaching,
       // Sales OS research filed with the lead (the caller card keeps it after later calls replace the newest note).
       salesOs: (await salesOsResearch(deps.db, [contact.id])).get(contact.id) ?? null,

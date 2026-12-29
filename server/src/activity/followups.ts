@@ -5,7 +5,7 @@ import { Prisma, type ContactStatus } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
 import { IST_OFFSET_MS, istDay, repContactScope } from "./service.js";
 import { getAiSettings } from "../adminSettings/ai.js";
-import { sourcesVisible } from "../ai/brief.js";
+import { sourcesVisible, staleBriefs } from "../ai/brief.js";
 import { headsUpBrief, salesOsResearch } from "../salesos/research.js";
 import { getSalesOsSettings, salesOsLeadsFor } from "../adminSettings/salesOs.js";
 import { SALES_OS_SOURCE } from "../salesos/sync.js";
@@ -180,7 +180,7 @@ async function briefsFor(deps: Deps, userId: string, contacts: { id: string; pho
   const out = new Map<string, string>();
   if (contacts.length === 0) return out;
   const ids = contacts.map((c) => c.id);
-  const [{ briefs }, research, user] = await Promise.all([
+  const [{ briefs, briefsOnOpen }, research, user] = await Promise.all([
     getAiSettings(deps.db, deps.config),
     salesOsResearch(deps.db, ids),
     deps.db.user.findUnique({ where: { id: userId } }),
@@ -188,7 +188,9 @@ async function briefsFor(deps: Deps, userId: string, contacts: { id: string; pho
   const plans = briefs && user
     ? await deps.db.contactBrief.findMany({ where: { contactId: { in: ids } }, select: { contactId: true, goal: true, opener: true } })
     : [];
-  const planBy = new Map(plans.map((p) => [p.contactId, p]));
+  // Plans made on open can be behind the last call; the notification can't say so, so an outdated plan is left out.
+  const stale = briefsOnOpen ? await staleBriefs(deps.db, plans.map((p) => p.contactId)) : new Set<string>();
+  const planBy = new Map(plans.filter((p) => !stale.has(p.contactId)).map((p) => [p.contactId, p]));
   // Visibility checks only for contacts with a plan, 10 at a time (Today is fetched often; keep it quick).
   const withPlan = contacts.filter((c) => planBy.has(c.id));
   const visible = new Set<string>();

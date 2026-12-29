@@ -12,6 +12,8 @@ export interface AiGroup {
   summarize: boolean;
   coaching: boolean;
   briefs: boolean;
+  /** Plans are made when someone opens the contact, not after every call. */
+  briefsOnOpen: boolean;
   translate: boolean;
   /** Summaries and coaching only when someone clicks "Summarise" / "Score this call". */
   onDemand: boolean;

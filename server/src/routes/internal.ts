@@ -326,7 +326,7 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
           coaching: ai.coaching,
           onDemand: ai.onDemand,
         })
-      : await failJob(deps.db, jobId, body.workerId, body.error, body.retryable, { brief: ai.briefs });
+      : await failJob(deps.db, jobId, body.workerId, body.error, body.retryable, { brief: ai.briefs && !ai.briefsOnOpen });
     if (!ok) throw new HttpError(409, "Job is not locked by this worker");
     return reply.code(204).send();
   });
@@ -346,7 +346,7 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
     const body = Summary.parse(req.body);
     const ai = await getAiSettings(deps.db, deps.config);
     // AI on click: the score is only made when someone asks for it (requestAi), not after every summary.
-    if (!(await completeSummary(deps.db, jobId, body.workerId, body, { score: ai.coaching && !ai.onDemand, brief: ai.briefs }))) {
+    if (!(await completeSummary(deps.db, jobId, body.workerId, body, { score: ai.coaching && !ai.onDemand, brief: ai.briefs && !ai.briefsOnOpen }))) {
       throw new HttpError(409, "Job is not a summarize job locked by this worker");
     }
     return reply.code(204).send();
@@ -355,8 +355,9 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
   app.post<{ Params: { jobId: string } }>("/internal/jobs/:jobId/score", resultOpts, async (req, reply) => {
     const jobId = z.uuid().parse(req.params.jobId);
     const body = Score.parse(req.body);
-    const { briefs } = await getAiSettings(deps.db, deps.config);
-    if (!(await completeScore(deps.db, jobId, body.workerId, body, { brief: briefs }))) {
+    // Plans made on open: nothing to queue here, the next person to open the contact gets a new plan.
+    const { briefs, briefsOnOpen } = await getAiSettings(deps.db, deps.config);
+    if (!(await completeScore(deps.db, jobId, body.workerId, body, { brief: briefs && !briefsOnOpen }))) {
       throw new HttpError(409, "Job is not a score job locked by this worker");
     }
     return reply.code(204).send();

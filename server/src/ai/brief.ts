@@ -106,6 +106,46 @@ export async function briefContext(db: Db, callId: string) {
   };
 }
 
+/** After a plan job for a call, opening the contact doesn't queue another for that call this long (a failing job isn't paid for again and again). */
+const ON_OPEN_RETRY_MS = 60 * 60_000;
+
+/**
+ * Plans made on open: the call to make a plan from when this user opens the contact, or null when none is needed:
+ * nothing summarized yet, the plan is up to date, this user may not see it, or a job for that call was just tried.
+ */
+export async function briefDueOnOpen(db: Db, user: User, contact: { id: string; phoneE164: string }): Promise<string | null> {
+  const last = await db.call.findFirst({
+    where: { phoneE164: contact.phoneE164, transcript: { summary: { not: null } } },
+    orderBy: { startedAt: "desc" },
+    select: { id: true },
+  });
+  if (!last) return null;
+  const row = await db.contactBrief.findUnique({ where: { contactId: contact.id }, select: { contactId: true } });
+  if (row && !(await staleBriefs(db, [contact.id])).has(contact.id)) return null;
+  if (!(await sourcesVisible(db, user, contact.phoneE164))) return null;
+  const tried = await db.job.findFirst({
+    where: { callId: last.id, kind: "brief", createdAt: { gt: new Date(Date.now() - ON_OPEN_RETRY_MS) } },
+    select: { id: true },
+  });
+  return tried ? null : last.id;
+}
+
+/** Which of these contacts have a plan older than their newest summarized call. */
+export async function staleBriefs(db: Db, contactIds: string[]): Promise<Set<string>> {
+  if (contactIds.length === 0) return new Set();
+  const rows = await db.$queryRaw<{ id: string }[]>`
+    SELECT b."contact_id" AS "id"
+    FROM "contact_briefs" b
+    JOIN "contacts" ct ON ct."id" = b."contact_id"
+    LEFT JOIN "calls" based ON based."id" = b."based_on_call_id"
+    WHERE b."contact_id" = ANY(${contactIds}::uuid[])
+      AND EXISTS (
+        SELECT 1 FROM "calls" c JOIN "transcripts" t ON t."call_id" = c."id"
+        WHERE c."phone_e164" = ct."phone_e164" AND t."summary" IS NOT NULL AND c."started_at" > coalesce(based."started_at", b."updated_at")
+      )`;
+  return new Set(rows.map((r) => r.id));
+}
+
 type BriefRow = Prisma.ContactBriefGetPayload<object>;
 
 /**
@@ -143,13 +183,12 @@ async function briefDto(db: Db, phoneE164: string, row: BriefRow) {
   const based = row.basedOnCallId
     ? await db.call.findUnique({ where: { id: row.basedOnCallId }, select: { startedAt: true } })
     : null;
-  // Stale: a summarized call on this number newer than the one the plan was built from.
-  const newer = based
-    ? await db.call.findFirst({
-        where: { phoneE164, transcript: { summary: { not: null } }, startedAt: { gt: based.startedAt } },
-        select: { id: true },
-      })
-    : null;
+  // Stale: a summarized call on this number newer than the one the plan was built from (that call deleted: newer
+  // than the plan itself). Same rule as staleBriefs.
+  const newer = await db.call.findFirst({
+    where: { phoneE164, transcript: { summary: { not: null } }, startedAt: { gt: based?.startedAt ?? row.updatedAt } },
+    select: { id: true },
+  });
   return {
     recap: row.recap,
     openItems: row.openItems,

@@ -91,7 +91,7 @@ fun NextCallBriefCard(state: BriefUiState, onRefresh: (() -> Unit)?, modifier: M
             if (state.pending) Text("Updating…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
             state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (brief == null) {
-                Text("No plan yet: it appears after the first summarized call.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (state.pending) "Writing the plan. It appears here in about half a minute." else "No plan yet: it appears after the first summarized call.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 return@Column
             }
             if (brief.opener.isNotBlank()) {
