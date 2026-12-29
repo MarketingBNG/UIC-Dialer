@@ -1,16 +1,33 @@
 import type { FastifyRequest } from "fastify";
 import { contactData, emitEvent } from "../webhooks/events.js";
 import { HttpError, type Deps } from "../context.js";
-import { Prisma } from "../generated/prisma/client.js";
+import { Prisma, type LeadSource } from "../generated/prisma/client.js";
 import { toE164 } from "../phone.js";
 import { type FieldMap, assignLead, extractLead, leadResultOf } from "./assign.js";
+
+/**
+ * `repEmail` in the body: the app says which rep the lead is for, instead of the next one in turn. Only a rep who may get this
+ * source's leads. Anything else is refused, also an empty value: the lead must never go to somebody the app did not mean.
+ */
+async function namedRep(deps: Deps, source: LeadSource, repEmail: unknown): Promise<string> {
+  const refuse = (message: string) => new HttpError(400, message, "REP_NOT_ALLOWED");
+  const email = typeof repEmail === "string" ? repEmail.trim().toLowerCase() : "";
+  if (!email) throw refuse("repEmail must be the email of a rep. Leave it out to give the lead to the next rep in turn");
+  const u = await deps.db.user.findUnique({ where: { email }, select: { id: true, active: true, role: true } });
+  // Same rule as taking turns: active agents and managers, and only the source's own reps when it has any.
+  if (!u?.active || (u.role !== "AGENT" && u.role !== "MANAGER") || (source.repPool.length > 0 && !source.repPool.includes(u.id))) {
+    throw refuse(`${email} can't get leads from this source. Add them to it in Settings > Lead sources`);
+  }
+  return u.id;
+}
 
 /**
  * One lead from another app (POST /v1/leads and the older /v1/leads/inbound). The caller (req.apiCaller, set by
  * requireApiKey) must be linked to a lead source: its reps and field map decide where the lead goes.
  * Returns the HTTP status and body; throws HttpError for bad keys / bodies.
+ * `mayNameRep`: /v1/leads only. Forms on the older address can hold any field names, so nothing changes for them.
  */
-export async function ingestLead(deps: Deps, req: FastifyRequest): Promise<{ status: number; body: Record<string, unknown> }> {
+export async function ingestLead(deps: Deps, req: FastifyRequest, opts: { mayNameRep?: boolean } = {}): Promise<{ status: number; body: Record<string, unknown> }> {
   const sourceId = req.apiCaller?.leadSourceId;
   if (!sourceId) throw new HttpError(400, "This key isn't linked to a lead source. Pick one for it in Settings > API & apps", "NO_LEAD_SOURCE");
   const source = await deps.db.leadSource.findUnique({ where: { id: sourceId } });
@@ -42,10 +59,11 @@ export async function ingestLead(deps: Deps, req: FastifyRequest): Promise<{ sta
     }
     return noPhone;
   }
+  const repId = opts.mayNameRep && "repEmail" in body ? await namedRep(deps, source, body["repEmail"]) : undefined;
   // A few tries: the same lead or number posted several times at once collides with the other requests.
   for (let attempt = 1; ; attempt++) {
     try {
-      const r = await assignLead(deps, source, { ...f, phoneE164 }, body);
+      const r = await assignLead(deps, source, { ...f, phoneE164 }, body, repId);
       const contactId = r.contactId;
       if (contactId) {
         void emitEvent(deps.db, "lead.created", async () => ({

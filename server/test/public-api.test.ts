@@ -52,6 +52,56 @@ describe("public API", () => {
     expect(log).not.toBeNull();
   });
 
+  it("a lead for a named rep: repEmail", async () => {
+    const person = async (data: object) => t.db.user.create({ data: { email: uniqueEmail("named"), role: "AGENT", ...data } });
+    const [asha, ravi, gone, outside] = [await person({}), await person({}), await person({}), await person({})];
+    const made = await req("POST", "/api/lead-sources", admin, { name: `Named ${randomUUID().slice(0, 8)}`, repPool: [asha.id, ravi.id, gone.id] });
+    const src = made.json() as { id: string; token: string };
+    await t.db.user.update({ where: { id: gone.id }, data: { active: false } });
+    const k = await newKey({ name: "Named", scopes: ["leads:write"], leadSourceId: src.id });
+    const send = (body: object) => req("POST", "/v1/leads", bearer(k.key), { phone: mobile(), externalId: randomUUID(), ...body });
+
+    // Always the named rep, never the next in turn, and it shows on their list.
+    for (const u of [ravi, ravi, asha, ravi]) {
+      const r = await send({ repEmail: ` ${u.email.toUpperCase()} ` });
+      expect(r.statusCode, r.body).toBe(200);
+      expect(r.json()).toMatchObject({ status: "ASSIGNED", assignedTo: { id: u.id } });
+      expect(await t.db.followUpTask.count({ where: { leadEventId: r.json().leadId, userId: u.id, kind: "NEW_LEAD" } })).toBe(1);
+    }
+    // Naming a rep does not use up a turn.
+    const turns = [await send({}), await send({ repEmail: asha.email }), await send({})].map((r) => r.json().assignedTo.id as string);
+    expect(turns[0]).not.toBe(turns[2]);
+
+    // Refused, and nothing saved: not in the source, switched off, an admin, unknown, empty, not a text.
+    const adminUser = await person({ role: "ADMIN" });
+    for (const repEmail of [outside.email, gone.email, adminUser.email, "nobody@example.org", "", " ", null, 5, [asha.email]]) {
+      const phone = mobile(), externalId = randomUUID();
+      const r = await send({ phone, externalId, repEmail });
+      expect(r.statusCode, String(repEmail)).toBe(400);
+      expect(r.json().error.code).toBe("REP_NOT_ALLOWED");
+      expect(await t.db.contact.count({ where: { phoneE164: { endsWith: phone } } })).toBe(0);
+      // The same lead goes through once the rep is right.
+      expect((await send({ phone, externalId, repEmail: asha.email })).json()).toMatchObject({ status: "ASSIGNED", assignedTo: { id: asha.id } });
+    }
+
+    // A number that has a rep stays with them; a Do not call number goes to nobody; the same lead again gets the first answer.
+    const phone = mobile(), externalId = randomUUID();
+    const first = await send({ phone, externalId, repEmail: asha.email });
+    expect((await send({ phone, repEmail: ravi.email })).json()).toMatchObject({ status: "EXISTING_OWNER", assignedTo: { id: asha.id } });
+    expect((await send({ phone, externalId, repEmail: ravi.email })).json()).toEqual(first.json());
+    const dnc = mobile();
+    expect((await req("POST", "/api/dnc", admin, { phone: dnc })).statusCode).toBeLessThan(300);
+    expect((await send({ phone: dnc, repEmail: asha.email })).json()).toMatchObject({ status: "DNC", assignedTo: null });
+
+    // A source open to everybody takes any active rep. The older address never reads repEmail.
+    const open = await newSource();
+    const k2 = await newKey({ name: "Open", scopes: ["leads:write"], leadSourceId: open.id });
+    expect((await req("POST", "/v1/leads", bearer(k2.key), { phone: mobile(), repEmail: outside.email })).json()).toMatchObject({ assignedTo: { id: outside.id } });
+    const old = await req("POST", "/v1/leads/inbound", { "x-uic-lead-token": src.token }, { phone: mobile(), repEmail: outside.email });
+    expect(old.statusCode).toBe(200);
+    expect([asha.id, ravi.id]).toContain(old.json().assignedTo.id);
+  });
+
   it("leads:write needs a lead source; unknown permissions are refused", async () => {
     expect((await req("POST", "/api/api-keys", admin, { name: "x", scopes: ["leads:write"] })).statusCode).toBe(400);
     expect((await req("POST", "/api/api-keys", admin, { name: "x", scopes: ["contacts:delete"] })).statusCode).toBe(400);

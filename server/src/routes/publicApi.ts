@@ -48,7 +48,9 @@ const ENDPOINTS: Endpoint[] = [
     summary: "Send a new lead",
     description:
       "Any JSON object up to 64 KB. Phone, name, company, city and note are found by common field names (or the lead source's field map). " +
-      "The lead goes to the next rep of the key's lead source and shows on their Today list. Sending the same `externalId` again is safe: you get the first answer back.",
+      "The lead goes to the next rep of the key's lead source and shows on their Today list. Sending the same `externalId` again is safe: you get the first answer back.\n\n" +
+      "To choose the rep yourself, add `repEmail`: the email of a rep of that lead source. A number that already has a rep stays with that rep, and a Do not call number goes to nobody. " +
+      "A rep who can't get this source's leads is refused with `REP_NOT_ALLOWED`, and nothing is saved.",
     scope: "leads:write",
     body: { description: "The lead", example: { phone: "+91 98765 43210", name: "Asha Rao", company: "Rao Traders", city: "Pune", note: "Wants a GST quote", externalId: "form-1234" } },
     response: { leadId: "0193…", contactId: "0193…", assignedTo: { id: "0193…", name: "Ravi" }, status: "ASSIGNED" },
@@ -73,6 +75,7 @@ const ERRORS: [string, number, string][] = [
   ["INVALID_REQUEST", 400, "Something in the request is wrong; details say what"],
   ["INVALID_PHONE", 400, "No usable phone number in the lead"],
   ["NO_LEAD_SOURCE", 400, "The key isn't linked to a lead source"],
+  ["REP_NOT_ALLOWED", 400, "The repEmail of a lead isn't a rep who can get leads from the key's lead source"],
   ["NOT_FOUND", 404, "No such endpoint or record"],
   ["CONFLICT", 409, "Can't be done right now; the message says why"],
   ["INVALID_GRANT", 400, "A connect code that is wrong, used or expired"],
@@ -279,7 +282,7 @@ export async function publicApiRoutes(app: FastifyInstance, deps: Deps) {
   });
 
   app.post("/v1/leads", { bodyLimit: 64 * 1024, preHandler: requireApiKey(deps, "leads:write") }, async (req, reply) => {
-    const r = await ingestLead(deps, req);
+    const r = await ingestLead(deps, req, { mayNameRep: true });
     if (r.status >= 400) return sendError(reply, req, r.status, String(r.body["code"] ?? "INVALID_REQUEST"), String(r.body["error"]));
     const { ok: _, ...lead } = r.body;
     return reply.code(r.status).send(lead);
