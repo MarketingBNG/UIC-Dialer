@@ -195,10 +195,10 @@ describe("on the server", () => {
     const h = await t.sessionFor(admin);
     const list = async () => (await get(`/api/calls?userId=${userId}&limit=100`)).items.find((x: { id: string }) => x.id === c.id).score;
     const page = await get(`/api/calls/${c.id}`);
-    expect(page).toMatchObject({ score: null, scorePending: false, ai: { scoring: false, scoreTooShort: 45 } });
+    expect(page).toMatchObject({ score: null, scorePending: false, ai: { scoring: false, scoreTooShort: 45, noScore: "Too short to score. Calls under 45 seconds don't get a score." } });
     expect(await list()).toBeNull();
     const ask = await t.app.inject({ method: "POST", url: `/api/calls/${c.id}/score`, headers: h, payload: {} });
-    expect(ask.json()).toEqual({ state: "unavailable", reason: "Too short to score: calls under 45 seconds don't get a coaching score." });
+    expect(ask.json()).toEqual({ state: "unavailable", reason: "Too short to score. Calls under 45 seconds don't get a score." });
     expect((await t.app.inject({ method: "POST", url: "/api/admin/score-backfill", headers: h })).statusCode).toBe(200);
     expect(await t.db.job.count({ where: { callId: c.id, kind: "score" } })).toBe(0);
     await save({ scoreMinSeconds: 30 });

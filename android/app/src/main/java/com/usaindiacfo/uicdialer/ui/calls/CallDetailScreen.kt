@@ -154,7 +154,7 @@ fun CallDetailScreen(id: String, onBack: () -> Unit) {
                     } else if (call.score != null || call.scorePending) item(key = "score") {
                         // The customer's mood once: the summary card has it.
                         ScoreCard(call.score, call.scorePending, showMood = call.transcript?.let { it.summary.isNullOrBlank() || it.sentiment == null } ?: true)
-                    } else tooShortToScore(call)?.let { why ->
+                    } else noScoreReason(call)?.let { why ->
                         item(key = "score") {
                             Text(why, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp))
                         }
@@ -208,7 +208,7 @@ private fun Meta(call: CallDetail) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             DirectionIcon(call.direction)
-            Text(call.direction.label(), Modifier.padding(start = 8.dp).weight(1f))
+            Text(if (call.internal) "${call.direction.label()} · Internal call" else call.direction.label(), Modifier.padding(start = 8.dp).weight(1f))
             StatusBadge(call.status, call.logType, call.direction, call.durationS, call.skipReason)
         }
         Text(CallStatusText.of(call.status, call.logType, call.direction, call.durationS, call.skipReason).explanation, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

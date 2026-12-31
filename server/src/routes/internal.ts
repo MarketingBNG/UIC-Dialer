@@ -10,6 +10,7 @@ import { briefContext } from "../ai/brief.js";
 import { requireWorker } from "../auth/guards.js";
 import { HttpError, type Deps } from "../context.js";
 import { callKeyterms } from "../calls/keyterms.js";
+import { PARTIES } from "../calls/internal.js";
 import { contactPerson, loadFixer, tidyTranscript } from "../calls/tidy.js";
 import { CompressQuery, storeCompressedAudio } from "../calls/compress.js";
 import { holdBacklogTranscribeJobs, skipJunkTranscribeJobs } from "../calls/junk.js";
@@ -60,6 +61,9 @@ const Summary = z.object({
   sentiment: z.enum(SENTIMENTS),
   tags: z.array(z.string().max(100)).max(20),
   speakerRoles: z.array(z.object({ speaker: z.string().max(200), role: z.enum(SPEAKER_ROLES) })).max(50),
+  // Who the other person was, and how much of the call the transcript lets one understand. Absent from older workers.
+  party: z.enum(PARTIES).nullish(),
+  clarity: z.number().int().min(0).max(100).nullish(),
   usage: Usage.optional(),
 });
 
@@ -113,6 +117,9 @@ const Result = z.discriminatedUnion("ok", [
     usage: Usage.optional(),
   }),
 ]);
+
+/** Jobs where Claude reads a transcript. */
+const READS: readonly string[] = ["translate", "summarize", "score"];
 
 type KeytermCall = { id: string; contactName: string | null; phoneE164: string | null; user: { name: string | null } };
 
@@ -190,8 +197,8 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
             })
           ).map((r) => r.callId),
     );
-    // Summaries and coaching: who the customer is, so a misheard name isn't taken for another person or the rep's mistake.
-    const reading = new Set(jobs.filter((j) => j.kind === "summarize" || j.kind === "score").map((j) => j.callId));
+    // Translations, summaries and coaching: who the customer is, so a misheard name isn't taken for another person or the rep's mistake.
+    const reading = new Set(jobs.filter((j) => READS.includes(j.kind)).map((j) => j.callId));
     const customers = new Map<string, { name: string | null; company: string | null }>();
     if (reading.size > 0) {
       const mine = calls.filter((c) => reading.has(c.id));
@@ -225,6 +232,7 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
     // Admin AI settings: the model per AI job and the call language for transcription (read once per claim).
     const aiOpts = await claimAiOptions(deps.db, deps.config);
     const keyterms = transcribing.length > 0 ? await keytermsFor(deps, calls.filter((c) => transcribing.includes(c.id))) : null;
+    const words = jobs.some((j) => j.kind === "translate") ? (await getAiSettings(deps.db, deps.config)).transcribeWords : [];
     // Brief jobs: the contact, its recent summarized calls and notes (no transcript fetch needed).
     const contexts = new Map<string, Awaited<ReturnType<typeof briefContext>>>();
     for (const j of jobs) if (j.kind === "brief") contexts.set(j.id, await briefContext(deps.db, j.callId));
@@ -255,9 +263,11 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
         maskPii,
         ...aiOpts(j.kind),
         // Summaries: the staff member on the call, so Claude can tell Agent from Customer.
-        ...(j.kind === "summarize" || j.kind === "score"
+        ...(READS.includes(j.kind)
           ? { agentName: byId.get(j.callId)?.user.name ?? byId.get(j.callId)?.user.email ?? null, customer: customers.get(j.callId) ?? null }
           : {}),
+        // Our own terms and names: a misheard word is often one of these.
+        ...(j.kind === "translate" ? { words } : {}),
         ...(j.kind === "score"
           ? (() => {
               const s = scripts.get(j.callId);
@@ -349,6 +359,7 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
           summarize: ai.summarize,
           coaching: ai.coaching,
           onDemand: ai.onDemand,
+          internalSummaries: ai.internalSummaries,
         })
       : await failJob(deps.db, jobId, body.workerId, body.error, body.retryable, { brief: ai.briefs && !ai.briefsOnOpen });
     if (!ok) throw new HttpError(409, "Job is not locked by this worker");
@@ -358,8 +369,8 @@ export async function internalRoutes(app: FastifyInstance, deps: Deps) {
   app.post<{ Params: { jobId: string } }>("/internal/jobs/:jobId/translation", resultOpts, async (req, reply) => {
     const jobId = z.uuid().parse(req.params.jobId);
     const body = Translation.parse(req.body);
-    const { summarize, coaching, onDemand } = await getAiSettings(deps.db, deps.config);
-    if (!(await completeTranslation(deps.db, jobId, body.workerId, body, { summarize, coaching, onDemand }))) {
+    const { summarize, coaching, onDemand, internalSummaries } = await getAiSettings(deps.db, deps.config);
+    if (!(await completeTranslation(deps.db, jobId, body.workerId, body, { summarize, coaching, onDemand, internalSummaries }))) {
       throw new HttpError(409, "Job is not a translate job locked by this worker");
     }
     return reply.code(204).send();

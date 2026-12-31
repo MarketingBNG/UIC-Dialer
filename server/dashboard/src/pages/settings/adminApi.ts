@@ -29,6 +29,10 @@ export interface AiGroup {
   tidyTranscripts: boolean;
   /** Shorter calls get no coaching score; 0 = score every call. */
   scoreMinSeconds: number;
+  /** Calls whose transcript is less clear than this (0-100) get no coaching score; 0 = score all. */
+  scoreMinClarity: number;
+  /** Calls between our own people get a summary too (besides transcript and translation). */
+  internalSummaries: boolean;
   skipShortSeconds: number;
   skipNotConnected: boolean;
   tagJunkTranscripts: boolean;

@@ -13,6 +13,7 @@ from .batches import batch_results, open_batch, wait_batch
 
 SENTIMENTS = ("positive", "neutral", "negative", "mixed")
 ROLES = ("Agent", "Customer", "Unknown")
+PARTIES = ("CUSTOMER", "COLLEAGUE", "PERSONAL", "UNKNOWN")
 # Long calls are cut here (about 50k tokens) so one call can't run away with the monthly cap.
 MAX_CHARS = 200_000
 MAX_ITEMS, MAX_TAGS = 20, 8
@@ -21,15 +22,24 @@ PROMPT = """You summarise phone calls between staff of USA India CFO (an Indian 
 and the people they call (clients, prospects, vendors). The transcript is below, one line per utterance,
 "speaker: text" when speakers are known. The staff member on this call is: {agent}.
 {customer}
+The transcript was made by software from a phone line: words are misheard, sentences are cut and a line may be given to
+the wrong speaker. "(?)" marks a guess and "[unclear]" a part nobody could make out. Read the whole call and go by what
+was meant, not by the broken wording. Never invent.
 
 Return:
-- summary: 2-5 plain sentences: who called whom, why, what was agreed.
+- summary: 2-5 plain sentences: who called whom, why, what was agreed. Only what the call makes clear: leave out broken
+  sentences, and give a figure marked (?) as "about" or "possibly", not as a fact. Don't write about the transcript.
 - actionItems: concrete follow-ups ("Send GSTR-3B draft to client by Friday"); empty list if none.
 - sentiment: the customer's overall sentiment: positive, neutral, negative or mixed.
 - tags: up to 8 short topic tags (e.g. GST, TDS, ITR, payroll, invoice, payment follow-up, onboarding).
 - speakerRoles: for every distinct speaker name in the transcript, "Agent" if it is the staff member
   (the firm's side), "Customer" if it is the other party, "Unknown" if you can't tell. Empty list when the
   lines have no speaker names.
+- otherParty: who the other person is: "COLLEAGUE" when both work for the firm (they discuss our clients, staff or
+  work as one team), "PERSONAL" for family, friends or private matters, "CUSTOMER" for a client, prospect, vendor or
+  anyone else outside the firm, "UNKNOWN" if you can't tell.
+- clarity: 0-100, how much of the call can be understood from this transcript: 100 everything makes sense, 70 a few odd
+  words, 50 the subject is clear but many statements are not, under 40 only fragments make sense.
 Keep names, amounts and tax terms exactly. Write in English.
 
 Transcript:
@@ -51,8 +61,10 @@ SCHEMA = {
                 "additionalProperties": False,
             },
         },
+        "otherParty": {"type": "string", "enum": list(PARTIES)},
+        "clarity": {"type": "integer"},
     },
-    "required": ["summary", "actionItems", "sentiment", "tags", "speakerRoles"],
+    "required": ["summary", "actionItems", "sentiment", "tags", "speakerRoles", "otherParty", "clarity"],
     "additionalProperties": False,
 }
 
@@ -141,6 +153,9 @@ def parse_reply(msg, speakers: list[str]) -> dict:
         "sentiment": sentiment,
         "tags": _clean_list(d.get("tags"), MAX_TAGS, 100),
         "speakerRoles": [{"speaker": sp, "role": roles.get(sp, "Unknown")} for sp in speakers],
+        # None when missing or odd: the call then counts as a customer's, and as clear enough.
+        "party": party if (party := str(d.get("otherParty") or "").upper()) in PARTIES else None,
+        "clarity": max(0, min(100, round(c))) if isinstance(c := d.get("clarity"), (int, float)) and not isinstance(c, bool) else None,
     }
 
 

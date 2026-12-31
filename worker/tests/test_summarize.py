@@ -223,3 +223,15 @@ def test_cut_off_summary_is_tried_once_and_permanent():
     with pytest.raises(SummaryError) as e:
         summarize_call(client(), {"text": ""})
     assert e.value.permanent
+
+
+def test_who_the_other_person_is_and_how_clear_the_call_was():
+    good = {**GOOD, "otherParty": "COLLEAGUE", "clarity": 62}
+    out = parse_reply(reply(good), ["Ravi"])
+    assert (out["party"], out["clarity"]) == ("COLLEAGUE", 62)
+    # Missing or odd (an older batch, a bad answer): not a reason to fail a paid summary.
+    out = parse_reply(reply(GOOD), ["Ravi"])
+    assert (out["party"], out["clarity"]) == (None, None)
+    out = parse_reply(reply({**GOOD, "otherParty": "boss", "clarity": 140}), ["Ravi"])
+    assert (out["party"], out["clarity"]) == (None, 100)
+    assert {"otherParty", "clarity"} <= set(SCHEMA["required"])

@@ -64,6 +64,8 @@ export interface CallItem {
   transcript: { language: string | null; tag?: string | null } | null;
   /** Overall AI score (0..100); absent on older servers. */
   score?: number | null;
+  /** A call between our own people: no coaching, no next call plan, not sent to Zoho. */
+  internal?: boolean;
   /** The lead (CRM contact) with this number: its name and owner; null when the number isn't a lead. */
   lead?: { id: string; name: string | null; company: string | null; owner: UserRef | null } | null;
 }
@@ -117,8 +119,8 @@ export interface CallAi {
   onDemand: boolean;
   summaries: boolean;
   scoring: boolean;
-  /** Set when the call is too short for a coaching score: the shortest length (seconds) that gets one. */
-  scoreTooShort?: number | null;
+  /** Why this call gets no coaching score, in plain words (internal, too short, too unclear); null when it can have one. */
+  noScore?: string | null;
   /** The call is still being transcribed (a clicked summary / score follows). */
   transcribing: boolean;
   summaryWorking: boolean;
@@ -128,7 +130,7 @@ export type AiRequest = { state: "done" | "working" } | { state: "unavailable"; 
 export type Sentiment = "positive" | "neutral" | "negative" | "mixed";
 export interface SpeakerRole {
   speaker: string;
-  role: "Agent" | "Customer" | "Unknown";
+  role: "Agent" | "Customer" | "Colleague" | "Unknown";
 }
 export interface CompressionStats {
   compressedCalls: number;

@@ -16,9 +16,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tip, Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DateInput } from "@/components/ui/date-input";
 import { cn } from "@/lib/utils";
-import { Empty, ErrorBox, PageHeader, Pill, ScorePill, Spinner, TalkTag, ViaTag } from "../ui";
+import { Empty, ErrorBox, InternalTag, PageHeader, Pill, ScorePill, Spinner, TalkTag, ViaTag } from "../ui";
 
-const FILTER_KEYS = ["q", "phone", "userId", "ownerId", "direction", "status", "tag", "sentiment", "from", "to", "show"] as const;
+const FILTER_KEYS = ["q", "phone", "userId", "ownerId", "direction", "status", "tag", "sentiment", "internal", "from", "to", "show"] as const;
 
 const DIR_WORD: Record<string, string> = { INCOMING: "Incoming", OUTGOING: "Outgoing", MISSED: "Missed", UNKNOWN: "Unknown" };
 
@@ -146,6 +146,7 @@ export function CallsPage() {
     status: get("status"),
     tag: get("tag"),
     sentiment: get("sentiment"),
+    internal: get("internal"),
     // Dates are India days, whatever the viewer's time zone.
     from: istDayBoundary(get("from"), false),
     to: istDayBoundary(get("to"), true),
@@ -180,9 +181,9 @@ export function CallsPage() {
     setMany(presetRange(k));
   };
 
-  const activeCount = [get("phone"), filters.userId, filters.ownerId, filters.direction, filters.status, show, filters.tag, filters.sentiment, get("from"), get("to")].filter(Boolean).length;
+  const activeCount = [get("phone"), filters.userId, filters.ownerId, filters.direction, filters.status, show, filters.tag, filters.sentiment, filters.internal, get("from"), get("to")].filter(Boolean).length;
   // Only what sits behind "More filters".
-  const moreCount = [filters.userId, filters.ownerId, filters.tag, filters.sentiment, admin && showKey === "all" ? filters.status : ""].filter(Boolean).length;
+  const moreCount = [filters.userId, filters.ownerId, filters.tag, filters.sentiment, filters.internal, admin && showKey === "all" ? filters.status : ""].filter(Boolean).length;
   const [showFilters, setShowFilters] = useState(() => moreCount > 0);
 
   const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/api/users"), enabled: manager });
@@ -255,6 +256,7 @@ export function CallsPage() {
     filters.userId && { key: "user", label: `Called by: ${userName(filters.userId)}`, clear: () => set("userId", "") },
     filters.ownerId && { key: "owner", label: `${userName(filters.ownerId)}'s customers`, clear: () => set("ownerId", "") },
     filters.tag && { key: "tag", label: TAG_LABEL[filters.tag] ?? filters.tag, clear: () => set("tag", "") },
+    filters.internal && { key: "internal", label: filters.internal === "true" ? "Internal calls" : "Without internal calls", clear: () => set("internal", "") },
     filters.sentiment && { key: "sentiment", label: `Customer: ${SENTIMENT_LABEL[filters.sentiment as Sentiment] ?? filters.sentiment}`, clear: () => set("sentiment", "") },
     whenLabel && whenKey !== "any" && { key: "when", label: `When: ${whenLabel}`, clear: () => pickWhen("any") },
     !whenLabel && get("from") && { key: "from", label: `From ${get("from")}`, clear: () => set("from", "") },
@@ -394,6 +396,14 @@ export function CallsPage() {
               </NativeSelect>
             </div>
             <div>
+              <Label htmlFor="f-internal">Internal calls</Label>
+              <NativeSelect id="f-internal" value={get("internal")} onChange={(e) => set("internal", e.target.value)}>
+                <option value="">All calls</option>
+                <option value="true">Only internal calls</option>
+                <option value="false">Without internal calls</option>
+              </NativeSelect>
+            </div>
+            <div>
               <Label htmlFor="f-mood">Customer (AI summary)</Label>
               <NativeSelect id="f-mood" value={get("sentiment")} onChange={(e) => set("sentiment", e.target.value)}>
                 <option value="">Any</option>
@@ -469,6 +479,7 @@ export function CallsPage() {
                           <span className="tabular-nums">{formatDuration(c.durationS)}</span>
                           <ViaTag via={c.via} />
                           <TalkTag tag={c.transcript?.tag} />
+                          <InternalTag internal={c.internal} />
                           {manager && <span className="truncate">{personName(c.user)}</span>}
                           {c.score != null && <ScorePill score={c.score} />}
                         </div>
@@ -527,6 +538,7 @@ export function CallsPage() {
                             <div className="flex flex-wrap items-center gap-1.5">
                               <ResultPill c={c} mine={c.user?.id === me.id} />
                               <TalkTag tag={c.transcript?.tag} />
+                              <InternalTag internal={c.internal} />
                               <ViaTag via={c.via} />
                               <TranscriptIcon status={c.status} />
                             </div>

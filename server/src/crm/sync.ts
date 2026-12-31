@@ -3,6 +3,7 @@
  * matching Contact or Lead. Idempotent: crm_call_id / crm_note_id are updated, never duplicated.
  * See docs/zoho-crm-setup.md.
  */
+import { callKind, internalNumbers } from "../calls/internal.js";
 import { notifyChange } from "../realtime.js";
 import { istKey } from "../activity/stats.js";
 import type { Config } from "../config.js";
@@ -789,6 +790,8 @@ export class CrmSync {
       await clearQueued();
       return "NO_MATCH" as const;
     };
+    // Between our own people (src/calls/internal.ts): nothing for Zoho, and no search paid for. One already there is kept up to date.
+    if (!call.crmCallId && callKind(await internalNumbers(this.db), { ...call, party: call.transcript?.party }) === "INTERNAL") return noMatch();
     let linked: Linked | null = stored ?? (salesOsLead ? { module: "Leads", id: salesOsLead, account: null } : await matchByPhone());
     if (!linked) return noMatch();
 

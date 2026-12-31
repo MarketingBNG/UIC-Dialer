@@ -27,6 +27,8 @@ export const DEFAULT_MODELS: AiModels = {
 
 /** Below this a call is mostly greetings and "not interested" (src/calls/scoreGate.ts). */
 export const DEFAULT_SCORE_MIN_SECONDS = 45;
+/** Below this the transcript is too garbled to judge anyone by (0-100, from the summary; src/calls/scoreGate.ts). */
+export const DEFAULT_SCORE_MIN_CLARITY = 50;
 
 /** Admin AI switches, stored in settings.ai (JSON). Older rows hold only { coaching, briefs } and still parse. */
 export const AiSettings = z.object({
@@ -59,6 +61,10 @@ export const AiSettings = z.object({
   tidyTranscripts: z.boolean(),
   // Calls shorter than this get no coaching score (src/calls/scoreGate.ts); 0 = score every call.
   scoreMinSeconds: z.number({ message: "Shortest call to score must be a number of seconds" }).int().min(0, "Shortest call to score: 0 to 600 seconds").max(600, "Shortest call to score: 0 to 600 seconds"),
+  // Calls whose transcript is less clear than this (0-100, judged by the summary) get no coaching score; 0 = score all.
+  scoreMinClarity: z.number({ message: "Least clear call to score must be a number" }).int().min(0, "Least clear call to score: 0 to 100").max(100, "Least clear call to score: 0 to 100"),
+  // Calls between our own people (src/calls/internal.ts) are transcribed and translated; this adds a summary.
+  internalSummaries: z.boolean(),
   // Transcription gate (src/calls/junk.ts). Recordings shorter than this (with a small file) are not transcribed; 0 = off.
   skipShortSeconds: z.number({ message: "Skip threshold must be a number of seconds" }).int().min(0, "Skip threshold: 0 to 60 seconds").max(60, "Skip threshold: 0 to 60 seconds"),
   // Missed / rejected / blocked / voicemail call-log entries are not transcribed.
@@ -85,6 +91,8 @@ export const defaultsAi = (env: AiEnv): AiSettings => ({
   transcribeNames: true,
   tidyTranscripts: true,
   scoreMinSeconds: DEFAULT_SCORE_MIN_SECONDS,
+  scoreMinClarity: DEFAULT_SCORE_MIN_CLARITY,
+  internalSummaries: true,
   ...DEFAULT_GATE,
 });
 

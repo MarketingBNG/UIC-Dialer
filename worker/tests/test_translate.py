@@ -30,7 +30,8 @@ def test_only_non_english_lines_are_sent_and_timestamps_kept():
     assert [s["en"] for s in out] == ["Hello", "Please send the invoice.", "Okay"]
     assert out[2]["start"] == 2 and usage["model"] == SONNET
     sent = c.calls[0]["messages"][0]["content"]
-    assert "invoice" not in sent and "0|नमस्ते" in sent and "1|theek hai" in sent
+    # The English line is there to be understood by, unnumbered: it is not translated (or paid for) again.
+    assert sent.endswith("0|नमस्ते\n-|Please send the invoice.\n1|theek hai")
     assert c.calls[0]["thinking"] == {"type": "between_tools"}
 
 
@@ -129,3 +130,18 @@ def test_batch_live_fallback_counts_the_failed_batch_reply():
     c.batches = _Batches(reply(["Hello"]))
     res = translate_batch(c, {"j1": segs}, poll_s=0)
     assert isinstance(res["j1"], TranslationError) and res["j1"].usage["input_tokens"] == 40
+
+
+def test_prompt_says_who_is_on_the_call_and_our_words():
+    from worker.translate import about_call
+    job = {"agentName": "Hemlata Khatwani", "customer": {"name": "Naveen Varma", "company": "Cyspace"}, "words": ["ITIN", "Payoneer"]}
+    c = FakeClient(["Hello"])
+    translate_segments(c, [{"text": "नमस्ते"}], about=about_call(job))
+    sent = c.calls[0]["messages"][0]["content"]
+    assert "Hemlata Khatwani" in sent and "Naveen Varma (Cyspace)" in sent and "ITIN, Payoneer" in sent
+    assert "{about}" not in sent
+    # An older server sends none of it.
+    assert about_call({}) == "" and about_call({"customer": None, "words": None}) == ""
+    c = FakeClient(["Hello"])
+    translate_segments(c, [{"text": "नमस्ते"}])
+    assert "{about}" not in c.calls[0]["messages"][0]["content"]

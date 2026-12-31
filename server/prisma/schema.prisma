@@ -350,6 +350,10 @@ model Transcript {
   summaryOutputTokens Int?      @map("summary_output_tokens")
   summaryCostUsd      Float?    @map("summary_cost_usd")
   summarizedAt        DateTime? @map("summarized_at")
+  // From the summary: CUSTOMER | COLLEAGUE | PERSONAL | UNKNOWN (src/calls/internal.ts); null on older summaries.
+  party               String?
+  // From the summary: 0-100, how much of the call can be understood from the transcript (src/calls/scoreGate.ts).
+  clarity             Int?
   // Generated column: to_tsvector('simple', text || ' ' || coalesce(text_en, '')). Created in migration SQL.
   tsv       Unsupported("tsvector")?
   createdAt DateTime                 @default(now()) @map("created_at")
@@ -358,6 +362,16 @@ model Transcript {
   call Call @relation(fields: [callId], references: [id], onDelete: Cascade)
 
   @@map("transcripts")
+}
+
+/// An admin or manager's word on a number (last 10 digits): a colleague, or a customer whatever the saved name says.
+model InternalNumber {
+  key       String   @id
+  internal  Boolean
+  setById   String?  @map("set_by_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("internal_numbers")
 }
 
 model Job {

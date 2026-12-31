@@ -18,6 +18,9 @@ PROMPT = """You coach sales and service staff of USA India CFO (an Indian accoun
 phone call between a staff member and a customer or prospect, one line per utterance ("speaker: text" when speakers
 are known). The staff member on this call is: {agent}.
 {customer}
+The transcript was made by software from a phone line: words are misheard, sentences are cut and a line may be given to
+the wrong speaker. "(?)" marks a guess and "[unclear]" a part nobody could make out. Read the whole call and go by what
+was meant, not by the broken wording. Never invent.
 
 {script}
 
@@ -33,7 +36,8 @@ Return:
 - improvements: up to 5 short, concrete things the staff member should do better next time. Only what the call
   clearly shows. The transcript is made by software that mishears names and words on a phone line and cuts
   sentences: never blame the staff member for a wrong or changing name, odd wording or a broken sentence, and don't
-  guess about things outside the call (such as whether the customer really made an inquiry).
+  guess about things outside the call (such as whether the customer really made an inquiry). Give no advice that
+  comes from an unclear part, and none to repeat or clarify something only because the transcript is garbled there.
 - overall: 0-100 for the whole call (rapport, discovery, handling objections, a clear next step). Judge how the staff
   member handled the call, not how the customer answered: when the customer isn't interested, already has the
   service or has no time, a polite and clear close is a fair result, not a poor call.

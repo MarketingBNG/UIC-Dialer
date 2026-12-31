@@ -37,12 +37,12 @@ class TranscriptLanguageTest {
     }
 
     @Test fun shortCallSaysWhyThereIsNoScore() {
-        val short = call(translated).copy(ai = CallAi(scoreTooShort = 45))
-        assertEquals("Too short to score. Calls under 45 seconds don't get a score.", tooShortToScore(short))
+        val short = call(translated).copy(ai = CallAi(noScore = "Internal call: no coaching."))
+        assertEquals("Internal call: no coaching.", noScoreReason(short))
         assertFalse(canAskAi(short, score = true))
-        assertNull(tooShortToScore(call(translated).copy(ai = CallAi(scoring = true))))
-        assertNull(tooShortToScore(short.copy(transcript = null)))
-        assertNull(tooShortToScore(short.copy(transcript = translated.copy(tag = "VOICEMAIL"))))
+        assertNull(noScoreReason(call(translated).copy(ai = CallAi(scoring = true))))
+        assertNull(noScoreReason(short.copy(transcript = null)))
+        assertNull(noScoreReason(short.copy(transcript = translated.copy(tag = "VOICEMAIL"))))
     }
 
     @Test fun originalWhenChosen() {

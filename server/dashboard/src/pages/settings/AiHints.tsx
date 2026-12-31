@@ -150,8 +150,9 @@ type Draft = Omit<AiGroup, "models" | "transcribeWords" | "transcribeNames" | "t
 /** Only what the admin changed (and only the model choices that changed), so nothing else gets pinned. */
 function changes(start: Draft, v: Draft): GroupTypes["ai"]["patch"] {
   const out: GroupTypes["ai"]["patch"] = {};
-  for (const k of ["summarize", "coaching", "briefs", "briefsOnOpen", "translate", "onDemand", "backlogAuto"] as const) if (v[k] !== start[k]) out[k] = v[k];
+  for (const k of ["summarize", "coaching", "briefs", "briefsOnOpen", "translate", "onDemand", "backlogAuto", "internalSummaries"] as const) if (v[k] !== start[k]) out[k] = v[k];
   if (v.scoreMinSeconds !== start.scoreMinSeconds) out.scoreMinSeconds = v.scoreMinSeconds;
+  if (v.scoreMinClarity !== start.scoreMinClarity) out.scoreMinClarity = v.scoreMinClarity;
   if (v.transcribeLanguage !== start.transcribeLanguage) out.transcribeLanguage = v.transcribeLanguage;
   const models: Partial<AiModels> = {};
   for (const [k] of MODEL_FEATURES) {
@@ -175,12 +176,14 @@ function AiForm({ initial }: { initial: AiGroupView }) {
     onDemand: initial.onDemand,
     backlogAuto: initial.backlogAuto,
     scoreMinSeconds: initial.scoreMinSeconds,
+    scoreMinClarity: initial.scoreMinClarity,
+    internalSummaries: initial.internalSummaries,
     models: startModels,
     transcribeLanguage: initial.transcribeLanguage,
   };
   const { value: v, set, dirty } = useDraft(start);
   const save = useSaveGroup("ai");
-  const invalid = rangeError([["Shortest call to score", v.scoreMinSeconds, 0, 600]]);
+  const invalid = rangeError([["Shortest call to score", v.scoreMinSeconds, 0, 600], ["Least clear call to score", v.scoreMinClarity, 0, 100]]);
   const langId = useId();
   // Only known once a worker claimed such a job in the last 10 minutes.
   const workerOff = [v.coaching && initial.workerScoring === false && "coaching", v.briefs && !v.briefsOnOpen && initial.workerBriefs === false && "next call plans"].filter(Boolean);
@@ -199,6 +202,13 @@ function AiForm({ initial }: { initial: AiGroupView }) {
           hint={needsSummary}
           checked={v.summarize}
           onChange={(x) => set("summarize", x)}
+        />
+        <SwitchRow
+          label="Summaries for internal calls"
+          hint="Calls between our own people are always transcribed and translated, never coached and not sent to Zoho. Off: no summary either (saves AI credits)."
+          checked={v.internalSummaries}
+          disabled={!v.summarize}
+          onChange={(x) => set("internalSummaries", x)}
         />
         <SwitchRow
           label="Only when someone clicks (saves AI credits)"
@@ -242,6 +252,15 @@ function AiForm({ initial }: { initial: AiGroupView }) {
           max={600}
           value={v.scoreMinSeconds}
           onChange={(x) => set("scoreMinSeconds", x)}
+        />
+        <NumberField
+          label="Least clear call to score"
+          hint="The summary rates how much of a call can be understood, 0 to 100. Below this, the call shows “Too unclear to score”, so nobody is judged by a garbled transcript. 0 = score every call."
+          suffix="out of 100"
+          min={0}
+          max={100}
+          value={v.scoreMinClarity}
+          onChange={(x) => set("scoreMinClarity", x)}
         />
         <SwitchRow
           label="Next call plans"

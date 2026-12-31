@@ -4,7 +4,8 @@ import { claudeCostUsd } from "../translation/cost.js";
 import { dncExistsSql } from "../activity/dnc.js";
 import { ON_TAP, classifyTranscript } from "../calls/junk.js";
 import { getGateSettings } from "../adminSettings/ai.js";
-import { scoreMinSeconds, talkSecondsSql, tooShortReason, tooShortToScore } from "../calls/scoreGate.js";
+import { internalNumbers, kindOfCall, partyToKeep, phoneKey } from "../calls/internal.js";
+import { noScoreText, scoreLimits, talkSecondsSql, whyNoScore } from "../calls/scoreGate.js";
 import { ON_CLICK_PRIORITY } from "../fireflies/waiting.js";
 import { callDetailData, emitEvent } from "../webhooks/events.js";
 
@@ -113,7 +114,7 @@ export async function completeJob(
   jobId: string,
   workerId: string,
   result: TranscriptResult,
-  opts: { translate?: boolean; compress?: boolean; summarize?: boolean; coaching?: boolean; onDemand?: boolean } = {},
+  opts: { translate?: boolean; compress?: boolean; summarize?: boolean; coaching?: boolean; onDemand?: boolean; internalSummaries?: boolean } = {},
 ) {
   // Settings > AI > Transcription gate: when tagging is off nothing is tagged.
   const tagOn = (await getGateSettings(db)).tagJunkTranscripts;
@@ -219,7 +220,7 @@ export async function completeTranslation(
   jobId: string,
   workerId: string,
   result: TranslationResult,
-  opts: { summarize?: boolean; coaching?: boolean; onDemand?: boolean } = {},
+  opts: { summarize?: boolean; coaching?: boolean; onDemand?: boolean; internalSummaries?: boolean } = {},
 ) {
   const cost = await recordTranslationCost(db, jobId, result.model, result.usage);
   return db.$transaction(async (tx) => {
@@ -404,6 +405,8 @@ const EMPTY_SUMMARY = {
   summaryOutputTokens: null,
   summaryCostUsd: null,
   summarizedAt: null,
+  party: null,
+  clarity: null,
 };
 
 /** Open = still to be paid for or being paid for: never a second paid job of the same kind for a call. */
@@ -414,9 +417,10 @@ export { ON_CLICK_PRIORITY };
  * Once a call's text is final (transcribed, or translated): what AI to run on it. Automatic mode: the summary (the
  * score follows it). AI on click (Settings > AI): only what someone asked for, the summary and / or the score.
  */
-async function queueAfterText(tx: Tx, callId: string, priority: number, opts: { summarize?: boolean; coaching?: boolean; onDemand?: boolean }) {
+async function queueAfterText(tx: Tx, callId: string, priority: number, opts: { summarize?: boolean; coaching?: boolean; onDemand?: boolean; internalSummaries?: boolean }) {
   if (!opts.onDemand) {
-    if (opts.summarize) await queueSummary(tx, callId, priority);
+    // Between our own people: transcript and translation, and a summary only when Settings > AI says so.
+    if (opts.summarize && (opts.internalSummaries || (await kindOfCall(tx, callId)) !== "INTERNAL")) await queueSummary(tx, callId, priority);
     return;
   }
   const c = await tx.call.findUnique({ where: { id: callId }, select: { summaryRequestedAt: true, scoreRequestedAt: true } });
@@ -424,15 +428,12 @@ async function queueAfterText(tx: Tx, callId: string, priority: number, opts: { 
   if (c?.scoreRequestedAt && opts.coaching) await queueScore(tx, callId, Math.max(priority, ON_CLICK_PRIORITY));
 }
 
-async function tooShort(tx: Tx, callId: string): Promise<boolean> {
-  const c = await tx.call.findUnique({ where: { id: callId }, select: { id: true, durationS: true } });
-  return !!c && (await tooShortToScore(tx, [c])).has(callId);
-}
+const scorable = async (tx: Tx, callId: string) => !(await whyNoScore(tx, [callId])).has(callId);
 
 /** Queues a score job unless one is open (a score reads the transcript, not the summary). */
 async function queueScore(tx: Tx, callId: string, priority: number): Promise<void> {
   const t = await tx.transcript.findUnique({ where: { callId }, select: { text: true, textEn: true, tag: true } });
-  if (!t || t.tag || !(t.textEn ?? t.text ?? "").trim() || (await tooShort(tx, callId))) return;
+  if (!t || t.tag || !(t.textEn ?? t.text ?? "").trim() || !(await scorable(tx, callId))) return;
   const open = await tx.job.findFirst({ where: { callId, kind: "score", status: { in: [...OPEN_JOB] } }, select: { id: true } });
   if (!open) await tx.job.create({ data: { callId, kind: "score", priority } });
 }
@@ -456,6 +457,8 @@ export interface SummaryResult {
   sentiment: (typeof SENTIMENTS)[number];
   tags: string[];
   speakerRoles: { speaker: string; role: (typeof SPEAKER_ROLES)[number] }[];
+  party?: string | null | undefined;
+  clarity?: number | null | undefined;
   usage?: TranslationUsage | undefined;
 }
 
@@ -482,6 +485,8 @@ export async function completeSummary(
         sentiment: result.sentiment,
         tags: result.tags,
         speakerRoles: result.speakerRoles,
+        party: await partyToKeep(tx, job.callId, result.party),
+        clarity: result.clarity ?? null,
         summaryModel: result.model,
         summaryInputTokens: result.usage?.inputTokens ?? null,
         summaryOutputTokens: result.usage?.outputTokens ?? null,
@@ -492,15 +497,15 @@ export async function completeSummary(
     if (count !== 1) return false;
     await tx.job.update({ where: { id: job.id }, data: { status: "DONE", lockedAt: null, lastError: null, finishedAt: new Date() } });
     // AI scoring (SCORE_ENABLED) reads the summarized call; queued with the summary's priority.
-    if (opts.score && !(await tooShort(tx, job.callId))) {
+    if (opts.score && (await scorable(tx, job.callId))) {
       // Any open score job (also one running or waiting for budget) covers it: never two paid score calls at once.
       const open = await tx.job.findFirst({
         where: { callId: job.callId, kind: "score", status: { in: ["QUEUED", "RUNNING", "WAITING_BUDGET"] } },
         select: { id: true },
       });
       if (!open) await tx.job.create({ data: { callId: job.callId, kind: "score", priority: job.priority } });
-    } else if (opts.brief) {
-      // No score coming (coaching off, or too short to score): the plan is built from the summary alone. Otherwise the score queues it.
+    } else if (opts.brief && !(await kindOfCall(tx, job.callId))) {
+      // No score coming (coaching off, or a call that gets no score): the plan is built from the summary alone. Otherwise the score queues it.
       await queueBrief(tx, job.callId, job.priority);
     }
     return true;
@@ -511,7 +516,8 @@ export async function completeSummary(
  * Queues a summarize job (priority 0, so the worker batches them) for every transcript without a summary,
  * skipping calls whose English translation is still on its way (that queues the summary itself when enabled).
  */
-export async function queueSummaryBackfill(db: Db): Promise<number> {
+export async function queueSummaryBackfill(db: Db, opts: { internalSummaries?: boolean } = {}): Promise<number> {
+  const skip = opts.internalSummaries === false ? (await internalNumbers(db)).phones : [];
   return db.$executeRaw`
     INSERT INTO "jobs" ("id", "call_id", "kind", "priority", "status", "attempts", "run_after", "created_at", "updated_at")
     SELECT gen_random_uuid(), t."call_id", 'summarize', 0, 'QUEUED', 0, now(), now(), now()
@@ -519,6 +525,7 @@ export async function queueSummaryBackfill(db: Db): Promise<number> {
     WHERE t."summary" IS NULL
       -- Retention blanks old transcripts; a Claude job on one would bump updated_at and re-sync an empty note to Zoho.
       AND t."text" <> ''
+      AND NOT EXISTS (SELECT 1 FROM "calls" c WHERE c."id" = t."call_id" AND c."phone_e164" = ANY(${skip}))
       AND NOT EXISTS (
         SELECT 1 FROM "jobs" j
         WHERE j."call_id" = t."call_id" AND j."status" IN ('QUEUED', 'RUNNING')
@@ -604,7 +611,8 @@ export async function requestAi(db: Db, callId: string, kind: AiKind, opts: { tr
       },
     });
     if (!call) return { state: "unavailable", reason: "Call not found." };
-    if (kind === "score" && (await tooShortToScore(tx, [call])).has(callId)) return { state: "unavailable", reason: tooShortReason(await scoreMinSeconds(tx)) };
+    const why = kind === "score" ? (await whyNoScore(tx, [callId])).get(callId) : undefined;
+    if (why) return { state: "unavailable", reason: await noScoreText(tx, why) };
     if (kind === "transcript" ? call.transcript : kind === "summary" ? call.transcript?.summary : call.score) return { state: "done" };
     const jobKind = kind === "summary" ? "summarize" : "score";
     const open = (k: string) => tx.job.findFirst({ where: { callId, kind: k, status: { in: [...OPEN_JOB] } }, orderBy: { createdAt: "desc" }, select: { id: true, status: true } });
@@ -659,13 +667,17 @@ export async function requestAi(db: Db, callId: string, kind: AiKind, opts: { tr
 
 /** Queues a score job (priority 0) for every summarized call long enough to score, without a score or an open score job. */
 export async function queueScoreBackfill(db: Db): Promise<number> {
-  const min = await scoreMinSeconds(db);
+  const { scoreMinSeconds: min, scoreMinClarity } = await scoreLimits(db);
+  const { phones } = await internalNumbers(db);
   return db.$executeRaw`
     INSERT INTO "jobs" ("id", "call_id", "kind", "priority", "status", "attempts", "run_after", "created_at", "updated_at")
     SELECT gen_random_uuid(), t."call_id", 'score', 0, 'QUEUED', 0, now(), now(), now()
     FROM "transcripts" t
     JOIN "calls" c ON c."id" = t."call_id"
     WHERE t."summary" IS NOT NULL
+      AND NOT (c."phone_e164" IS NOT NULL AND c."phone_e164" = ANY(${phones}))
+      AND COALESCE(t."party", '') NOT IN ('COLLEAGUE', 'PERSONAL')
+      AND COALESCE(t."clarity", 100) >= ${scoreMinClarity}
       AND (${min} <= 0 OR COALESCE(${talkSecondsSql("c", "t")}, ${min}) >= ${min})
       AND NOT EXISTS (SELECT 1 FROM "call_scores" s WHERE s."call_id" = t."call_id")
       AND NOT EXISTS (
@@ -681,11 +693,14 @@ const OPEN_STATUSES = Prisma.raw(`('QUEUED', 'RUNNING', 'WAITING_BUDGET')`);
 
 /**
  * Queues a brief job for the contact with this call's number. Nothing when the call has no number, no contact has
- * that number, the number is on the do-not-call list, or a brief job is already open for the number (a burst of
+ * that number, the number is on the do-not-call list or a colleague's, or a brief job is already open for the number (a burst of
  * calls shares one job; it reads all of them when claimed). The job's call is the call that triggered it.
  * Returns true when a job was queued.
  */
 export async function queueBrief(tx: Tx | Db, callId: string, priority: number): Promise<boolean> {
+  const { internal } = await internalNumbers(tx);
+  const call = await tx.call.findUnique({ where: { id: callId }, select: { phoneE164: true } });
+  if (internal.has(phoneKey(call?.phoneE164) ?? "")) return false;
   const n = await tx.$executeRaw`
     INSERT INTO "jobs" ("id", "call_id", "kind", "priority", "status", "attempts", "run_after", "created_at", "updated_at")
     SELECT gen_random_uuid(), c."id", 'brief', ${priority}, 'QUEUED', 0, now(), now(), now()

@@ -154,6 +154,21 @@ export function TalkTag({ tag }: { tag?: string | null }) {
   );
 }
 
+/** A call between our own people (src/calls/internal.ts on the server). */
+export function InternalTag({ internal }: { internal?: boolean }) {
+  if (!internal) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Pill tone="neutral" tabIndex={0}>
+          Internal call
+        </Pill>
+      </TooltipTrigger>
+      <TooltipContent>Between our own people: no coaching and no next call plan, and not sent to Zoho.</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function StatusBadge({
   status,
   logType,

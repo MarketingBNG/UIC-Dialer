@@ -15,7 +15,9 @@ import { firefliesUsage } from "../fireflies/budget.js";
 import { compressionStats, queueCompressionBackfill, queueSummaryBackfill, queueTranslationBackfill, requestAi, retryTranscription } from "../jobs/queue.js";
 import { getAiSettings } from "../adminSettings/ai.js";
 import { BOM, CSV_HEADER, csvLines } from "../calls/export.js";
-import { tooShortToScore } from "../calls/scoreGate.js";
+import { callKind, internalNumbers, internalWhere, phoneKey } from "../calls/internal.js";
+import { invalidateSettings } from "../adminSettings/index.js";
+import { noScoreText, whyNoScore } from "../calls/scoreGate.js";
 import { loadFixer, sameInEnglish, tidyTranscript } from "../calls/tidy.js";
 import { activeCliqUrl, getAlertSettings } from "../adminSettings/alerts.js";
 import { getCallingSettings } from "../adminSettings/calling.js";
@@ -58,6 +60,8 @@ const ListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   /** Calls the transcriber tagged (no real talk): VOICEMAIL, NO_SPEECH, NETWORK_MESSAGE, or ANY of them. */
   tag: z.enum(["VOICEMAIL", "NO_SPEECH", "NETWORK_MESSAGE", "ANY"]).optional(),
+  /** true: only calls between our own people; false: without them (src/calls/internal.ts). */
+  internal: z.enum(["true", "false"]).optional(),
   /** true: the call connected (as the Calls page's "Answered"); false: it did not. */
   answered: z.enum(["true", "false"]).optional(),
   /** The customer's mood from the AI summary (the call score's when the summary has none). */
@@ -137,7 +141,7 @@ function prefixQuery(q: string): string | null {
  * user may see. Mirrors callScope() in guards.ts. Matches words said (prefix), the call's contact
  * name, the lead's name or company, and the number; calls with no transcript can match too.
  */
-function searchCallIds(db: Deps["db"], user: User, q: z.infer<typeof ListQuery> & { q: string }) {
+async function searchCallIds(db: Deps["db"], user: User, q: z.infer<typeof ListQuery> & { q: string }) {
   const like = `%${q.q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
   const match: Prisma.Sql[] = [
     Prisma.sql`c."contact_name" ILIKE ${like}`,
@@ -160,6 +164,11 @@ function searchCallIds(db: Deps["db"], user: User, q: z.infer<typeof ListQuery> 
   // The other list filters too, so the LIMIT doesn't spend its rows on calls listWhere then drops.
   if (q.phone) where.push(Prisma.sql`c."phone_e164" LIKE ${`%${phoneSearchDigits(q.phone)}%`}`);
   if (q.ownerId) where.push(Prisma.sql`EXISTS (SELECT 1 FROM "contacts" o WHERE o."phone_e164" = c."phone_e164" AND o."owner_id" = ${q.ownerId}::uuid)`);
+  if (q.internal) {
+    const n = await internalNumbers(db);
+    const yes = Prisma.sql`COALESCE(c."phone_e164" = ANY(${n.phones}) OR (t."party" = 'COLLEAGUE' AND NOT COALESCE(right(c."phone_e164", 10) = ANY(${[...n.customer]}), false)), false)`;
+    where.push(q.internal === "true" ? yes : Prisma.sql`NOT ${yes}`);
+  }
   if (q.tag) where.push(q.tag === "ANY" ? Prisma.sql`t."tag" IS NOT NULL` : Prisma.sql`t."tag" = ${q.tag}`);
   if (q.sentiment) {
     where.push(Prisma.sql`COALESCE(t."sentiment", (SELECT s."sentiment" FROM "call_scores" s WHERE s."call_id" = c."id")) = ${q.sentiment}`);
@@ -218,6 +227,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     if (q.answered) and.push(q.answered === "true" ? ANSWERED_WHERE : NOT_ANSWERED_WHERE);
     if (q.tag) and.push({ transcript: { tag: q.tag === "ANY" ? { not: null } : q.tag } });
     if (q.sentiment) and.push(sentimentWhere(q.sentiment));
+    if (q.internal) and.push(await internalWhere(deps.db, q.internal === "true"));
     if (Number(q.v ?? "1") < 2) and.push({ status: { not: "NO_RECORDING" } });
     if (q.phone) and.push({ phoneE164: { contains: phoneSearchDigits(q.phone) } });
     if (q.from || q.to) {
@@ -257,14 +267,15 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
         simSlot: true,
         simCarrier: true,
         user: { select: { id: true, name: true, email: true } },
-        transcript: { select: { language: true, tag: true } },
+        transcript: { select: { language: true, tag: true, party: true } },
         score: { select: { overall: true } },
       },
     });
     const more = rows.length > q.limit;
     const page = more ? rows.slice(0, q.limit) : rows;
     const from = await fromNumbers(deps.db, page);
-    const short = await tooShortToScore(deps.db, page.filter((c) => c.score));
+    const noScore = await whyNoScore(deps.db, page.filter((c) => c.score).map((c) => c.id));
+    const numbers = await internalNumbers(deps.db);
     // The lead (CRM contact) each call belongs to, by number: its real name and owner.
     const phones = [...new Set(page.map((c) => c.phoneE164).filter((p): p is string => !!p))];
     const leads = phones.length
@@ -275,7 +286,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
       : [];
     const leadBy = new Map(leads.map(({ phoneE164, ...l }) => [phoneE164, l]));
     const items = page.map(({ score, deviceId: _d, simKey: _k, ...c }, i) => ({
-      ...c, ...from[i], score: short.has(c.id) ? null : (score?.overall ?? null), lead: (c.phoneE164 && leadBy.get(c.phoneE164)) || null,
+      ...c, ...from[i], score: noScore.has(c.id) ? null : (score?.overall ?? null), internal: callKind(numbers, { ...c, party: c.transcript?.party }) === "INTERNAL", lead: (c.phoneE164 && leadBy.get(c.phoneE164)) || null,
     }));
     // searchCapped: the search hit SEARCH_LIMIT, so older matches are left out (UI says "narrow your search").
     return { items, nextCursor: more ? items.at(-1)?.id : null, searchCapped: capped };
@@ -378,12 +389,14 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     const aiSet = await getAiSettings(deps.db, deps.config);
     const before = pending("transcribe") || pending("translate");
     const summaryWorking = pending("summarize") || (!!call.summaryRequestedAt && before);
-    // Too short for a fair score (src/calls/scoreGate.ts): no score, no button, a line saying why.
-    const tooShort = (await tooShortToScore(deps.db, [call])).has(call.id);
-    const scoreWorking = !tooShort && (pending("score") || (!!call.scoreRequestedAt && before));
+    // No score for this call (src/calls/scoreGate.ts: internal, too short, too unclear): no button, a line saying why.
+    const why = (await whyNoScore(deps.db, [call.id])).get(call.id);
+    const scoreWorking = !why && (pending("score") || (!!call.scoreRequestedAt && before));
     const ai = {
-      onDemand: aiSet.onDemand, summaries: aiSet.summarize, scoring: aiSet.coaching && !tooShort,
-      scoreTooShort: aiSet.coaching && tooShort ? aiSet.scoreMinSeconds : null, transcribing: pending("transcribe"), summaryWorking, scoreWorking,
+      onDemand: aiSet.onDemand, summaries: aiSet.summarize, scoring: aiSet.coaching && !why,
+      noScore: aiSet.coaching && why ? await noScoreText(deps.db, why) : null,
+      // Phones from before noScore.
+      scoreTooShort: aiSet.coaching && why === "short" ? aiSet.scoreMinSeconds : null, transcribing: pending("transcribe"), summaryWorking, scoreWorking,
     };
     // Latest transcription job: why there is no transcript yet (budget wait, failure) in plain words on the page.
     // Latest transcription (no transcript yet) or summary (transcript without summary) job: the call page says why in
@@ -399,6 +412,12 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
     const transcript = tidied
       ? { ...tidied, sameInEnglish: !!tidied.textEn && sameInEnglish(tidied.segments), translationPending: pending("translate"), summaryPending: summaryWorking }
       : null;
+    // Between our own people there is no customer: no customer mood, and the other voice is a colleague.
+    if (transcript && why === "internal") {
+      transcript.sentiment = null;
+      const roles = transcript.speakerRoles as { speaker: string; role: string }[] | null;
+      if (Array.isArray(roles)) transcript.speakerRoles = roles.map((r) => (r?.role === "Customer" ? { ...r, role: "Colleague" } : r));
+    }
     const crm = {
       enabled: !!deps.crm,
       status: call.crmStatus,
@@ -410,7 +429,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
       attempts: call.crmAttempts,
     };
     const { crmStatus: _a, crmCallId: _b, crmNoteId: _c, crmRecordModule: _d, crmRecordId: _e, crmSyncedAt: _f, crmSyncError: _g, crmAttempts: _h, crmQueuedAt: _i, crmNextAttemptAt: _j, crmLockedUntil: _k, score: s, ...rest } = call;
-    const score = s && !tooShort
+    const score = s && !why
       ? {
           overall: s.overall,
           scriptAdherence: s.scriptAdherence,
@@ -424,7 +443,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
         }
       : null;
     const [from] = await fromNumbers(deps.db, [call]);
-    return { ...rest, ...from, transcript, crm, fileSize: call.fileSize?.toString() ?? null, bytesSaved: call.bytesSaved?.toString() ?? null, score, scorePending: scoreWorking, transcribeJob, summaryJob, ai };
+    return { ...rest, ...from, transcript, crm, fileSize: call.fileSize?.toString() ?? null, bytesSaved: call.bytesSaved?.toString() ?? null, score, scorePending: scoreWorking, transcribeJob, summaryJob, ai, internal: why === "internal" };
   });
 
   /**
@@ -443,6 +462,23 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
       return r;
     });
   }
+
+  /**
+   * "This is a colleague" / "This is a customer" on a call: an admin or manager's word on its number, for all its calls.
+   * Not for reps: it takes calls out of their coaching.
+   */
+  app.put("/api/calls/:id/internal", managers, async (req) => {
+    const { internal } = z.object({ internal: z.boolean() }).parse(req.body);
+    const call = await deps.db.call.findFirst({ where: { AND: [{ id: idParam(req) }, callScope(currentUser(req))] }, select: { id: true, phoneE164: true } });
+    if (!call) throw new HttpError(404, "Not found");
+    const key = phoneKey(call.phoneE164);
+    if (!key) throw new HttpError(409, "This call has no full phone number.");
+    const data = { internal, setById: currentUser(req).id };
+    await deps.db.internalNumber.upsert({ where: { key }, create: { key, ...data }, update: data });
+    invalidateSettings();
+    await audit(req, "SETTINGS_CHANGE", call.id, { internalNumber: key.slice(-4), internal });
+    return { internal };
+  });
 
   /** Audio playback with HTTP Range support (seeking in the browser player). `?download=1` saves the file (audited). */
   app.get("/api/calls/:id/audio", anyone, async (req, reply) => {
@@ -767,7 +803,7 @@ export async function dashboardRoutes(app: FastifyInstance, deps: Deps) {
 
   /** Queues an AI summary for every transcript that doesn't have one yet (counts toward the Claude cap). */
   app.post("/api/admin/summarize-backfill", admins, async (req) => {
-    const queued = await queueSummaryBackfill(deps.db);
+    const queued = await queueSummaryBackfill(deps.db, await getAiSettings(deps.db, deps.config));
     req.log.info({ queued, by: currentUser(req).id }, "summary backfill queued");
     return { queued };
   });

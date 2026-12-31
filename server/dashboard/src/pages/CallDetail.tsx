@@ -21,7 +21,7 @@ import {
 import { useMe } from "../App";
 import { formatBytes, formatDuration, formatWhen, fromLabel, parseSegments, personName } from "../format";
 import { CallButton } from "../dialer";
-import { ArrowLeft, CalendarClock, Check, ChevronDown, Copy, Download, Info, Loader2, MoreHorizontal, Pause, Pencil, Play, RefreshCw, Trash2, X } from "lucide-react";
+import { ArrowLeft, CalendarClock, Check, ChevronDown, Copy, Download, Info, Loader2, MoreHorizontal, Pause, Pencil, Play, RefreshCw, Trash2, Users, X } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -49,7 +49,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import { callRowStatusText, noTranscriptReason } from "../callStatus";
-import { DirectionTag, ErrorBox, FormError, Spinner, StatusBadge, TalkTag, ViaTag } from "../ui";
+import { DirectionTag, ErrorBox, FormError, InternalTag, Spinner, StatusBadge, TalkTag, ViaTag } from "../ui";
 
 const SPEEDS = [1, 1.25, 1.5, 2];
 
@@ -130,6 +130,14 @@ export function CallDetailPage() {
     },
   });
 
+  const mark = useMutation({
+    mutationFn: (internal: boolean) => api<{ internal: boolean }>(`/api/calls/${id}/internal`, { method: "PUT", body: { internal } }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["call", id] });
+      void qc.invalidateQueries({ queryKey: ["calls"] });
+    },
+  });
+
   /** Seek and play. Before metadata loads (iOS Safari), seek once it arrives. */
   const playFrom = (ms: number) => {
     const a = audioRef.current;
@@ -187,6 +195,8 @@ export function CallDetailPage() {
   // One plain sentence: why there is no transcript or summary (skipped, voicemail, budget wait, ...).
   const reason = noTranscriptReason(c);
   const canDelete = me.role === "ADMIN";
+  // Admins and managers say whether a number is a colleague's; it counts for every call with it.
+  const canMark = isManager(me.role) && (number ?? "").replace(/\D/g, "").length >= 10;
 
   return (
     <>
@@ -206,7 +216,7 @@ export function CallDetailPage() {
               {c.durationS != null && c.durationS > 0 && <span>· {formatDuration(c.durationS)}</span>}
             </p>
           </div>
-          {(hasAudio || canDelete) && (
+          {(hasAudio || canDelete || canMark) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" className="size-11" aria-label="More actions">
@@ -227,6 +237,11 @@ export function CallDetailPage() {
                     <RefreshCw /> Transcribe again
                   </DropdownMenuItem>
                 )}
+                {canMark && (
+                  <DropdownMenuItem disabled={mark.isPending} onSelect={() => mark.mutate(!c.internal)}>
+                    <Users /> {c.internal ? "This is a customer, not a colleague" : "This is a colleague (internal call)"}
+                  </DropdownMenuItem>
+                )}
                 {canDelete && (
                   <DropdownMenuItem variant="destructive" onSelect={() => setConfirmDelete(true)}>
                     <Trash2 /> Delete call
@@ -238,6 +253,7 @@ export function CallDetailPage() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge status={c.status} logType={c.logType} direction={c.direction} durationS={c.durationS} />
+          <InternalTag internal={c.internal} />
           {contactDetail.data && <OutcomeOfCall callId={c.id} detail={contactDetail.data} />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -255,6 +271,7 @@ export function CallDetailPage() {
         </div>
       </div>
 
+      {mark.isError && <ErrorBox error={mark.error} />}
       {reason && !processingSteps(c).some((st) => st.state !== "done") ? (
         <Alert role="status" className="mb-4">
           <Info aria-hidden />
@@ -312,6 +329,9 @@ export function CallDetailPage() {
               )}
             </div>
           </div>
+          {english && /\(\?\)|\[unclear\]/.test(c.transcript?.textEn ?? "") && (
+            <p className="mb-2 text-xs text-muted-foreground">(?) marks a best guess, [unclear] a part that could not be made out.</p>
+          )}
           {!c.transcript ? (
             <p className="text-sm text-muted-foreground">{reason ?? result.explanation}</p>
           ) : segments.length ? (
@@ -352,11 +372,11 @@ export function CallDetailPage() {
         <div className="space-y-4 lg:order-2">
         {c.transcript?.summary ? <SummaryCard t={c.transcript} /> : <AiAsk c={c} kind="summary" />}
 
-        {c.ai?.scoreTooShort != null ? (
+        {c.ai?.noScore ? (
           c.transcript && !c.transcript.tag && (
             <Card role="region" aria-label="Coaching" className="p-4 text-sm text-muted-foreground">
               <p>
-                <span className="font-semibold text-foreground">Coaching</span> · Too short to score. Calls under {c.ai.scoreTooShort} seconds don't get a score.
+                <span className="font-semibold text-foreground">Coaching</span> · {c.ai.noScore}
               </p>
             </Card>
           )
@@ -420,7 +440,7 @@ export function CallDetailPage() {
                   </>
                 )}
               </dl>
-              {c.crm?.enabled && <CrmStatus callId={c.id} crm={c.crm} isAdmin={me.role === "ADMIN"} syncable={c.status === "TRANSCRIBED" || c.via === "LAPTOP" || c.via === "APP"} />}
+              {c.crm?.enabled && !(c.internal && c.crm.status !== "SYNCED") && <CrmStatus callId={c.id} crm={c.crm} isAdmin={me.role === "ADMIN"} syncable={c.status === "TRANSCRIBED" || c.via === "LAPTOP" || c.via === "APP"} />}
             </div>
           </CollapsibleContent>
 </Collapsible>

@@ -314,6 +314,8 @@ data class CallDetail(
     val skipReason: String? = null,
     /** AI on click (Settings > AI); null on older servers (automatic summaries). */
     val ai: CallAi? = null,
+    /** A call between our own people: no coaching. */
+    val internal: Boolean = false,
 )
 
 /** What the call screen offers when summaries / scores are made only on click. */
@@ -321,8 +323,8 @@ data class CallDetail(
     val onDemand: Boolean = false,
     val summaries: Boolean = false,
     val scoring: Boolean = false,
-    /** Set when the call is too short for a score: the shortest length (seconds) that gets one. */
-    val scoreTooShort: Int? = null,
+    /** Why this call gets no score, in plain words (internal, too short, too unclear). */
+    val noScore: String? = null,
     /** Still being transcribed: a clicked summary / score follows. */
     val transcribing: Boolean = false,
     val summaryWorking: Boolean = false,

@@ -2,7 +2,8 @@ import type { Db } from "../db.js";
 import type { Prisma, User } from "../generated/prisma/client.js";
 import { callScope } from "../auth/guards.js";
 import { isDnc } from "../activity/dnc.js";
-import { tooShortToScore } from "../calls/scoreGate.js";
+import { callKind, internalNumbers, phoneKey } from "../calls/internal.js";
+import { whyNoScore } from "../calls/scoreGate.js";
 
 /** Calls (with a summary) and notes a next call plan reads. */
 export const BRIEF_MAX_CALLS = 8;
@@ -58,8 +59,8 @@ export async function briefContext(db: Db, callId: string) {
       },
     },
   });
-  // A very short call's score says little about the customer: the plan goes by its summary.
-  const short = await tooShortToScore(db, calls.filter((c) => c.score));
+  // A score that isn't shown (very short or unclear call) says little about the customer: the plan goes by its summary.
+  const hidden = await whyNoScore(db, calls.filter((c) => c.score).map((c) => c.id));
   const notes = await db.activity.findMany({
     where: { contactId: contact.id, note: { not: null } },
     orderBy: { occurredAt: "desc" },
@@ -89,7 +90,7 @@ export async function briefContext(db: Db, callId: string) {
         repName: userName(c.user),
         summary: c.transcript?.summary ?? "",
         outcome: act ? (act.outcomeDef?.label ?? act.outcome ?? null) : null,
-        ...(c.score && !short.has(c.id)
+        ...(c.score && !hidden.has(c.id)
           ? {
               score: {
                 overall: c.score.overall,
@@ -117,12 +118,16 @@ const ON_OPEN_RETRY_MS = 60 * 60_000;
  * nothing summarized yet, the plan is up to date, this user may not see it, or a job for that call was just tried.
  */
 export async function briefDueOnOpen(db: Db, user: User, contact: { id: string; phoneE164: string }): Promise<string | null> {
+  // A colleague's number: no next call plan.
+  const numbers = await internalNumbers(db);
+  if (numbers.internal.has(phoneKey(contact.phoneE164) ?? "")) return null;
   const last = await db.call.findFirst({
     where: { phoneE164: contact.phoneE164, transcript: { summary: { not: null } } },
     orderBy: { startedAt: "desc" },
-    select: { id: true },
+    select: { id: true, phoneE164: true, contactName: true, transcript: { select: { party: true } } },
   });
-  if (!last) return null;
+  // The last call was with a colleague or personal: nothing to plan from it.
+  if (!last || callKind(numbers, { ...last, party: last.transcript?.party })) return null;
   const row = await db.contactBrief.findUnique({ where: { contactId: contact.id }, select: { contactId: true } });
   if (row && !(await staleBriefs(db, [contact.id])).has(contact.id)) return null;
   if (!(await sourcesVisible(db, user, contact.phoneE164))) return null;
@@ -206,7 +211,7 @@ async function briefDto(db: Db, phoneE164: string, row: BriefRow) {
   };
 }
 
-/** The newest call score on this number among the calls this user may see (calls too short to score are passed over). */
+/** The newest call score on this number among the calls this user may see (calls that get no score are passed over). */
 export async function lastCoaching(db: Db, user: User, phoneE164: string) {
   const scored = await db.call.findMany({
     where: { AND: [callScope(user), { phoneE164, score: { isNot: null } }] },
@@ -214,8 +219,8 @@ export async function lastCoaching(db: Db, user: User, phoneE164: string) {
     take: 20,
     select: { id: true, startedAt: true, durationS: true, score: { select: { overall: true, strengths: true, improvements: true, nextStep: true } } },
   });
-  const short = await tooShortToScore(db, scored);
-  const c = scored.find((x) => !short.has(x.id));
+  const hidden = await whyNoScore(db, scored.map((x) => x.id));
+  const c = scored.find((x) => !hidden.has(x.id));
   if (!c?.score) return null;
   return {
     callId: c.id,

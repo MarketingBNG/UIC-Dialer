@@ -17,7 +17,7 @@ import structlog
 from .config import Settings
 from .pii import mask_segments
 from .batches import BatchCancelled
-from .translate import TranslationError, translate_batch, translate_segments
+from .translate import TranslationError, about_call, translate_batch, translate_segments
 
 CLAIM_MAX = 20  # server limit per /internal/jobs/claim
 
@@ -231,7 +231,7 @@ class Translator:
         try:
             segs = segments_of(self.api.get_transcript(job["callId"]))
             model = self.model_for(job)
-            out, usage = translate_segments(self.client, segs, model=model)
+            out, usage = translate_segments(self.client, segs, model=model, about=about_call(job))
             self.api.post_translation(job_id, translation_payload(out, usage, model, False,
                                                                        bool(job.get("maskPii"))))
             log.info("translated", job_id=job_id, call_id=job["callId"], batch=False)
@@ -282,6 +282,7 @@ class Translator:
             return
         try:
             results = translate_batch(self.client, calls, model=model, poll_s=self.poll_s,
+                                      about={job["jobId"]: about_call(job) for job in jobs},
                                       **self._batch_opts(list(calls), batch_id))
         except Exception as e:  # noqa: BLE001 - whole batch failed; every job is retried
             log.exception("translate batch failed", jobs=len(calls))

@@ -1,6 +1,6 @@
 import type { Db } from "../db.js";
 import type { Prisma } from "../generated/prisma/client.js";
-import { tooShortToScore } from "./scoreGate.js";
+import { whyNoScore } from "./scoreGate.js";
 import { loadFixer, tidyTranscript } from "./tidy.js";
 
 /** A call as the public API and webhooks show it (src/routes/publicData.ts, src/webhooks). */
@@ -52,11 +52,13 @@ export async function callDetail(db: Db, id: string) {
   if (!call) return null;
   // Same text and score as on the call page.
   const t = call.transcript && tidyTranscript(call.transcript, (await loadFixer(db))({ agent: call.user.name, customer: call.contactName }));
-  const short = call.score ? (await tooShortToScore(db, [{ id, durationS: call.durationS }])).has(id) : false;
+  const noScore = (await whyNoScore(db, [id])).get(id);
   return {
     ...callDto(call),
     transcript: t ? { text: t.text, textEn: t.textEn, language: t.language, speakerRoles: t.speakerRoles } : null,
     actionItems: t?.actionItems ?? [],
-    score: short ? null : call.score,
+    // A call with a colleague (no coaching, not sent to Zoho).
+    internal: noScore === "internal",
+    score: noScore ? null : call.score,
   };
 }
