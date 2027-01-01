@@ -293,7 +293,8 @@ describe("checks", () => {
 describe("Claude spend alert", () => {
   it("alerts at 80% and 100% of the cap once each, then resolves", async () => {
     const c = fakeCliq();
-    const now = new Date();
+    // Mid-month, not today: 7 hours later must still be the same month (the spend starts again at 0 in a new one).
+    const now = new Date("2026-06-15T12:00:00Z");
     await t.db.setting.upsert({ where: { id: 1 }, create: { id: 1, deviceConfig: {}, costs: { translateBudgetUsd: 10 } }, update: { costs: { translateBudgetUsd: 10 } } });
     const call = await newCall();
     const job = await t.db.job.create({ data: { callId: call.id, kind: "translate", status: "DONE", costUsd: 8.5, costAt: now } });
